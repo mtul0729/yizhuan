@@ -37,7 +37,7 @@ impl LocalAccountRunner {
 #[async_trait]
 impl AccountRunner for LocalAccountRunner {
     async fn status(&self) -> AccountStatus {
-        self.client.lock().await.status()
+        self.client.lock().await.status().await
     }
 
     async fn start_qr(&self) -> Result<AccountQrStart, String> {
@@ -49,7 +49,7 @@ impl AccountRunner for LocalAccountRunner {
     }
 
     async fn logout(&self) {
-        self.client.lock().await.logout();
+        self.client.lock().await.logout().await;
     }
 
     async fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError> {

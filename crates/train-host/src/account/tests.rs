@@ -155,11 +155,11 @@ async fn qr_login_confirms_and_persists_session() {
             ..AccountOptions::default()
         },
     );
-    let status = restored.status();
+    let status = restored.status().await;
     assert!(status.logged_in);
     assert_eq!(status.username, "张三");
-    restored.logout();
-    assert!(!restored.status().logged_in);
+    restored.logout().await;
+    assert!(!restored.status().await.logged_in);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

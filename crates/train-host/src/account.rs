@@ -168,9 +168,9 @@ impl<T: OnlineTransport> AccountClient<T> {
         Duration::from_millis(self.options.timeout_ms)
     }
 
-    pub fn status(&mut self) -> AccountStatus {
+    pub async fn status(&mut self) -> AccountStatus {
         if self.logged_in && self.now() >= self.logged_in_at + SESSION_TTL_MS {
-            self.clear_account();
+            self.clear_account().await;
         }
         AccountStatus {
             logged_in: self.logged_in,
@@ -184,8 +184,8 @@ impl<T: OnlineTransport> AccountClient<T> {
         }
     }
 
-    pub fn logout(&mut self) {
-        self.clear_account();
+    pub async fn logout(&mut self) {
+        self.clear_account().await;
     }
 
     pub async fn start_qr(&mut self) -> Result<AccountQrStart, String> {
@@ -277,7 +277,7 @@ impl<T: OnlineTransport> AccountClient<T> {
                         account: Some(account),
                     }),
                     Err(error) => {
-                        self.clear_account();
+                        self.clear_account().await;
                         Ok(AccountQrPoll {
                             status: AccountQrStatus::Error,
                             message: friendly_error(&error),
@@ -320,7 +320,7 @@ impl<T: OnlineTransport> AccountClient<T> {
     }
 
     async fn ensure_logged_in(&mut self) -> Result<(), AccountError> {
-        self.status();
+        self.status().await;
         if !self.logged_in {
             return Err(AccountError::LoginRequired("请先登录 12306".to_string()));
         }
@@ -343,7 +343,7 @@ impl<T: OnlineTransport> AccountClient<T> {
                     .as_str()
                     .is_some_and(|text| text.eq_ignore_ascii_case("false"))
         }) {
-            self.clear_account();
+            self.clear_account().await;
             return Err(AccountError::LoginRequired(
                 "登录状态已失效，请重新扫码".to_string(),
             ));
@@ -409,8 +409,8 @@ impl<T: OnlineTransport> AccountClient<T> {
         self.logged_in = true;
         self.logged_in_at = self.now();
         self.needs_resume = false;
-        self.save_session_file();
-        Ok(self.status())
+        self.save_session_file().await;
+        Ok(self.status().await)
     }
 
     async fn post(
@@ -508,7 +508,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         }
     }
 
-    fn clear_account(&mut self) {
+    async fn clear_account(&mut self) {
         self.generation += 1;
         self.cookies.clear();
         self.pending.clear();
@@ -516,7 +516,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         self.username.clear();
         self.logged_in_at = 0;
         self.needs_resume = false;
-        self.remove_session_file();
+        self.remove_session_file().await;
     }
 
     fn beijing_date(&self, offset_days: i64) -> String {
@@ -545,7 +545,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         let session: SessionFile = match serde_json::from_str(&raw) {
             Ok(session) => session,
             Err(_) => {
-                self.remove_session_file();
+                remove_session_file_blocking(path);
                 return;
             }
         };
@@ -554,7 +554,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             || session.cookies.is_empty()
             || self.now() >= session.logged_in_at + SESSION_TTL_MS
         {
-            self.remove_session_file();
+            remove_session_file_blocking(path);
             return;
         }
         self.cookies = session.cookies;
@@ -564,7 +564,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         self.needs_resume = true;
     }
 
-    fn save_session_file(&self) {
+    async fn save_session_file(&self) {
         let Some(path) = self.session_path() else {
             return;
         };
@@ -584,7 +584,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         let Some(parent) = path.parent() else {
             return;
         };
-        if let Err(error) = std::fs::create_dir_all(parent) {
+        if let Err(error) = tokio::fs::create_dir_all(parent).await {
             eprintln!("yizhuan account session save: {error}");
             return;
         }
@@ -593,27 +593,27 @@ impl<T: OnlineTransport> AccountClient<T> {
             std::process::id(),
             QR_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
-        if let Err(error) = std::fs::write(&temp, body + "\n") {
+        if let Err(error) = tokio::fs::write(&temp, body + "\n").await {
             eprintln!("yizhuan account session save: {error}");
-            let _ = std::fs::remove_file(&temp);
+            let _ = tokio::fs::remove_file(&temp).await;
             return;
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+            let _ = tokio::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600)).await;
         }
-        if let Err(error) = replace_session_file(&temp, path) {
+        if let Err(error) = replace_session_file(&temp, path).await {
             eprintln!("yizhuan account session save: {error}");
-            let _ = std::fs::remove_file(&temp);
+            let _ = tokio::fs::remove_file(&temp).await;
         }
     }
 
-    fn remove_session_file(&self) {
+    async fn remove_session_file(&self) {
         let Some(path) = self.session_path() else {
             return;
         };
-        match std::fs::remove_file(path) {
+        match tokio::fs::remove_file(path).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => eprintln!("yizhuan account session remove: {error}"),
@@ -621,8 +621,8 @@ impl<T: OnlineTransport> AccountClient<T> {
     }
 }
 
-fn replace_session_file(temp: &Path, path: &Path) -> std::io::Result<()> {
-    match std::fs::rename(temp, path) {
+async fn replace_session_file(temp: &Path, path: &Path) -> std::io::Result<()> {
+    match tokio::fs::rename(temp, path).await {
         Ok(()) => Ok(()),
         #[cfg(windows)]
         Err(error)
@@ -631,14 +631,22 @@ fn replace_session_file(temp: &Path, path: &Path) -> std::io::Result<()> {
                 std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied
             ) =>
         {
-            match std::fs::remove_file(path) {
+            match tokio::fs::remove_file(path).await {
                 Ok(()) => {}
                 Err(remove) if remove.kind() == std::io::ErrorKind::NotFound => {}
                 Err(remove) => return Err(remove),
             }
-            std::fs::rename(temp, path)
+            tokio::fs::rename(temp, path).await
         }
         Err(error) => Err(error),
+    }
+}
+
+fn remove_session_file_blocking(path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!("yizhuan account session remove: {error}"),
     }
 }
 
