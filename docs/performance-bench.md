@@ -36,6 +36,10 @@ nix develop --command cargo run --release -p train-bench -- \
 `--date` 未指定时使用种子时刻表；指定日期但快照不可用时会回退到种子数据并
 在 stderr 提示。基准数据不要求是最新图定时刻，只要足够典型、可重复即可。
 
+堆分配统计由默认开启的 `alloc-stats` feature 提供。若怀疑计数分配器的原子
+竞争影响耗时，可用 `--no-default-features` 关闭：报告里的堆峰值显示为 `-`，
+本机实测耗时差异约 2% 以内。正式基线应固定使用同一种构建方式。
+
 ## 读报告
 
 - `parallel`：`--repeat` 次并行执行的中位墙钟。

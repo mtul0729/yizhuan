@@ -16,6 +16,7 @@ use train_host::data::{
 
 mod alloc;
 
+#[cfg(feature = "alloc-stats")]
 #[global_allocator]
 static ALLOCATOR: alloc::CountingAllocator = alloc::CountingAllocator;
 
@@ -122,6 +123,12 @@ struct EnvironmentInfo {
     max_workers: usize,
     #[serde(default)]
     build: String,
+    #[serde(default = "default_true")]
+    alloc_stats: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -294,6 +301,7 @@ fn main() -> Result<()> {
             } else {
                 "release".to_string()
             },
+            alloc_stats: cfg!(feature = "alloc-stats"),
         },
         cases,
     };
@@ -583,10 +591,18 @@ fn print_report(report: &BenchReport, baseline_path: Option<&Path>) -> Result<()
         report.environment.max_workers,
     );
     println!(
+        "构建：{}；堆统计：{}",
+        report.environment.build,
+        if report.environment.alloc_stats {
+            "开"
+        } else {
+            "关"
+        }
+    );
+    println!(
         "\n{:<4} {:>7} {:>9} {:>9} {:>8} {:>10} {:>8} {:>5}",
         "case", "origins", "parallel", "serial", "speedup", "peak-heap", "result", "ok"
     );
-    println!("构建：{}", report.environment.build);
     for case in &report.cases {
         let serial = case
             .serial
@@ -614,7 +630,11 @@ fn print_report(report: &BenchReport, baseline_path: Option<&Path>) -> Result<()
             format!("{:.1}{delta}", case.summary.median_ms),
             serial,
             speedup,
-            format_bytes(case.summary.peak_alloc_bytes),
+            if report.environment.alloc_stats {
+                format_bytes(case.summary.peak_alloc_bytes)
+            } else {
+                "-".to_string()
+            },
             case.summary.result_hash,
             if case.consistent { "yes" } else { "NO" },
         );
