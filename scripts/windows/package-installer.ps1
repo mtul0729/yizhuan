@@ -151,6 +151,6 @@ Get-FileHash -Algorithm SHA256 $setup |
 4. 安装完成后会启动驿转，并在浏览器打开 http://127.0.0.1:8766/。
 
 卸载：Windows 设置 → 应用 → 已安装的应用 → 驿转 → 卸载。
-'@ | Set-Content -Encoding utf8 (Join-Path $OutDir '安装说明.txt')
+'@ | Set-Content -Encoding utf8 (Join-Path $OutDir 'install.txt')
 
 Write-Host "==> 完成：$setup"
