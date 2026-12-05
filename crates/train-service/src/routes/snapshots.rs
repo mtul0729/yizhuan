@@ -259,7 +259,7 @@ pub(crate) async fn list(ctx: &Ctx<'_>) -> Response {
         Err(error) => return api_error(error),
     };
     let data_dir = ctx.state.options.data_dir.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let result = crate::blocking::run(move || {
         let path = resolve_snapshot_db(&data_dir, None);
         open_snapshots_db(&path)?;
         let ledger = SqliteSnapshotLedger::open(&path)?;
@@ -277,7 +277,7 @@ pub(crate) async fn list(ctx: &Ctx<'_>) -> Response {
 
 async fn inventory(data_dir: &Path) -> Response {
     let data_dir = data_dir.to_path_buf();
-    let result = tokio::task::spawn_blocking(move || {
+    let result = crate::blocking::run(move || {
         let path = resolve_snapshot_db(&data_dir, None);
         open_snapshots_db(&path)?;
         let ledger = SqliteSnapshotLedger::open(&path)?;
@@ -336,7 +336,7 @@ pub(crate) async fn window(ctx: &Ctx<'_>) -> Response {
         WindowQuery::Around { date, days }
     };
     let data_dir = ctx.state.options.data_dir.clone();
-    let result = tokio::task::spawn_blocking(move || read_window(&data_dir, query)).await;
+    let result = crate::blocking::run(move || read_window(&data_dir, query)).await;
     match result {
         Ok(Ok(view)) => http::ok(&view),
         Ok(Err(error)) => snapshot_read_error(error),
@@ -347,7 +347,7 @@ pub(crate) async fn window(ctx: &Ctx<'_>) -> Response {
 pub(crate) async fn nearest(ctx: &Ctx<'_>) -> Response {
     let date = ctx.query.trimmed("date");
     let data_dir = ctx.state.options.data_dir.clone();
-    let result = tokio::task::spawn_blocking(move || read_nearest(&data_dir, &date)).await;
+    let result = crate::blocking::run(move || read_nearest(&data_dir, &date)).await;
     match result {
         Ok(Ok(view)) => http::ok(&view),
         Ok(Err(error)) => snapshot_read_error(error),
@@ -409,7 +409,7 @@ pub(crate) async fn sync(ctx: &Ctx<'_>) -> Response {
         budget: budget as usize,
         now_ms: now_millis(),
     };
-    match tokio::task::spawn_blocking(move || runner.sync(&request)).await {
+    match crate::blocking::run(move || runner.sync(&request)).await {
         Ok(Ok(report)) => http::ok(&SyncReportDto::from(report)),
         Ok(Err(message)) => sync_error(message),
         Err(error) => sync_error(format!("同步任务失败：{error}")),

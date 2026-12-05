@@ -1,6 +1,7 @@
 //! 本机服务外壳：Axum HTTP 接口与构建后的 Web UI，支持 Linux 与 Windows。
 
 pub mod account_runner;
+pub mod blocking;
 pub mod dto;
 pub mod http;
 pub mod online_runner;

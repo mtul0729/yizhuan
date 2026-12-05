@@ -74,7 +74,7 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     let settings = ctx.state.search_settings.clone();
     let data_dir = ctx.state.options.data_dir.clone();
     let cache_dir = ctx.state.options.cache_dir.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let result = crate::blocking::run(move || {
         run_search(
             payload,
             snapshot.as_ref(),

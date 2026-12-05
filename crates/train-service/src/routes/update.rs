@@ -43,7 +43,7 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     };
     let runner = ctx.state.update.clone();
     let _write = ctx.state.write_lock.lock().await;
-    match tokio::task::spawn_blocking(move || runner.update(&request)).await {
+    match crate::blocking::run(move || runner.update(&request)).await {
         Ok(Ok(report)) => {
             if report.outcome.success
                 && let Err(error) = ctx.state.reload_locked().await
