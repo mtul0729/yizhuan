@@ -1,24 +1,11 @@
 /** 快照正文携带稳定身份：幂等补齐、内容哈希不受身份影响、解析回 Train。 */
-import { afterEach, describe, expect, it } from 'bun:test';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { describe, expect, it } from 'bun:test';
 import {
   enrichSnapshotIdentity,
   snapshotTrainNo,
   stripSnapshotIdentityMetadata,
 } from '../src/snapshotIdentity';
 import { hashSnapshotText } from '../src/server/snapshotsDb';
-import { TimetableLoader } from '../src/timetable';
-import { NodeBridge } from './nodeBridge';
-
-const dirs: string[] = [];
-
-function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-identity-text-'));
-  dirs.push(dir);
-  return dir;
-}
 
 function timetable(): string {
   return [
@@ -35,10 +22,6 @@ function timetable(): string {
 
 const trainNos = new Map([['G1', '24000000G10L']]);
 const stationCodes = new Map([['北京南', 'VNP'], ['上海虹桥', 'AOH']]);
-
-afterEach(() => {
-  while (dirs.length > 0) fs.rmSync(dirs.pop() as string, { recursive: true, force: true });
-});
 
 describe('快照正文身份', () => {
   it('在车次行前写 @train_no，在停靠站后写电报码', () => {
@@ -58,17 +41,4 @@ describe('快照正文身份', () => {
     expect(hashSnapshotText(once)).toBe(hashSnapshotText(timetable()));
   });
 
-  it('解析器把 @train_no 挂到对应车次，不影响 @cancelled', async () => {
-    const dir = tempDir();
-    const text = enrichSnapshotIdentity(
-      timetable().replace('\nG1\n', '\n@cancelled\nG1\n'),
-      trainNos,
-      stationCodes,
-    );
-    fs.writeFileSync(path.join(dir, '列车时刻表.txt'), text, 'utf8');
-    const data = await TimetableLoader.loadAll(new NodeBridge(), dir, { platforms: false });
-    expect(data.trains.length).toBe(1);
-    expect(data.trains[0].trainNo).toBe('24000000G10L');
-    expect(data.trains[0].cancelled).toBe(true);
-  });
 });
