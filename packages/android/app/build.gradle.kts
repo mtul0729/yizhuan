@@ -4,12 +4,12 @@ plugins {
 }
 
 android {
-    namespace = "com.traintransfer.mobile"
+    namespace = "com.yizhuan.mobile"
     compileSdk = 35
     buildToolsVersion = "35.0.1"
 
     defaultConfig {
-        applicationId = "com.traintransfer.mobile"
+        applicationId = "com.yizhuan.mobile"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

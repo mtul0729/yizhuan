@@ -18,7 +18,7 @@ const tempDirs: string[] = [];
 const stores: SqliteSnapshotStore[] = [];
 
 function makeDataDir(files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-dated-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-dated-'));
   tempDirs.push(dir);
   for (const name of Object.keys(files)) {
     fs.writeFileSync(path.join(dir, name), files[name], 'utf8');

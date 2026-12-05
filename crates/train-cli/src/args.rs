@@ -8,7 +8,7 @@ use train_core::search::PRODUCT_ALLOWED_TYPES;
 /// 列车中转查询的 Rust 命令行。当前先提供时刻表统计与直达查询。
 #[derive(Debug, Parser)]
 #[command(
-    name = "train-transfer-rs",
+    name = "yizhuan-rs",
     version,
     about = "驿转 CLI：列车中转查询 Rust 客户端（迁移中）"
 )]

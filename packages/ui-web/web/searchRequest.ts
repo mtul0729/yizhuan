@@ -1,6 +1,6 @@
 /** UI 状态到产品搜索请求的适配层：只做字段映射，不触碰 DOM 或网络。 */
-import { createSearchRequest, parseHm } from '@train-transfer/core';
-import type { SearchRequest } from '@train-transfer/core';
+import { createSearchRequest, parseHm } from '@yizhuan/core';
+import type { SearchRequest } from '@yizhuan/core';
 import { ALL_TRAIN_TYPES, type AppState } from './state';
 
 function splitWords(text: string): string[] {

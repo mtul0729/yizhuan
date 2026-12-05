@@ -1,5 +1,5 @@
 /** 查询工作台：路线与日期优先，其余参数按需展开。 */
-import { PRODUCT_MAX_TRANSFERS, todayLocalIso } from '@train-transfer/core';
+import { PRODUCT_MAX_TRANSFERS, todayLocalIso } from '@yizhuan/core';
 import {
   button,
   checkbox,

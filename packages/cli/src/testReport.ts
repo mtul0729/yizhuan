@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readTimetableHeader } from '@train-transfer/core';
+import { readTimetableHeader } from '@yizhuan/core';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '../../..');
 const DEFAULT_OUTPUT = path.join(REPO_ROOT, 'docs/test-report.md');
@@ -353,7 +353,7 @@ export function renderMarkdownReport(
     '从已有 JUnit 报告渲染，不重复运行测试：',
     '',
     '```bash',
-    'bun run test:report -- --from-junit /tmp/train-transfer-junit.xml',
+    'bun run test:report -- --from-junit /tmp/yizhuan-junit.xml',
     '```',
     '',
     '## 说明',
@@ -471,7 +471,7 @@ async function main(): Promise<void> {
   let testExitCode: number | null = null;
   try {
     if (!junitPath) {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-report-'));
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-report-'));
       junitPath = path.join(tempDir, 'junit.xml');
       const child = Bun.spawn(
         [

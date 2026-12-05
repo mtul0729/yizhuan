@@ -21,8 +21,8 @@ import {
   BUNDLED_DATA_FILES,
   DATA_MANIFEST_FILE,
   OPTIONAL_DATA_FILES,
-} from '@train-transfer/core';
-import { ensureDataManifest } from '@train-transfer/data-manifest';
+} from '@yizhuan/core';
+import { ensureDataManifest } from '@yizhuan/data-manifest';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const packageRoot = path.resolve(here, '..');

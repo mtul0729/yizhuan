@@ -30,7 +30,7 @@ gradle :app:assembleDebug -PdataDir=/tmp/android-smoke-data
 
 ```bash
 adb install -r packages/android/app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.traintransfer.mobile/.MainActivity
+adb shell am start -n com.yizhuan.mobile/.MainActivity
 adb logcat -d -s TrainFfiSmoke
 ```
 

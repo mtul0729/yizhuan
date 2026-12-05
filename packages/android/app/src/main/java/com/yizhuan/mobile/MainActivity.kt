@@ -1,4 +1,4 @@
-package com.traintransfer.mobile
+package com.yizhuan.mobile
 
 import android.app.Activity
 import android.graphics.Color

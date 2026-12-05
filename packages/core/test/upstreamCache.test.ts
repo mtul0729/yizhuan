@@ -11,7 +11,7 @@ import {
 const dirs: string[] = [];
 
 function tempDb(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-upstream-cache-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-upstream-cache-'));
   dirs.push(dir);
   return path.join(dir, 'snapshots.db');
 }

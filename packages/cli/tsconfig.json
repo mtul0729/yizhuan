@@ -9,9 +9,9 @@
     "types": ["bun"],
     "baseUrl": ".",
     "paths": {
-      "@train-transfer/core": ["../core/src/index.ts"],
-      "@train-transfer/core/server": ["../core/src/server/index.ts"],
-      "@train-transfer/data-manifest": ["../data-manifest/src/index.ts"]
+      "@yizhuan/core": ["../core/src/index.ts"],
+      "@yizhuan/core/server": ["../core/src/server/index.ts"],
+      "@yizhuan/data-manifest": ["../data-manifest/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]

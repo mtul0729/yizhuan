@@ -1,5 +1,5 @@
 /** 日期比较：默认只查当天，开启后同时查前后各一天。 */
-import { addDaysIso } from '@train-transfer/core';
+import { addDaysIso } from '@yizhuan/core';
 
 export interface DateQuery {
   date: string;

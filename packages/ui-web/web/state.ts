@@ -1,5 +1,5 @@
 /** 全局 UI 状态：普通对象 + 订阅，按视图局部重绘，不做组件树。 */
-import { PRODUCT_SEARCH_DEFAULTS, todayLocalIso } from '@train-transfer/core';
+import { PRODUCT_SEARCH_DEFAULTS, todayLocalIso } from '@yizhuan/core';
 import type {
   ApiCapabilities,
   CityInfo,

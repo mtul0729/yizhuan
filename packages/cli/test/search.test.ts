@@ -35,7 +35,7 @@ function snapshotText(serviceDate: string, code: string): string {
 }
 
 function tempDb(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-cli-db-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-cli-db-'));
   dirs.push(dir);
   return path.join(dir, 'snapshots.db');
 }
@@ -44,7 +44,7 @@ afterEach(() => {
   while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
 });
 
-describe('train-transfer CLI', () => {
+describe('yizhuan CLI', () => {
   it('search 输出可解析的 JSON 方案', async () => {
     const result = await cli([
       'search', '北京', '上海', '--no-verify', '--json', '--data-dir', dataDir,
@@ -91,7 +91,7 @@ describe('train-transfer CLI', () => {
   }, 120000);
 
   it('用仓库种子查询时把快照库写进本机 state', async () => {
-    const stateHome = mkdtempSync(path.join(tmpdir(), 'train-transfer-cli-state-'));
+    const stateHome = mkdtempSync(path.join(tmpdir(), 'yizhuan-cli-state-'));
     dirs.push(stateHome);
     const result = await cli([
       'search', '北京', '上海', '--no-verify', '--json', '--data-dir', dataDir,
@@ -101,7 +101,7 @@ describe('train-transfer CLI', () => {
   }, 120000);
 
   it('--dates 按乘车日分组，不合并不同日期的车次', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-cli-dates-'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-cli-dates-'));
     dirs.push(dir);
     writeFileSync(
       path.join(dir, '列车时刻表.txt'),
@@ -142,7 +142,7 @@ describe('train-transfer CLI', () => {
   }, 120000);
 
   it('跨 CLI 进程复用缓存目录里的规划候选池', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-cli-cache-'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-cli-cache-'));
     dirs.push(dir);
     writeFileSync(
       path.join(dir, '列车时刻表.txt'),
@@ -167,7 +167,7 @@ describe('train-transfer CLI', () => {
   }, 120000);
 
   it('跨 CLI 进程复用同一出发站的轮次前沿', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-cli-frontier-'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-cli-frontier-'));
     dirs.push(dir);
     writeFileSync(
       path.join(dir, '列车时刻表.txt'),

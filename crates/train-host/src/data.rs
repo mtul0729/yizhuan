@@ -413,7 +413,7 @@ mod tests {
     fn temp_data_dir() -> PathBuf {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let dir =
-            std::env::temp_dir().join(format!("train-transfer-data-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("yizhuan-data-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

@@ -13,14 +13,14 @@ import {
   BUNDLED_DATA_FILES,
   DATA_MANIFEST_FILE,
   parseDataManifest,
-} from '@train-transfer/core';
-import { verifyDataManifest, writeDataManifest } from '@train-transfer/data-manifest';
+} from '@yizhuan/core';
+import { verifyDataManifest, writeDataManifest } from '@yizhuan/data-manifest';
 import { buildWeb } from '../scripts/build';
 
 const dirs: string[] = [];
 
 function tempDir(label: string): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-' + label + '-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-' + label + '-'));
   dirs.push(dir);
   return dir;
 }

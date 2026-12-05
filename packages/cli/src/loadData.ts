@@ -3,7 +3,7 @@ import {
   SearchEngine,
   buildDerivedProvenance,
   type TimetableData,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import {
   SqliteDiscoveryStatsStore,
   SqliteJsonCache,
@@ -13,7 +13,7 @@ import {
   SqliteServiceStatusStore,
   SnapshotWorkspace,
   defaultPlannerCacheDbPath,
-} from '@train-transfer/core/server';
+} from '@yizhuan/core/server';
 import { str, type ParsedArgs } from './args';
 import { NodeBridge } from './bridge';
 import {

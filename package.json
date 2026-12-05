@@ -1,5 +1,5 @@
 {
-  "name": "train-transfer",
+  "name": "yizhuan",
   "version": "0.1.0",
   "private": true,
   "description": "驿转（yizhuan）：列车中转查询 Web 版",
@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "cli": "bun packages/cli/src/main.ts",
-    "build:cli": "bun build packages/cli/src/main.ts --compile --outfile packages/cli/dist/train-transfer",
+    "build:cli": "bun build packages/cli/src/main.ts --compile --outfile packages/cli/dist/yizhuan",
     "dev": "bun packages/ui-web/scripts/dev.ts",
     "build": "bun packages/ui-web/scripts/build.ts",
     "serve": "cargo run --release -p train-service",

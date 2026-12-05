@@ -17,7 +17,7 @@ import { RunStatus } from '../src/types';
 const dirs: string[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-sync-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-sync-'));
   dirs.push(dir);
   return dir;
 }

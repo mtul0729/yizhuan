@@ -24,7 +24,7 @@ const closers: Array<() => void> = [];
 const BRIDGE = {} as unknown as PlatformBridge;
 
 function tempDb(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-discovery-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-discovery-'));
   dirs.push(dir);
   return path.join(dir, 'snapshots.db');
 }

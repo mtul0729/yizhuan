@@ -1,6 +1,6 @@
 /**
  * 服务端 / CLI 数据层入口：只允许 Node / Bun 运行时引入。
- * 浏览器只使用主入口 `@train-transfer/core` 的类型与纯函数。
+ * 浏览器只使用主入口 `@yizhuan/core` 的类型与纯函数。
  */
 export { NodeBridge } from './nodeBridge';
 export type { NodeBridgePaths } from './nodeBridge';

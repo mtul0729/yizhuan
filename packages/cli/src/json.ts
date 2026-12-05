@@ -4,7 +4,7 @@ import type {
   JourneyTightTransfer,
   JourneyView,
   JourneyViewLine,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 
 export interface LegJson {
   train: string;

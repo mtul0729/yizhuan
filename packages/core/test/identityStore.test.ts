@@ -13,7 +13,7 @@ const dirs: string[] = [];
 const closers: Array<{ close(): void }> = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-identity-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-identity-'));
   dirs.push(dir);
   return dir;
 }

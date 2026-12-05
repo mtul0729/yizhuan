@@ -41,11 +41,11 @@ pub(crate) async fn train(ctx: &Ctx<'_>) -> Response {
     match tokio::task::spawn_blocking(move || runner.query(&query)).await {
         Ok(Ok(result)) => http::ok(&result),
         Ok(Err(message)) => {
-            eprintln!("train-transfer online: {message}");
+            eprintln!("yizhuan online: {message}");
             http::ok(&degraded_online(&fallback, "在线增强暂时不可用"))
         }
         Err(error) => {
-            eprintln!("train-transfer online: {error}");
+            eprintln!("yizhuan online: {error}");
             http::ok(&degraded_online(&fallback, "在线增强暂时不可用"))
         }
     }
@@ -92,11 +92,11 @@ pub(crate) async fn journey(ctx: &Ctx<'_>, body: Body) -> Response {
         let result = match handle.await {
             Ok(Ok(result)) => result,
             Ok(Err(message)) => {
-                eprintln!("train-transfer online batch: {message}");
+                eprintln!("yizhuan online batch: {message}");
                 degraded_online(&query, "在线增强暂时不可用")
             }
             Err(error) => {
-                eprintln!("train-transfer online batch: {error}");
+                eprintln!("yizhuan online batch: {error}");
                 degraded_online(&query, "在线增强暂时不可用")
             }
         };
@@ -135,11 +135,11 @@ pub(crate) async fn seat_change(ctx: &Ctx<'_>) -> Response {
     match tokio::task::spawn_blocking(move || runner.seat_change(&query, stops)).await {
         Ok(Ok(result)) => http::ok(&result),
         Ok(Err(message)) => {
-            eprintln!("train-transfer seat-change: {message}");
+            eprintln!("yizhuan seat-change: {message}");
             http::ok(&degraded_seat_change(&fallback, "车内换座查询暂时不可用"))
         }
         Err(error) => {
-            eprintln!("train-transfer seat-change: {error}");
+            eprintln!("yizhuan seat-change: {error}");
             http::ok(&degraded_seat_change(&fallback, "车内换座查询暂时不可用"))
         }
     }

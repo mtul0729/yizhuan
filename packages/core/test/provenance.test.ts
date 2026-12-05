@@ -16,7 +16,7 @@ import { TimetableData } from '../src/timetable';
 const dirs: string[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-provenance-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-provenance-'));
   dirs.push(dir);
   return dir;
 }

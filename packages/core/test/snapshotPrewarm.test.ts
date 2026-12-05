@@ -13,7 +13,7 @@ const tempDirs: string[] = [];
 const stores: SqliteSnapshotStore[] = [];
 
 function makeTempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-prewarm-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-prewarm-'));
   tempDirs.push(dir);
   return dir;
 }

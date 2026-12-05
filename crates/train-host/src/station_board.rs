@@ -276,7 +276,7 @@ mod tests {
 
     fn runtime_with_stations() -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
-            "train-transfer-station-board-{}-{}",
+            "yizhuan-station-board-{}-{}",
             std::process::id(),
             jiff::Timestamp::now().as_nanosecond()
         ));

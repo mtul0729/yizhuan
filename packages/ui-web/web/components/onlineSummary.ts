@@ -1,5 +1,5 @@
 /** 结果页的在线摘要：批量请求、按方案汇总价格与可售状态；不含 DOM。 */
-import type { JourneyLegLine, JourneyView } from '@train-transfer/core';
+import type { JourneyLegLine, JourneyView } from '@yizhuan/core';
 
 export const AUTO_ONLINE_MAX_PLANS = 6;
 export const AUTO_ONLINE_MAX_SEGMENTS = 8;

@@ -210,7 +210,7 @@ mod tests {
 
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "train-transfer-temp-{label}-{}-{:?}",
+            "yizhuan-temp-{label}-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

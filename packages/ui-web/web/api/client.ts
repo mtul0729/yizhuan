@@ -1,5 +1,5 @@
 /** 浏览器只通过本文件访问服务端；不加载时刻表，也不运行搜索核心。 */
-import type { ManualStop } from '@train-transfer/core';
+import type { ManualStop } from '@yizhuan/core';
 import type {
   AccountQrPayload,
   AccountQrPollPayload,

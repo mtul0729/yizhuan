@@ -20,7 +20,7 @@ import {
 const dirs: string[] = [];
 
 function makeDataDir(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-manifest-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-manifest-'));
   dirs.push(dir);
   writeFileSync(
     path.join(dir, '列车时刻表.txt'),

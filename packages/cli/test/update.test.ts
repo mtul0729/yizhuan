@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-update-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-update-'));
   dirs.push(dir);
   return dir;
 }

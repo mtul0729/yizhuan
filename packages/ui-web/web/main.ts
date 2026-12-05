@@ -4,7 +4,7 @@ import {
   initializeApp,
   runSearch,
 } from './actions';
-import { journeyViewLineText } from '@train-transfer/core';
+import { journeyViewLineText } from '@yizhuan/core';
 import { el } from './dom';
 import { createAccountDialog } from './dialogs/account';
 import { state, subscribe, setTab, type TabKey } from './state';

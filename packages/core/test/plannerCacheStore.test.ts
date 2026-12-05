@@ -8,7 +8,7 @@ import { SqlitePlannerCache } from '../src/server';
 const dirs: string[] = [];
 
 function tempFile(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-planner-cache-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-planner-cache-'));
   dirs.push(dir);
   return path.join(dir, 'planner-cache.db');
 }

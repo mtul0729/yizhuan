@@ -9,7 +9,7 @@
     "types": ["bun"],
     "baseUrl": ".",
     "paths": {
-      "@train-transfer/core": ["../core/src/index.ts"]
+      "@yizhuan/core": ["../core/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]

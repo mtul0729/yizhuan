@@ -138,7 +138,7 @@ async fn file_response(
     match tokio::fs::read(&body_file).await {
         Ok(bytes) => (headers, Body::from(bytes)).into_response(),
         Err(error) => {
-            eprintln!("train-transfer static: {error}");
+            eprintln!("yizhuan static: {error}");
             http::text(StatusCode::INTERNAL_SERVER_ERROR, "internal error\n")
         }
     }

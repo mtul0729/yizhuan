@@ -82,7 +82,7 @@ if ($LASTEXITCODE -ne 0) {
   Fail 'Rust 构建失败。请确认已安装 Visual Studio Build Tools 的“使用 C++ 的桌面开发”。'
 }
 
-$ServerExe = Join-Path $RepoRoot 'target\release\train-transfer-server.exe'
+$ServerExe = Join-Path $RepoRoot 'target\release\yizhuan-server.exe'
 if (-not (Test-Path $ServerExe)) { Fail "找不到服务程序：$ServerExe" }
 
 $BindHost = '127.0.0.1'

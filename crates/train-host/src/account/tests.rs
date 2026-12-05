@@ -70,7 +70,7 @@ fn temp_session_path() -> PathBuf {
         .unwrap()
         .as_nanos();
     std::env::temp_dir().join(format!(
-        "train-transfer-account-{}-{nanos}/session.json",
+        "yizhuan-account-{}-{nanos}/session.json",
         std::process::id()
     ))
 }

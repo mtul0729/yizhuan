@@ -8,7 +8,7 @@ name = "train_service"
 path = "src/lib.rs"
 
 [[bin]]
-name = "train-transfer-server"
+name = "yizhuan-server"
 path = "src/main.rs"
 
 [dependencies]

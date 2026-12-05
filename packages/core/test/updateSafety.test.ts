@@ -81,7 +81,7 @@ function oneTrainBucket(): Buffer {
 }
 
 async function makeEnvironment(remoteVersion: string, localVersion: string, withBucket: boolean, existingTrains: number) {
-  const root = path.join(os.tmpdir(), 'train-transfer-update-' + Date.now() + '-' + Math.floor(Math.random() * 100000));
+  const root = path.join(os.tmpdir(), 'yizhuan-update-' + Date.now() + '-' + Math.floor(Math.random() * 100000));
   const dataDir = path.join(root, '初始化文件');
   const cacheRoot = path.join(root, '数据缓存');
   const runtime = path.join(cacheRoot, 'runtime');

@@ -9,7 +9,7 @@ import {
   LuLuTongUpdater,
   UPDATE_REQUIRED_DATA_FILES,
   type UpdateOutcome,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import {
   SqliteIdentityStore,
   SqliteServiceStatusStore,
@@ -17,8 +17,8 @@ import {
   StagedSnapshotCommit,
   importStationCodesFromRuntime,
   openSnapshotsDb,
-} from '@train-transfer/core/server';
-import { verifyDataManifest, writeDataManifest } from '@train-transfer/data-manifest';
+} from '@yizhuan/core/server';
+import { verifyDataManifest, writeDataManifest } from '@yizhuan/data-manifest';
 import { NodeBridge } from './bridge';
 import { snapshotDbPath } from './data';
 
@@ -146,7 +146,7 @@ export async function runUpdate(options: UpdateOptions): Promise<UpdateResult> {
   };
 
   if (!options.apply) {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-data-'));
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-data-'));
     workDir = path.join(tempRoot, 'data');
     copyDir(dataDir, workDir);
   } else {

@@ -19,7 +19,7 @@ const port = Number(process.env.TRAIN_DEV_PORT || 5173);
 const serverBinary = path.join(
   repoRoot,
   'target/debug',
-  process.platform === 'win32' ? 'train-transfer-server.exe' : 'train-transfer-server',
+  process.platform === 'win32' ? 'yizhuan-server.exe' : 'yizhuan-server',
 );
 
 if (!existsSync(devDataDir)) {
@@ -103,7 +103,7 @@ async function restartServer(): Promise<void> {
 
 await rebuild('dev');
 await startServer();
-console.log(`train-transfer dev: http://${hostname}:${port}/`);
+console.log(`yizhuan dev: http://${hostname}:${port}/`);
 
 let buildTimer: ReturnType<typeof setTimeout> | undefined;
 let serverTimer: ReturnType<typeof setTimeout> | undefined;

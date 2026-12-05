@@ -100,11 +100,11 @@ pub(crate) async fn trips(ctx: &Ctx<'_>, method: &Method) -> Response {
         }
         Ok(Err(AccountError::LoginRequired(message))) => http::ok(&baseline(Some(message))),
         Ok(Err(AccountError::Failed(message))) => {
-            eprintln!("train-transfer account trips: {message}");
+            eprintln!("yizhuan account trips: {message}");
             http::ok(&error_baseline())
         }
         Err(error) => {
-            eprintln!("train-transfer account trips: {error}");
+            eprintln!("yizhuan account trips: {error}");
             http::ok(&error_baseline())
         }
     }
@@ -124,14 +124,14 @@ pub(crate) async fn qr(ctx: &Ctx<'_>, method: &Method) -> Response {
     match tokio::task::spawn_blocking(move || runner.start_qr()).await {
         Ok(Ok(payload)) => http::ok(&payload),
         Ok(Err(message)) => {
-            eprintln!("train-transfer account qr: {message}");
+            eprintln!("yizhuan account qr: {message}");
             http::json(
                 StatusCode::BAD_GATEWAY,
                 &json!({ "error": "12306 登录暂时不可用" }),
             )
         }
         Err(error) => {
-            eprintln!("train-transfer account qr: {error}");
+            eprintln!("yizhuan account qr: {error}");
             http::json(
                 StatusCode::BAD_GATEWAY,
                 &json!({ "error": "12306 登录暂时不可用" }),
@@ -186,14 +186,14 @@ pub(crate) async fn poll(ctx: &Ctx<'_>, method: &Method, body: Body) -> Response
     match tokio::task::spawn_blocking(move || runner.poll_qr(&id)).await {
         Ok(Ok(payload)) => http::ok(&payload),
         Ok(Err(message)) => {
-            eprintln!("train-transfer account poll: {message}");
+            eprintln!("yizhuan account poll: {message}");
             http::json(
                 StatusCode::BAD_GATEWAY,
                 &json!({ "error": "12306 扫码状态暂时不可用" }),
             )
         }
         Err(error) => {
-            eprintln!("train-transfer account poll: {error}");
+            eprintln!("yizhuan account poll: {error}");
             http::json(
                 StatusCode::BAD_GATEWAY,
                 &json!({ "error": "12306 扫码状态暂时不可用" }),
@@ -356,7 +356,7 @@ fn analyze_trips(
             }
             Err(message) => {
                 failed += 1;
-                eprintln!("train-transfer account trip check: 在线核验失败：{message}");
+                eprintln!("yizhuan account trip check: 在线核验失败：{message}");
                 checks.insert(
                     key,
                     AccountTripCheck {

@@ -239,7 +239,7 @@ fn reject_method(method: &Method, expected: &[Method]) -> Option<Response> {
 
 pub(crate) fn error_response(error: anyhow::Error, label: &str) -> Response {
     let message = error.to_string();
-    eprintln!("train-transfer {label}: {message}");
+    eprintln!("yizhuan {label}: {message}");
     http::json(
         StatusCode::INTERNAL_SERVER_ERROR,
         &serde_json::json!({ "error": message }),

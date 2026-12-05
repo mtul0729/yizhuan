@@ -108,7 +108,7 @@ describe('测试报告生成器', () => {
   });
 
   it('原子写入报告文件并保证结尾换行', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'train-transfer-report-test-'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'yizhuan-report-test-'));
     dirs.push(dir);
     const output = path.join(dir, 'nested/report.md');
     writeReportFile(output, '# report');

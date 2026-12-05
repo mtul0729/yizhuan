@@ -1,6 +1,6 @@
 /**
  * 服务端 PlatformBridge：CLI 与 Web 服务端共用的 Node/Bun 适配器。
- * 只允许从 `@train-transfer/core/server` 引入，不进入浏览器产物。
+ * 只允许从 `@yizhuan/core/server` 引入，不进入浏览器产物。
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

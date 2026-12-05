@@ -33,7 +33,7 @@ pub async fn run_from_env() -> anyhow::Result<()> {
     let listener =
         tokio::net::TcpListener::bind((state.options.host.as_str(), state.options.port)).await?;
     println!(
-        "train-transfer server: http://{}:{}",
+        "yizhuan server: http://{}:{}",
         state.options.host, state.options.port
     );
     println!("  root: {}", state.options.root.display());

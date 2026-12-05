@@ -1,5 +1,5 @@
 {
-  "name": "@train-transfer/core",
+  "name": "@yizhuan/core",
   "version": "0.1.0",
   "description": "驿转共享核心：列车中转查询（零平台依赖）",
   "type": "module",

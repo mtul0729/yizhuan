@@ -1,5 +1,5 @@
 {
-  "name": "@train-transfer/ui-web",
+  "name": "@yizhuan/ui-web",
   "version": "0.1.0",
   "private": true,
   "description": "驿转 Web UI：列车中转查询（原生 DOM + Bun + PWA）",
@@ -11,8 +11,8 @@
     "typecheck": "bun x tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@train-transfer/core": "workspace:*",
-    "@train-transfer/data-manifest": "workspace:*"
+    "@yizhuan/core": "workspace:*",
+    "@yizhuan/data-manifest": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.6.0"

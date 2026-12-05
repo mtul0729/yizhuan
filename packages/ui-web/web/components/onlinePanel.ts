@@ -1,5 +1,5 @@
 /** 结果卡片的只读在线增强：手动触发，局部更新，失败不写全局错误。 */
-import type { JourneyLegLine, JourneyView } from '@train-transfer/core';
+import type { JourneyLegLine, JourneyView } from '@yizhuan/core';
 import { button, clear, el } from '../dom';
 import {
   hasAvailableSeat,

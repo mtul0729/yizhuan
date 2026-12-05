@@ -12,7 +12,7 @@ import { RunStatus } from '../src/types';
 const dirs: string[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-migration-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-migration-'));
   dirs.push(dir);
   return dir;
 }

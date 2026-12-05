@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { PRODUCT_MAX_TRANSFERS, resolveSearchOptions, type StationLookup } from '@train-transfer/core';
+import { PRODUCT_MAX_TRANSFERS, resolveSearchOptions, type StationLookup } from '@yizhuan/core';
 import { buildSearchRequest } from '../web/searchRequest';
 import { state, type AppState } from '../web/state';
 

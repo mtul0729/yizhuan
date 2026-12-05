@@ -5,7 +5,7 @@ import {
   isIsoDate,
   isoDate,
   ServiceCalendar,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import {
   SqliteDiscoveryStatsStore,
   SqliteStationDepartureStore,
@@ -15,7 +15,7 @@ import {
   syncTrainStops,
   defaultUpdateCacheDir,
   importStationCodesFromRuntime,
-} from '@train-transfer/core/server';
+} from '@yizhuan/core/server';
 import {
   UsageError,
   assertKnown,
@@ -406,7 +406,7 @@ async function runPrune(args: ParsedArgs): Promise<void> {
 }
 
 async function runStation(args: ParsedArgs): Promise<void> {
-  assertPositionals(args, 2, 2, 'train-transfer snapshots station <站名> --from --to [选项]');
+  assertPositionals(args, 2, 2, 'yizhuan snapshots station <站名> --from --to [选项]');
   const station = args.positionals[1].trim();
   const today = isoDate(new Date());
   const from = str(args, 'from') || addDaysIso(today, -2);
@@ -689,7 +689,7 @@ async function runDiscoveryStats(args: ParsedArgs): Promise<void> {
 
 /** 单趟局部同步：只补/改一趟车的停站，不重抓整天。 */
 async function runTrain(args: ParsedArgs): Promise<void> {
-  assertPositionals(args, 2, 2, 'train-transfer snapshots train <车次> --date YYYY-MM-DD [选项]');
+  assertPositionals(args, 2, 2, 'yizhuan snapshots train <车次> --date YYYY-MM-DD [选项]');
   const dateText = str(args, 'date');
   if (!dateText) throw new UsageError('snapshots train 需要 --date YYYY-MM-DD（服务日）');
   if (!isIsoDate(dateText)) throw new UsageError('--date 需要 YYYY-MM-DD');
@@ -731,27 +731,27 @@ export async function runSnapshots(args: ParsedArgs): Promise<void> {
   assertKnown(args, SNAPSHOTS_OPTIONS);
   const sub = args.positionals[0] || 'list';
   if (sub === 'list') {
-    assertPositionals(args, 0, 1, 'train-transfer snapshots list [选项]');
+    assertPositionals(args, 0, 1, 'yizhuan snapshots list [选项]');
     await runList(args);
     return;
   }
   if (sub === 'sync') {
-    assertPositionals(args, 1, 1, 'train-transfer snapshots sync --date YYYY-MM-DD [选项]');
+    assertPositionals(args, 1, 1, 'yizhuan snapshots sync --date YYYY-MM-DD [选项]');
     await runSync(args);
     return;
   }
   if (sub === 'prewarm') {
-    assertPositionals(args, 0, 1, 'train-transfer snapshots prewarm [选项]');
+    assertPositionals(args, 0, 1, 'yizhuan snapshots prewarm [选项]');
     await runPrewarm(args);
     return;
   }
   if (sub === 'identity') {
-    assertPositionals(args, 1, 1, 'train-transfer snapshots identity --date YYYY-MM-DD [选项]');
+    assertPositionals(args, 1, 1, 'yizhuan snapshots identity --date YYYY-MM-DD [选项]');
     await runIdentity(args);
     return;
   }
   if (sub === 'prune') {
-    assertPositionals(args, 0, 1, 'train-transfer snapshots prune [选项]');
+    assertPositionals(args, 0, 1, 'yizhuan snapshots prune [选项]');
     await runPrune(args);
     return;
   }
@@ -760,7 +760,7 @@ export async function runSnapshots(args: ParsedArgs): Promise<void> {
     return;
   }
   if (sub === 'discovery-stats') {
-    assertPositionals(args, 1, 1, 'train-transfer snapshots discovery-stats [选项]');
+    assertPositionals(args, 1, 1, 'yizhuan snapshots discovery-stats [选项]');
     await runDiscoveryStats(args);
     return;
   }

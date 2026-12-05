@@ -1,7 +1,7 @@
 /** Web 客户端与服务端共享的 API 契约；只放可 JSON 化的数据结构。 */
 import type {
   Capabilities, Journey, ManualStop, SearchOutcome, SearchRequest, UpdateOutcome,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 
 export interface HostPaths {
   root: string;

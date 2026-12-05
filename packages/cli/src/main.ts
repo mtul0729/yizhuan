@@ -73,7 +73,7 @@ async function run(argv: string[]): Promise<void> {
       await runOnline(args);
       return;
     default:
-      throw new UsageError('未知命令：' + args.command + '。运行 train-transfer --help 查看用法。');
+      throw new UsageError('未知命令：' + args.command + '。运行 yizhuan --help 查看用法。');
   }
 }
 

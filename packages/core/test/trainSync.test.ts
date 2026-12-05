@@ -12,7 +12,7 @@ const dirs: string[] = [];
 const closers: Array<() => void> = [];
 
 function tempDb(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-train-sync-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-train-sync-'));
   dirs.push(dir);
   return path.join(dir, 'snapshots.db');
 }

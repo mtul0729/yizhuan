@@ -1,5 +1,5 @@
 /** `online` 命令：调用本机服务端的只读在线增强接口。 */
-import { normalizeTrainCode, todayLocalIso } from '@train-transfer/core';
+import { normalizeTrainCode, todayLocalIso } from '@yizhuan/core';
 import {
   UsageError,
   assertKnown,
@@ -173,7 +173,7 @@ function printSeatChange(result: SeatChangeCliResult): void {
 
 export async function runOnline(args: ParsedArgs): Promise<void> {
   assertKnown(args, ONLINE_OPTIONS);
-  assertPositionals(args, 1, 1, 'train-transfer online <车次> [选项]');
+  assertPositionals(args, 1, 1, 'yizhuan online <车次> [选项]');
 
   const train = normalizeTrainCode(args.positionals[0]);
   if (!/^[A-Z]\d{1,5}$/.test(train)) {

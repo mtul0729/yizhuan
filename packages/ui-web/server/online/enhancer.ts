@@ -1,4 +1,4 @@
-import { addDaysIso } from '@train-transfer/core';
+import { addDaysIso } from '@yizhuan/core';
 import {
   ONLINE_CACHE_TTL_MS,
   ONLINE_MIN_INTERVAL_MS,

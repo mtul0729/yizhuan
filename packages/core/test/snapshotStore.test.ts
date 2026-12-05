@@ -10,7 +10,7 @@ const dirs: string[] = [];
 const stores: SqliteSnapshotStore[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-snapshots-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-snapshots-'));
   dirs.push(dir);
   return dir;
 }

@@ -111,7 +111,7 @@ describe('手动补站', () => {
     expect(found).toBe(true);
 
     // 保存到临时目录，避免测试改动仓库内的数据母版
-    const tmpDir = path.join(os.tmpdir(), 'train-transfer-manual-' + Date.now());
+    const tmpDir = path.join(os.tmpdir(), 'yizhuan-manual-' + Date.now());
     fs.mkdirSync(tmpDir, { recursive: true });
     fs.copyFileSync(path.join(dataDir, '手动停靠站.txt'), path.join(tmpDir, '手动停靠站.txt'));
     const saved = await ManualStopStore.load(bridge, tmpDir);
@@ -175,7 +175,7 @@ describe('设置与历史上限', () => {
   });
 
   it('从 ini 读回布尔与数字值', async () => {
-    const dir = path.join(os.tmpdir(), 'train-transfer-test-settings-' + Date.now());
+    const dir = path.join(os.tmpdir(), 'yizhuan-test-settings-' + Date.now());
     const bridge = new NodeBridge();
     const s = new AppSettings();
     s.fromStation = '北京南';

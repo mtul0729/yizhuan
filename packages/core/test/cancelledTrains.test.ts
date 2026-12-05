@@ -22,7 +22,7 @@ const dirs: string[] = [];
 const stores: SqliteServiceStatusStore[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-cancelled-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-cancelled-'));
   dirs.push(dir);
   return dir;
 }

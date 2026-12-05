@@ -11,11 +11,11 @@ import {
   isoDate,
   resolveSearchOptions,
   type PerfProfile,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import {
   SearchRunner,
   createSearchDiscovery,
-} from '@train-transfer/core/server';
+} from '@yizhuan/core/server';
 import path from 'node:path';
 import {
   UsageError,
@@ -44,7 +44,7 @@ import { parseDate } from './update';
 
 export async function runSearch(args: ParsedArgs): Promise<void> {
   assertKnown(args, SEARCH_OPTIONS);
-  assertPositionals(args, 2, 2, 'train-transfer search <出发站> <目的站> [选项]');
+  assertPositionals(args, 2, 2, 'yizhuan search <出发站> <目的站> [选项]');
 
   const from = args.positionals[0].trim();
   const to = args.positionals[1].trim();

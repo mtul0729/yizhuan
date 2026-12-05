@@ -11,7 +11,7 @@ const dirs: string[] = [];
 const closers: Array<() => void> = [];
 
 function tempDb(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-override-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-override-'));
   dirs.push(dir);
   return path.join(dir, 'snapshots.db');
 }

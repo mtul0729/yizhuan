@@ -1,19 +1,19 @@
 {
-  "name": "@train-transfer/cli",
+  "name": "@yizhuan/cli",
   "version": "0.1.0",
   "private": true,
   "description": "驿转命令行工具：列车中转查询",
   "type": "module",
   "bin": {
-    "train-transfer": "./src/main.ts"
+    "yizhuan": "./src/main.ts"
   },
   "scripts": {
     "start": "bun src/main.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@train-transfer/core": "workspace:*",
-    "@train-transfer/data-manifest": "workspace:*"
+    "@yizhuan/core": "workspace:*",
+    "@yizhuan/data-manifest": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",

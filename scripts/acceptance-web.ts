@@ -32,7 +32,7 @@ const explicitUrl = arg('--url').replace(/\/$/, '');
 const base = explicitUrl || `http://127.0.0.1:${port}`;
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const outDir = resolve(
-  arg('--out', join(tmpdir(), 'train-transfer-acceptance', stamp)),
+  arg('--out', join(tmpdir(), 'yizhuan-acceptance', stamp)),
 );
 const keep = args.includes('--keep');
 const failures: string[] = [];
@@ -306,7 +306,7 @@ async function audit(): Promise<void> {
 try {
   await mkdir(outDir, { recursive: true });
   if (!explicitUrl) {
-    workDir = await mkdtemp(join(tmpdir(), 'train-transfer-accept-'));
+    workDir = await mkdtemp(join(tmpdir(), 'yizhuan-accept-'));
     const dataDir = join(workDir, 'data');
     const wwwDir = join(workDir, 'www');
     const cacheHome = join(workDir, 'cache');
@@ -336,8 +336,8 @@ try {
           repoRoot,
           'target/debug',
           process.platform === 'win32'
-            ? 'train-transfer-server.exe'
-            : 'train-transfer-server',
+            ? 'yizhuan-server.exe'
+            : 'yizhuan-server',
         ),
       ],
       {

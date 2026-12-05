@@ -26,7 +26,7 @@ function setup(): {
   identity: SqliteIdentityStore;
   staged: StagedSnapshotCommit;
 } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-commit-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-commit-'));
   dirs.push(dir);
   const db = openSnapshotsDb(path.join(dir, 'snapshots.db'));
   open.push(db);

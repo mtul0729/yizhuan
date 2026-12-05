@@ -11,7 +11,7 @@ import { NodeBridge } from './nodeBridge';
 const dirs: string[] = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-workspace-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-workspace-'));
   dirs.push(dir);
   return dir;
 }

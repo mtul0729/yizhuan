@@ -1,4 +1,4 @@
-import { PRODUCT_SEARCH_DEFAULTS } from '@train-transfer/core';
+import { PRODUCT_SEARCH_DEFAULTS } from '@yizhuan/core';
 
 export interface EmptyDiagnosisInput {
   from: string;

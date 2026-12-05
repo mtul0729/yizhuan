@@ -1,7 +1,7 @@
 /** `update`、`provenance`、`data-check` 等数据维护命令。 */
-import { DATA_MANIFEST_FILE } from '@train-transfer/core';
-import { verifyDataManifest, writeDataManifest } from '@train-transfer/data-manifest';
-import { SqliteProvenanceStore } from '@train-transfer/core/server';
+import { DATA_MANIFEST_FILE } from '@yizhuan/core';
+import { verifyDataManifest, writeDataManifest } from '@yizhuan/data-manifest';
+import { SqliteProvenanceStore } from '@yizhuan/core/server';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -30,7 +30,7 @@ import { parseDate, runUpdate } from './update';
 
 export async function runUpdateCommand(args: ParsedArgs): Promise<void> {
   assertKnown(args, UPDATE_OPTIONS);
-  assertPositionals(args, 0, 0, 'train-transfer update [--apply] [选项]');
+  assertPositionals(args, 0, 0, 'yizhuan update [--apply] [选项]');
   const location = resolveWritableDataDir(str(args, 'data-dir'));
   const date = str(args, 'date') ? parseDate(str(args, 'date') as string) : new Date();
   const apply = has(args, 'apply') && !has(args, 'dry-run');
@@ -84,7 +84,7 @@ export async function runUpdateCommand(args: ParsedArgs): Promise<void> {
 
 export async function runProvenance(args: ParsedArgs): Promise<void> {
   assertKnown(args, PROVENANCE_OPTIONS);
-  assertPositionals(args, 0, 0, 'train-transfer provenance [选项]');
+  assertPositionals(args, 0, 0, 'yizhuan provenance [选项]');
   const { location } = await loadData(args, true);
   const dbPath = snapshotDbPath(location.dir, str(args, 'db'));
   const store = new SqliteProvenanceStore(dbPath);
@@ -139,7 +139,7 @@ export async function runProvenance(args: ParsedArgs): Promise<void> {
 
 export async function runDataCheck(args: ParsedArgs): Promise<void> {
   assertKnown(args, DATA_CHECK_OPTIONS);
-  assertPositionals(args, 0, 0, 'train-transfer data-check [选项]');
+  assertPositionals(args, 0, 0, 'yizhuan data-check [选项]');
 
   const location = resolveDataDir(str(args, 'data-dir'));
   const { data } = await loadData(args, true);

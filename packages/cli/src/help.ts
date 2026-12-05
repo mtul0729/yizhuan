@@ -3,7 +3,7 @@ import { DEFAULT_TYPES, VERSION } from './cliSupport';
 
 export function printHelp(topic?: string): void {
   if (topic === 'search') {
-    process.stdout.write(`用法：train-transfer search <出发站> <目的站> [选项]
+    process.stdout.write(`用法：yizhuan search <出发站> <目的站> [选项]
 
 时间与筛选：
   --depart HH:MM          最早出发（默认 00:00）
@@ -46,22 +46,22 @@ export function printHelp(topic?: string): void {
     return;
   }
   if (topic === 'stations') {
-    process.stdout.write(`用法：train-transfer stations [关键字] [--limit N]
+    process.stdout.write(`用法：yizhuan stations [关键字] [--limit N]
 
 按关键字搜索站名；不传关键字时列出前 N 个站，默认 30。
 `);
     return;
   }
   if (topic === 'info') {
-    process.stdout.write('用法：train-transfer info\n\n显示数据目录、版本、开行日期、车站与车次数量。\n');
+    process.stdout.write('用法：yizhuan info\n\n显示数据目录、版本、开行日期、车站与车次数量。\n');
     return;
   }
   if (topic === 'stops') {
-    process.stdout.write('用法：train-transfer stops <车次>\n\n显示某车次的全部停靠站、时刻与站台。\n');
+    process.stdout.write('用法：yizhuan stops <车次>\n\n显示某车次的全部停靠站、时刻与站台。\n');
     return;
   }
   if (topic === 'hubs') {
-    process.stdout.write(`用法：train-transfer hubs <出发站> <目的站> [选项]
+    process.stdout.write(`用法：yizhuan hubs <出发站> <目的站> [选项]
 
 列出两端共同直达的中转枢纽，按前段与后段车程之和排序。
 只统计直达车次，不校验接续时间；用于无解时判断“绕哪个枢纽可能可行”。
@@ -74,7 +74,7 @@ export function printHelp(topic?: string): void {
     return;
   }
   if (topic === 'update') {
-    process.stdout.write(`用法：train-transfer update [选项]
+    process.stdout.write(`用法：yizhuan update [选项]
 
 默认 dry-run：在临时目录跑更新并报告差异，不写目标目录。
 
@@ -92,7 +92,7 @@ export function printHelp(topic?: string): void {
     return;
   }
   if (topic === 'data-check') {
-    process.stdout.write(`用法：train-transfer data-check [选项]
+    process.stdout.write(`用法：yizhuan data-check [选项]
 
 校验时刻表、站名、经纬度、站台和清单的格式与版本一致性。
 默认只读；缺少数据清单时给出警告，不视为失败。
@@ -106,14 +106,14 @@ export function printHelp(topic?: string): void {
   }
   if (topic === 'snapshots') {
     process.stdout.write(`用法：
-  train-transfer snapshots list [选项]
-  train-transfer snapshots sync --date YYYY-MM-DD [选项]
-  train-transfer snapshots prewarm [选项]
-  train-transfer snapshots identity --date YYYY-MM-DD [选项]
-  train-transfer snapshots prune [选项]
-  train-transfer snapshots station <站名> --from YYYY-MM-DD --to YYYY-MM-DD [选项]
-  train-transfer snapshots discovery-stats [--from YYYY-MM-DD] [--to YYYY-MM-DD] [选项]
-  train-transfer snapshots train <车次> --date YYYY-MM-DD [选项]
+  yizhuan snapshots list [选项]
+  yizhuan snapshots sync --date YYYY-MM-DD [选项]
+  yizhuan snapshots prewarm [选项]
+  yizhuan snapshots identity --date YYYY-MM-DD [选项]
+  yizhuan snapshots prune [选项]
+  yizhuan snapshots station <站名> --from YYYY-MM-DD --to YYYY-MM-DD [选项]
+  yizhuan snapshots discovery-stats [--from YYYY-MM-DD] [--to YYYY-MM-DD] [选项]
+  yizhuan snapshots train <车次> --date YYYY-MM-DD [选项]
 
 日期快照按服务日（始发日）存放在单个 SQLite 数据库，不再生成按日 txt。
 list 只盘点快照与账本，不联网；sync 按乘车日窗口做有限刷新；
@@ -146,9 +146,9 @@ prune / train 会写库，默认只写本机 state，不写仓库种子。
     return;
   }
   if (topic === 'online') {
-    process.stdout.write(`用法：train-transfer online <车次> --from <站> --to <站> [选项]
+    process.stdout.write(`用法：yizhuan online <车次> --from <站> --to <站> [选项]
 
-通过本机 train-transfer 服务端查询只读在线增强；浏览器与 CLI 都不直连 12306。
+通过本机 yizhuan 服务端查询只读在线增强；浏览器与 CLI 都不直连 12306。
 上游失败、超时或改版时返回“不可用”，不影响离线搜索。
 
   --date YYYY-MM-DD   乘车日期，默认今天
@@ -161,7 +161,7 @@ prune / train 会写库，默认只写本机 state，不写仓库种子。
     return;
   }
   if (topic === 'provenance') {
-    process.stdout.write(`用法：train-transfer provenance [选项]
+    process.stdout.write(`用法：yizhuan provenance [选项]
 
 盘点同城接驳、手动补站、站台与站点文件的来源、优先级、核验时间和数据版本。
 来源记录写入 snapshots.db 的 derived_provenance 表；内容未变时不会重复刷新。
@@ -179,7 +179,7 @@ prune / train 会写库，默认只写本机 state，不写仓库种子。
   process.stdout.write(`驿转 CLI ${VERSION}
 
 用法：
-  train-transfer <命令> [参数]
+  yizhuan <命令> [参数]
   bun run cli <命令> [参数]
 
 命令：
@@ -202,21 +202,21 @@ prune / train 会写库，默认只写本机 state，不写仓库种子。
   -V, --version       显示版本
 
 示例：
-  train-transfer search 北京 上海 --depart 07:00 --arrive-before 22:00
-  train-transfer search 北京南 杭州东 --mode multi --json
-  train-transfer search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
-  train-transfer hubs 北京 上海 --limit 15
-  train-transfer stations 北京 --limit 20
-  train-transfer info
-  train-transfer snapshots sync --date 2026-12-05 --days 1
-  train-transfer snapshots prewarm --days 6 --budget 2
-  train-transfer snapshots identity --date 2026-12-07 --budget 8
-  train-transfer snapshots prune --keep-past 3 --keep-future 10
-  train-transfer snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
-  train-transfer snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
-  train-transfer snapshots train G1 --date 2026-12-07
-  train-transfer provenance --kind manual-stop --all
-  train-transfer online G1 --from 北京南 --to 上海虹桥 --date 2026-12-05
-  train-transfer data-check --data-dir data/base
+  yizhuan search 北京 上海 --depart 07:00 --arrive-before 22:00
+  yizhuan search 北京南 杭州东 --mode multi --json
+  yizhuan search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
+  yizhuan hubs 北京 上海 --limit 15
+  yizhuan stations 北京 --limit 20
+  yizhuan info
+  yizhuan snapshots sync --date 2026-12-05 --days 1
+  yizhuan snapshots prewarm --days 6 --budget 2
+  yizhuan snapshots identity --date 2026-12-07 --budget 8
+  yizhuan snapshots prune --keep-past 3 --keep-future 10
+  yizhuan snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
+  yizhuan snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
+  yizhuan snapshots train G1 --date 2026-12-07
+  yizhuan provenance --kind manual-stop --all
+  yizhuan online G1 --from 北京南 --to 上海虹桥 --date 2026-12-05
+  yizhuan data-check --data-dir data/base
 `);
 }

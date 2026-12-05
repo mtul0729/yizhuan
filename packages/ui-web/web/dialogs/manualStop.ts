@@ -4,7 +4,7 @@ import {
   formatHm,
   normalizeTrainCode,
   type ManualStop,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import { api } from '../api/client';
 import type { TrainStopsPayload } from '../api/types';
 import { button, clear, el } from '../dom';

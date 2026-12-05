@@ -1,6 +1,6 @@
 /** 行程展示 DTO 的 DOM 适配器：只组织节点，不推导行程事实。 */
-import type { JourneyView, JourneyViewLine } from '@train-transfer/core';
-import { journeyViewLineText, journeyTightTransferText } from '@train-transfer/core';
+import type { JourneyView, JourneyViewLine } from '@yizhuan/core';
+import { journeyViewLineText, journeyTightTransferText } from '@yizhuan/core';
 import { el } from '../dom';
 
 function legEndpoint(

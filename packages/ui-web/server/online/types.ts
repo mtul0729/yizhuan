@@ -1,5 +1,5 @@
 /** 在线增强的公共类型：只包含展示需要的字段，不携带 Cookie 或会话。 */
-import type { JsonCacheStore } from '@train-transfer/core/server';
+import type { JsonCacheStore } from '@yizhuan/core/server';
 
 export type FetchLike = (
   input: string | URL | Request,

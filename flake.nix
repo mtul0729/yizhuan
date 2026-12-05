@@ -93,10 +93,10 @@
 
           shellHook = ''
             if [ ! -d node_modules ]; then
-              echo "train-transfer: 首次进入，请先运行 bun install" >&2
+              echo "yizhuan: 首次进入，请先运行 bun install" >&2
             fi
-            echo "train-transfer dev shell: bun $(bun --version)"
-            echo "train-transfer dev shell: rust $(rustc --version)"
+            echo "yizhuan dev shell: bun $(bun --version)"
+            echo "yizhuan dev shell: rust $(rustc --version)"
           '';
         };
 
@@ -118,9 +118,9 @@
 
           shellHook = ''
             if [ ! -d node_modules ]; then
-              echo "train-transfer: 首次进入，请先运行 bun install" >&2
+              echo "yizhuan: 首次进入，请先运行 bun install" >&2
             fi
-            echo "train-transfer android shell: SDK $ANDROID_HOME"
+            echo "yizhuan android shell: SDK $ANDROID_HOME"
             echo "Java: $(java -version 2>&1 | head -1)"
           '';
         };

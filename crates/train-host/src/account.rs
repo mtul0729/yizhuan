@@ -527,7 +527,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(error) => {
-                eprintln!("train-transfer account session load: {error}");
+                eprintln!("yizhuan account session load: {error}");
                 return;
             }
         };
@@ -566,7 +566,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         let body = match serde_json::to_string(&session) {
             Ok(body) => body,
             Err(error) => {
-                eprintln!("train-transfer account session save: {error}");
+                eprintln!("yizhuan account session save: {error}");
                 return;
             }
         };
@@ -574,7 +574,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             return;
         };
         if let Err(error) = std::fs::create_dir_all(parent) {
-            eprintln!("train-transfer account session save: {error}");
+            eprintln!("yizhuan account session save: {error}");
             return;
         }
         let temp = path.with_extension(format!(
@@ -583,7 +583,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             QR_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         if let Err(error) = std::fs::write(&temp, body + "\n") {
-            eprintln!("train-transfer account session save: {error}");
+            eprintln!("yizhuan account session save: {error}");
             let _ = std::fs::remove_file(&temp);
             return;
         }
@@ -593,7 +593,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
         }
         if let Err(error) = replace_session_file(&temp, path) {
-            eprintln!("train-transfer account session save: {error}");
+            eprintln!("yizhuan account session save: {error}");
             let _ = std::fs::remove_file(&temp);
         }
     }
@@ -605,7 +605,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("train-transfer account session remove: {error}"),
+            Err(error) => eprintln!("yizhuan account session remove: {error}"),
         }
     }
 }

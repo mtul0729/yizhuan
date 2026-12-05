@@ -12,7 +12,7 @@ import {
   parseDataManifest,
   readTimetableHeader,
   type DataManifest,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 
 function sha256File(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');

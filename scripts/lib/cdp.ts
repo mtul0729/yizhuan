@@ -198,7 +198,7 @@ export function chromeBinary(): string {
 
 export async function launchChrome(options: { windowSize?: string } = {}): Promise<ChromeHandle> {
   const windowSize = options.windowSize ?? '1440,1100';
-  const profile = await mkdtemp(join(tmpdir(), 'train-transfer-chrome-'));
+  const profile = await mkdtemp(join(tmpdir(), 'yizhuan-chrome-'));
   const child = Bun.spawn(
     [
       chromeBinary(),

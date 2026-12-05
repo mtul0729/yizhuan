@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const repoRoot = path.resolve(import.meta.dir, '../../..');
 const dataDir = path.join(repoRoot, 'data/base');
-const tempRoot = mkdtempSync(path.join(tmpdir(), 'train-transfer-matrix-'));
+const tempRoot = mkdtempSync(path.join(tmpdir(), 'yizhuan-matrix-'));
 
 afterAll(() => rmSync(tempRoot, { recursive: true, force: true }));
 

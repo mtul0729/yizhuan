@@ -14,7 +14,7 @@ Environment=TRAIN_WWW_DIR=%h/.local/state/yizhuan/www
 Environment=TRAIN_WEB_HOST=0.0.0.0
 Environment=TRAIN_WEB_PORT=8766
 ExecStartPre=/run/current-system/sw/bin/nix develop %h/projects/yizhuan -c bash -c 'state="$HOME/.local/state"; if [ -d "$state/train-transfer" ] && [ ! -e "$state/yizhuan" ]; then mv "$state/train-transfer" "$state/yizhuan" || { echo "无法迁移 $state/train-transfer 到 $state/yizhuan，停止启动以免数据分裂。" >&2; exit 1; }; fi; bun scripts/sync-seed-data.mjs --data-dir "$state/yizhuan/data" && cargo build --release -p train-service'
-ExecStart=%h/projects/yizhuan/target/release/train-transfer-server
+ExecStart=%h/projects/yizhuan/target/release/yizhuan-server
 Restart=on-failure
 RestartSec=5
 

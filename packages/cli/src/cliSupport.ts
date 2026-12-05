@@ -3,7 +3,7 @@ import {
   PRODUCT_SEARCH_DEFAULTS,
   parseHm,
   type SearchMode,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import { UsageError, has, str, type ParsedArgs } from './args';
 import { parseDate } from './update';
 

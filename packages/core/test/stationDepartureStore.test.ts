@@ -11,7 +11,7 @@ const dirs: string[] = [];
 const stores: Array<{ close(): void }> = [];
 
 function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-station-index-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-station-index-'));
   dirs.push(dir);
   return dir;
 }

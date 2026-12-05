@@ -28,7 +28,7 @@ async function cli(args: string[]): Promise<CliResult> {
 }
 
 function makeDataDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'train-transfer-provenance-cli-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yizhuan-provenance-cli-'));
   dirs.push(dir);
   fs.writeFileSync(
     path.join(dir, '列车时刻表.txt'),

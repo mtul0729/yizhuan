@@ -13,7 +13,7 @@ fn temp_db_path(label: &str) -> PathBuf {
         .unwrap()
         .as_nanos();
     std::env::temp_dir().join(format!(
-        "train-transfer-{label}-{}-{nanos}.db",
+        "yizhuan-{label}-{}-{nanos}.db",
         std::process::id()
     ))
 }

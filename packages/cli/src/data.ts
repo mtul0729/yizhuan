@@ -5,7 +5,7 @@ import {
   defaultSnapshotDbPath,
   defaultUpdateCacheDir,
   stateDataDir as coreStateDataDir,
-} from '@train-transfer/core/server';
+} from '@yizhuan/core/server';
 
 export const TIMETABLE_FILE = '列车时刻表.txt';
 

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "train-transfer-android"
+rootProject.name = "yizhuan-android"
 include(":app")

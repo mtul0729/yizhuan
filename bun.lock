@@ -3,21 +3,21 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "train-transfer",
+      "name": "yizhuan",
       "devDependencies": {
         "@types/bun": "^1.4.0",
         "typescript": "^5.6.0",
       },
     },
     "packages/cli": {
-      "name": "@train-transfer/cli",
+      "name": "@yizhuan/cli",
       "version": "0.1.0",
       "bin": {
-        "train-transfer": "./src/main.ts",
+        "yizhuan": "./src/main.ts",
       },
       "dependencies": {
-        "@train-transfer/core": "workspace:*",
-        "@train-transfer/data-manifest": "workspace:*",
+        "@yizhuan/core": "workspace:*",
+        "@yizhuan/data-manifest": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "^1.4.0",
@@ -25,25 +25,25 @@
       },
     },
     "packages/core": {
-      "name": "@train-transfer/core",
+      "name": "@yizhuan/core",
       "version": "0.1.0",
       "devDependencies": {
         "typescript": "^5.6.0",
       },
     },
     "packages/data-manifest": {
-      "name": "@train-transfer/data-manifest",
+      "name": "@yizhuan/data-manifest",
       "version": "0.1.0",
       "dependencies": {
-        "@train-transfer/core": "workspace:*",
+        "@yizhuan/core": "workspace:*",
       },
     },
     "packages/ui-web": {
-      "name": "@train-transfer/ui-web",
+      "name": "@yizhuan/ui-web",
       "version": "0.1.0",
       "dependencies": {
-        "@train-transfer/core": "workspace:*",
-        "@train-transfer/data-manifest": "workspace:*",
+        "@yizhuan/core": "workspace:*",
+        "@yizhuan/data-manifest": "workspace:*",
       },
       "devDependencies": {
         "typescript": "^5.6.0",
@@ -51,13 +51,13 @@
     },
   },
   "packages": {
-    "@train-transfer/cli": ["@train-transfer/cli@workspace:packages/cli"],
+    "@yizhuan/cli": ["@yizhuan/cli@workspace:packages/cli"],
 
-    "@train-transfer/core": ["@train-transfer/core@workspace:packages/core"],
+    "@yizhuan/core": ["@yizhuan/core@workspace:packages/core"],
 
-    "@train-transfer/data-manifest": ["@train-transfer/data-manifest@workspace:packages/data-manifest"],
+    "@yizhuan/data-manifest": ["@yizhuan/data-manifest@workspace:packages/data-manifest"],
 
-    "@train-transfer/ui-web": ["@train-transfer/ui-web@workspace:packages/ui-web"],
+    "@yizhuan/ui-web": ["@yizhuan/ui-web@workspace:packages/ui-web"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

@@ -5,7 +5,7 @@ import {
   normalizeTrainCode,
   type TimetableData,
   type Train,
-} from '@train-transfer/core';
+} from '@yizhuan/core';
 import {
   UsageError,
   assertKnown,
@@ -25,7 +25,7 @@ import { loadData } from './loadData';
 
 export async function runHubs(args: ParsedArgs): Promise<void> {
   assertKnown(args, HUBS_OPTIONS);
-  assertPositionals(args, 2, 2, 'train-transfer hubs <出发站> <目的站> [选项]');
+  assertPositionals(args, 2, 2, 'yizhuan hubs <出发站> <目的站> [选项]');
   const from = args.positionals[0].trim();
   const to = args.positionals[1].trim();
   if (!from || !to) throw new UsageError('出发站和目的站不能为空');
@@ -69,7 +69,7 @@ export async function runHubs(args: ParsedArgs): Promise<void> {
 
 export async function runStations(args: ParsedArgs): Promise<void> {
   assertKnown(args, STATIONS_OPTIONS);
-  assertPositionals(args, 0, 1, 'train-transfer stations [关键字] [--limit N]');
+  assertPositionals(args, 0, 1, 'yizhuan stations [关键字] [--limit N]');
   const keyword = (args.positionals[0] || '').trim();
   const limit = num(args, 'limit', 30, 1, 5000);
   const { data, location } = await loadData(args, false);
@@ -104,7 +104,7 @@ export async function runStations(args: ParsedArgs): Promise<void> {
 
 export async function runInfo(args: ParsedArgs): Promise<void> {
   assertKnown(args, []);
-  assertPositionals(args, 0, 0, 'train-transfer info');
+  assertPositionals(args, 0, 0, 'yizhuan info');
   const { data, location } = await loadData(args, false);
   if (has(args, 'json')) {
     writeJson({
@@ -162,7 +162,7 @@ function trainStopsJson(data: TimetableData, train: Train): StopJson[] {
 
 export async function runStops(args: ParsedArgs): Promise<void> {
   assertKnown(args, STOPS_OPTIONS);
-  assertPositionals(args, 1, 1, 'train-transfer stops <车次>');
+  assertPositionals(args, 1, 1, 'yizhuan stops <车次>');
   const query = args.positionals[0].trim();
   if (!query) throw new UsageError('车次不能为空');
   const { data, location } = await loadData(args, true);
