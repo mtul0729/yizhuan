@@ -475,3 +475,115 @@ fn next_run_id(now: &str) -> String {
         COUNTER.fetch_add(1, Ordering::Relaxed)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(label: &str) -> TempDir {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "train-provenance-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    fn record(kind: &str, key: &str, detail: &str, checked_at: &str) -> ProvenanceRecord {
+        ProvenanceRecord {
+            kind: kind.into(),
+            key: key.into(),
+            source: "测试来源".into(),
+            source_priority: PRIORITY_MANUAL,
+            checked_at: checked_at.into(),
+            data_version: "20261130".into(),
+            detail: detail.into(),
+        }
+    }
+
+    #[test]
+    fn fingerprint_skips_duplicates_and_prunes_replaced_rows() {
+        let temp = temp_dir("dedupe");
+        let mut store = SqliteProvenanceStore::open(&temp.0.join("snapshots.db")).unwrap();
+        let build = ProvenanceBuild {
+            fingerprint: "dataset-v1".into(),
+            records: vec![
+                record(
+                    "city-link",
+                    "上海|北京",
+                    "minutes=30",
+                    "2026-11-30T02:00:00.000Z",
+                ),
+                record(
+                    "platform",
+                    "站台信息.txt",
+                    "entries=1;sha256=abc123;size=42",
+                    "2026-11-30T01:00:00.000Z",
+                ),
+            ],
+        };
+
+        let first = store.record(&build, "2026-11-30T04:00:00.000Z").unwrap();
+        assert!(!first.skipped);
+        assert_eq!(first.written, build.records.len());
+        assert_eq!(store.count().unwrap(), build.records.len() as i64);
+
+        let again = store.record(&build, "2026-11-30T05:00:00.000Z").unwrap();
+        assert!(again.skipped);
+        assert_eq!(store.count().unwrap(), build.records.len() as i64);
+
+        let changed = ProvenanceBuild {
+            fingerprint: "dataset-v1-changed".into(),
+            records: vec![record(
+                "city-link",
+                "上海|北京",
+                "minutes=99",
+                "2026-12-01T00:00:00.000Z",
+            )],
+        };
+        let third = store.record(&changed, "2026-12-01T04:00:00.000Z").unwrap();
+        assert!(!third.skipped);
+
+        assert!(
+            store
+                .list(&ProvenanceFilter {
+                    kind: Some("platform".into()),
+                    ..ProvenanceFilter::default()
+                })
+                .unwrap()
+                .is_empty()
+        );
+        let city = store
+            .list(&ProvenanceFilter {
+                kind: Some("city-link".into()),
+                ..ProvenanceFilter::default()
+            })
+            .unwrap();
+        assert_eq!(city.len(), 1);
+        assert_eq!(city[0].detail, "minutes=99");
+        assert_eq!(city[0].checked_at, "2026-12-01T00:00:00.000Z");
+        assert!(
+            store
+                .summary()
+                .unwrap()
+                .iter()
+                .any(|row| row.kind == "city-link")
+        );
+    }
+}
