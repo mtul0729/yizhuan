@@ -126,7 +126,7 @@ pub fn strip_snapshot_identity_metadata(text: &str) -> String {
 /// SHA-256 内容哈希，只覆盖排班正文。
 pub fn snapshot_content_hash(text: &str) -> String {
     let digest = Sha256::digest(strip_snapshot_identity_metadata(text).as_bytes());
-    format!("{digest:x}")
+    hex::encode(digest)
 }
 
 /// 将已知稳定身份写入快照正文；函数幂等，已有元数据先移除再按表重建。

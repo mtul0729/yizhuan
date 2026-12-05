@@ -9,6 +9,7 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow.workspace = true
+hex.workspace = true
 jiff.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde.workspace = true
