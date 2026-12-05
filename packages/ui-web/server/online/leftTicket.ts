@@ -1,4 +1,4 @@
-import { normalizeTrainCode } from '@yizhuan/core';
+import { normalizeTrainCode } from '../../shared/text';
 import {
   LEFT_TICKET_REFERER,
   KYFW_ORIGIN,

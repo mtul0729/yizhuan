@@ -1,5 +1,6 @@
 /** 搜索用例：参数组装 → 服务端搜索 → 结果/错误写入状态，并持久化设置与历史。 */
-import { AppSettings, todayLocalIso } from '@yizhuan/core';
+import { AppSettings } from '@yizhuan/core';
+import { todayLocalIso } from '../shared/text';
 import { api } from './api/client';
 import type { DataInfo, SearchResultPayload, UpdatePayload } from './api/types';
 import {

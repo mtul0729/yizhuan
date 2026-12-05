@@ -17,6 +17,7 @@
   },
   "include": [
     "web/**/*.ts",
+    "shared/**/*.ts",
     "scripts/**/*.ts",
     "test/**/*.ts",
     "../../scripts/**/*.ts"

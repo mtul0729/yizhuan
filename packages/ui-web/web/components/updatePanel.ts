@@ -1,5 +1,5 @@
 /** 数据更新/设置：版本状态、开行日期、重新载入、导入与日志。 */
-import { todayLocalIso } from '@yizhuan/core';
+import { todayLocalIso } from '../../shared/text';
 import { reloadCoreData, runUpdate } from '../actions';
 import { api } from '../api/client';
 import { button, checkbox, el, setChecked, setDisabled, setValue } from '../dom';
