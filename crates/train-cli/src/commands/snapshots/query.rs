@@ -1,16 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
+use train_core::service_calendar::base_code;
 use train_core::{
-    DISCOVERY_AUDIT_SOURCE, DiscoverWindowOptions, TrainIdentityRecord, TrainStopSyncAction,
-    TrainStopSyncOptions, add_days_iso, discover_window_trains, format_hm_with_day, is_iso_date,
-    snapshot_window, sync_train_stops,
+    DISCOVERY_AUDIT_SOURCE, DiscoverWindowOptions, RunStatus, TrainIdentityRecord,
+    TrainStopSyncAction, TrainStopSyncOptions, add_days_iso, discover_window_trains,
+    format_hm_with_day, is_iso_date, snapshot_window, sync_train_stops,
 };
 use train_host::data::{
     current_local_date, resolve_read_data_dir, resolve_snapshot_cache_dir,
     resolve_writable_data_dir,
 };
+use train_host::service_status::NetworkStoppedVerifier;
 use train_host::snapshots::{
     DiscoveryAuditRecord, DiscoveryPlanEffectRecord, DiscoveryStatsFilter,
     SqliteDiscoveryStatsStore, SqliteIdentityStore, SqliteJsonCache, SqliteSnapshotLedger,
@@ -22,13 +24,13 @@ use super::ledger::print_snapshot_plan;
 use super::shared::import_station_codes_from_runtime;
 use crate::args::{
     SnapshotDiscoverArgs, SnapshotDiscoveryStatsArgs, SnapshotIdentityArgs, SnapshotPlanArgs,
-    SnapshotStationArgs, SnapshotTrainArgs,
+    SnapshotStationArgs, SnapshotStatusArgs, SnapshotTrainArgs,
 };
 use crate::output::{
     DiscoverJson, DiscoveryAuditJson, DiscoveryAuditSummaryJson, DiscoveryPlanEffectJson,
     DiscoveryPlanEffectRowJson, DiscoveryPlanEffectSummaryJson, DiscoverySkipJson,
-    DiscoveryStatsJson, SnapshotIdentityJson, StationDepartureJson, StationQueryJson,
-    TrainStopSyncJson, print_json,
+    DiscoveryStatsJson, SnapshotIdentityJson, SnapshotStatusJson, SnapshotStatusTrainJson,
+    StationDepartureJson, StationQueryJson, TrainStopSyncJson, print_json,
 };
 
 pub(super) fn run_snapshot_plan(args: SnapshotPlanArgs) -> Result<()> {
@@ -244,6 +246,86 @@ pub(super) fn run_snapshot_station(args: SnapshotStationArgs) -> Result<ExitCode
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn run_snapshot_status(args: SnapshotStatusArgs) -> Result<ExitCode> {
+    if !is_iso_date(&args.date) {
+        bail!("--date 需要 YYYY-MM-DD，收到 {}", args.date);
+    }
+    if args.budget > 128 {
+        bail!("--budget 需要在 0–128 之间");
+    }
+    let data_dir = resolve_writable_data_dir(args.data_dir.as_deref())?;
+    let db_path = resolve_snapshot_db(&data_dir, args.db.as_deref());
+    let mut departures = SqliteStationDepartureStore::open(&db_path)?;
+    let found = departures.query(&args.station, &args.date, &args.date)?;
+    let mut codes = Vec::new();
+    let mut seen = HashSet::new();
+    for row in &found.rows {
+        let code = base_code(&row.train_code);
+        if !code.is_empty() && seen.insert(code.clone()) {
+            codes.push(code);
+        }
+    }
+    let departures = codes.len();
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let identity = SqliteIdentityStore::open(&db_path)?;
+    let mut verifier = NetworkStoppedVerifier::new(Some(Box::new(identity)), now_ms);
+    let pending = verifier.pending_codes(&codes, &args.date, args.force);
+    let selected: Vec<String> = pending.iter().take(args.budget).cloned().collect();
+    let remaining = pending.len() - selected.len();
+    let statuses = verifier.statuses_with(&selected, &args.date, args.force);
+    let rows: Vec<(String, RunStatus)> = selected.into_iter().zip(statuses).collect();
+    let running = rows
+        .iter()
+        .filter(|row| row.1 == RunStatus::Running)
+        .count();
+    let stopped = rows
+        .iter()
+        .filter(|row| row.1 == RunStatus::Stopped)
+        .count();
+    let unknown = rows.len() - running - stopped;
+
+    if args.json {
+        print_json(&SnapshotStatusJson {
+            station: args.station.trim().to_string(),
+            service_date: args.date.clone(),
+            departures,
+            budget: args.budget,
+            checked: rows.len(),
+            running,
+            stopped,
+            unknown,
+            remaining,
+            trains: rows
+                .iter()
+                .map(|(code, status)| SnapshotStatusTrainJson {
+                    train_code: code.clone(),
+                    status: status.as_i64(),
+                })
+                .collect(),
+        })?;
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    println!("站名：{}", args.station.trim());
+    println!("服务日：{}", args.date);
+    println!(
+        "发车车次：{departures}；本次核验：{}；运行 {running} / 停运 {stopped} / 未知 {unknown}；待核验：{remaining}",
+        rows.len()
+    );
+    for (code, status) in rows {
+        println!("{code}\t{}", status_text(status));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn status_text(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Running => "运行",
+        RunStatus::Stopped => "停运",
+        RunStatus::Unknown => "未知",
+    }
 }
 
 pub(super) fn run_snapshot_discover(args: SnapshotDiscoverArgs) -> Result<ExitCode> {

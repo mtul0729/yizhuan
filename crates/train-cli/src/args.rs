@@ -194,6 +194,8 @@ pub(crate) enum SnapshotsCommand {
     Train(SnapshotTrainArgs),
     /// 查询某站在日期区间内的发车
     Station(SnapshotStationArgs),
+    /// 主动核验某站某日发车的 12306 开行状态
+    Status(SnapshotStatusArgs),
     /// 统计按查询补全的产出与重查效果，不联网
     DiscoveryStats(SnapshotDiscoveryStatsArgs),
     /// 用 12306 车站大屏发现并补全查询站对缺失的车次
@@ -371,6 +373,31 @@ pub(crate) struct SnapshotStationArgs {
     /// 结束服务日 YYYY-MM-DD；默认今天往后 7 天
     #[arg(long)]
     pub(crate) to: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotStatusArgs {
+    /// 服务日 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 站名；支持「北京南站」这类后缀
+    #[arg(long)]
+    pub(crate) station: String,
+    /// 本次最多核验几趟车，0 只盘点
+    #[arg(long, default_value_t = 24)]
+    pub(crate) budget: usize,
+    /// 忽略已有状态缓存，重核全部车次
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// 可写数据目录；默认本机 state，不接受仓库种子
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
     /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,

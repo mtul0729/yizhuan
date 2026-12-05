@@ -13,7 +13,7 @@ use crate::args::{SnapshotsArgs, SnapshotsCommand};
 use ledger::run_snapshot_prune;
 use query::{
     run_snapshot_discover, run_snapshot_discovery_stats, run_snapshot_identity, run_snapshot_plan,
-    run_snapshot_station, run_snapshot_train,
+    run_snapshot_station, run_snapshot_status, run_snapshot_train,
 };
 use render::run_snapshot_render;
 use sync::run_snapshot_sync;
@@ -30,6 +30,7 @@ pub(crate) fn run_snapshots(args: SnapshotsArgs) -> Result<ExitCode> {
         SnapshotsCommand::Render(args) => run_snapshot_render(args).map(|_| ExitCode::SUCCESS),
         SnapshotsCommand::Train(args) => run_snapshot_train(args),
         SnapshotsCommand::Station(args) => run_snapshot_station(args),
+        SnapshotsCommand::Status(args) => run_snapshot_status(args),
         SnapshotsCommand::DiscoveryStats(args) => run_snapshot_discovery_stats(args),
         SnapshotsCommand::Discover(args) => run_snapshot_discover(args),
         SnapshotsCommand::Identity(args) => run_snapshot_identity(args),

@@ -63,15 +63,46 @@ impl NetworkStoppedVerifier {
         }
     }
 
-    fn statuses(&mut self, codes: &[String], service_date: &str) -> Vec<RunStatus> {
-        let mut unique = Vec::new();
-        let mut seen = HashSet::new();
-        for code in codes {
-            let code = base_code(code);
-            if !code.is_empty() && seen.insert(code.clone()) {
-                unique.push(code);
-            }
+    /// 返回需要联网核验的车次；`force` 时忽略已存状态，其余按 `checked_at` 从旧到新。
+    pub fn pending_codes(
+        &mut self,
+        codes: &[String],
+        service_date: &str,
+        force: bool,
+    ) -> Vec<String> {
+        let unique = unique_codes(codes);
+        if force {
+            return unique;
         }
+        let stored = match self.store.as_mut() {
+            Some(store) => store.read_many(&unique, service_date).unwrap_or_default(),
+            None => HashMap::new(),
+        };
+        let mut pending: Vec<String> = unique
+            .into_iter()
+            .filter(|code| {
+                !stored
+                    .get(code)
+                    .is_some_and(|record| record.source == "12306" && is_fresh(record, self.now_ms))
+            })
+            .collect();
+        pending.sort_by_key(|code| {
+            stored
+                .get(code)
+                .map(|record| record.checked_at)
+                .unwrap_or(0)
+        });
+        pending
+    }
+
+    /// 核验并返回与输入对应的状态；结果写入持久化状态表。
+    pub fn statuses_with(
+        &mut self,
+        codes: &[String],
+        service_date: &str,
+        force: bool,
+    ) -> Vec<RunStatus> {
+        let unique = unique_codes(codes);
         let stored = match self.store.as_mut() {
             Some(store) => store.read_many(&unique, service_date).unwrap_or_default(),
             None => HashMap::new(),
@@ -79,12 +110,14 @@ impl NetworkStoppedVerifier {
         let mut statuses = HashMap::new();
         let mut pending = Vec::new();
         for code in &unique {
-            if let Some(record) = stored
-                .get(code)
-                .filter(|record| record.source == "12306" && is_fresh(record, self.now_ms))
-            {
-                statuses.insert(code.clone(), record.status);
-                continue;
+            if !force {
+                if let Some(record) = stored
+                    .get(code)
+                    .filter(|record| record.source == "12306" && is_fresh(record, self.now_ms))
+                {
+                    statuses.insert(code.clone(), record.status);
+                    continue;
+                }
             }
             pending.push(code.clone());
         }
@@ -131,7 +164,7 @@ impl NetworkStoppedVerifier {
 
 impl StoppedVerifier for NetworkStoppedVerifier {
     fn find_stopped(&mut self, codes: &[String], service_date: &str) -> HashSet<String> {
-        self.statuses(codes, service_date)
+        self.statuses_with(codes, service_date, false)
             .into_iter()
             .zip(codes)
             .filter(|(status, _)| *status == RunStatus::Stopped)
@@ -141,7 +174,7 @@ impl StoppedVerifier for NetworkStoppedVerifier {
     }
 
     fn find_not_running(&mut self, codes: &[String], service_date: &str) -> HashSet<String> {
-        self.statuses(codes, service_date)
+        self.statuses_with(codes, service_date, false)
             .into_iter()
             .zip(codes)
             .filter(|(status, _)| *status != RunStatus::Running)
@@ -153,6 +186,18 @@ impl StoppedVerifier for NetworkStoppedVerifier {
     fn take_network_checks(&mut self) -> usize {
         std::mem::take(&mut self.network_checks)
     }
+}
+
+fn unique_codes(codes: &[String]) -> Vec<String> {
+    let mut unique = Vec::new();
+    let mut seen = HashSet::new();
+    for code in codes {
+        let code = base_code(code);
+        if !code.is_empty() && seen.insert(code.clone()) {
+            unique.push(code);
+        }
+    }
+    unique
 }
 
 fn is_fresh(record: &ServiceStatusRecord, now_ms: i64) -> bool {
@@ -496,6 +541,65 @@ mod tests {
         let stopped = verifier.find_stopped(&["g1".to_string(), "G2".to_string()], "2026-12-01");
         assert_eq!(stopped, HashSet::from(["G1".to_string()]));
         assert_eq!(verifier.take_network_checks(), 0);
+    }
+
+    #[test]
+    fn pending_codes_skip_fresh_and_sort_by_checked_at() {
+        let now = 1_000_000_000_000;
+        let mut store = FakeStore::default();
+        store.records.insert(
+            "G1".to_string(),
+            status_record("G1", RunStatus::Running, now - 60_000, now - 60_000),
+        );
+        store.records.insert(
+            "G2".to_string(),
+            status_record("G2", RunStatus::Stopped, now - 11 * 60_000, now),
+        );
+        store.records.insert(
+            "G3".to_string(),
+            status_record("G3", RunStatus::Stopped, now - 20 * 60_000, now),
+        );
+        let mut verifier = NetworkStoppedVerifier::with_checker(
+            Some(Box::new(store)),
+            now,
+            Box::new(|_, _| -> RunStatus { panic!("pending must not hit 12306") }),
+        );
+        let codes = vec!["G1".to_string(), "G3".to_string(), "G2".to_string()];
+        assert_eq!(
+            verifier.pending_codes(&codes, "2026-12-01", false),
+            vec!["G3".to_string(), "G2".to_string()]
+        );
+        assert_eq!(verifier.pending_codes(&codes, "2026-12-01", true), codes);
+    }
+
+    #[test]
+    fn force_rechecks_fresh_status_and_keeps_train_no() {
+        let now = 1_000_000_000_000;
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let mut store = FakeStore {
+            writes: writes.clone(),
+            ..FakeStore::default()
+        };
+        let mut record = status_record("G1", RunStatus::Stopped, now - 60_000, now - 60_000);
+        record.train_no = Some("240000G1010".to_string());
+        store.records.insert("G1".to_string(), record);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let checked = calls.clone();
+        let mut verifier = NetworkStoppedVerifier::with_checker(
+            Some(Box::new(store)),
+            now,
+            Box::new(move |_, _| {
+                checked.fetch_add(1, Ordering::SeqCst);
+                RunStatus::Running
+            }),
+        );
+
+        let statuses = verifier.statuses_with(&["G1".to_string()], "2026-12-01", true);
+        assert_eq!(statuses, vec![RunStatus::Running]);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let writes = writes.lock().unwrap();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].train_no.as_deref(), Some("240000G1010"));
     }
 
     #[test]

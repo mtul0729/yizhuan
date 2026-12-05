@@ -269,6 +269,28 @@ pub(crate) struct StationQueryJson {
     pub(crate) departures: Vec<StationDepartureJson>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SnapshotStatusJson {
+    pub(crate) station: String,
+    pub(crate) service_date: String,
+    pub(crate) departures: usize,
+    pub(crate) budget: usize,
+    pub(crate) checked: usize,
+    pub(crate) running: usize,
+    pub(crate) stopped: usize,
+    pub(crate) unknown: usize,
+    pub(crate) remaining: usize,
+    pub(crate) trains: Vec<SnapshotStatusTrainJson>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SnapshotStatusTrainJson {
+    pub(crate) train_code: String,
+    pub(crate) status: i64,
+}
+
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DiscoveryAuditSummaryJson {
