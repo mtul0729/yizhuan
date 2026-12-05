@@ -88,7 +88,10 @@ pub use product_search::{
     apply_offline_cancellations, collect_journey_codes, collect_journey_codes_by_day,
     filter_stopped, search_product, search_product_set,
 };
-pub use search::{SearchOptions, SearchResult, direct_search, resolve_station, search_with_stats};
+pub use search::{
+    OriginSearchTiming, SearchOptions, SearchResult, SearchSetExecution, SearchSetReport,
+    direct_search, resolve_station, search_set_with_report, search_with_stats,
+};
 pub use search_modes::{
     DESKTOP_PROFILE, MOBILE_PROFILE, PerfProfile, TightTransfers, build_multi_options,
     build_split_options, format_mode_result, format_result, min_transfer_gap,

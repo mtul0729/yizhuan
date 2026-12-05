@@ -123,6 +123,7 @@ Windows PowerShell 5.1。
 | --- | --- | --- |
 | [data-format.md](docs/data-format.md) | 数据文件格式与校验 | 改数据契约 |
 | [local-deployment.md](docs/local-deployment.md) | 本机部署与时刻表按需更新 | 改部署方式 |
+| [performance-bench.md](docs/performance-bench.md) | 核心搜索离线基准的用法与边界 | 改基准或性能结论 |
 | [test-report.md](docs/test-report.md) | 自动生成的测试报告 | `bun run test:report` |
 
 ## 常用命令
@@ -151,6 +152,7 @@ bun run check:online-contract # 显式联网检查 12306 在线接口契约
 bun run smoke:web         # 浏览器冒烟：加载 → 示例查询
 bun run smoke:mobile      # 390×844 手机视口冒烟
 bun run accept:web        # 隔离数据 + 自起服务的浏览器验收（含城市出发）
+nix develop --command cargo run --release -p train-bench -- --help  # 核心搜索基准
 nix develop .#android     # Android SDK/JDK 开发环境
 ```
 

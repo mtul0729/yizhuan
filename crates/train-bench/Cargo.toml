@@ -1,0 +1,17 @@
+[package]
+name = "train-bench"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "yizhuan-bench"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+train-core = { path = "../train-core" }
+train-host = { path = "../train-host" }

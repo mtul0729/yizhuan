@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use crate::seat_rules::SeatRules;
 use crate::types::{Journey, Timetable};
@@ -19,6 +20,29 @@ pub const PRODUCT_ALLOWED_TYPES: [char; 10] = ['G', 'D', 'C', 'S', 'T', 'K', 'Z'
 pub struct SearchResult {
     pub journeys: Vec<Journey>,
     pub stats: String,
+}
+
+/// 候选集合搜索的执行方式；串行仅用于基准和故障对照。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSetExecution {
+    Parallel,
+    Serial,
+}
+
+/// 单个起点的搜索耗时与产出；`origin` 是时刻表内的车站 ID。
+#[derive(Debug, Clone)]
+pub struct OriginSearchTiming {
+    pub origin: usize,
+    pub elapsed: Duration,
+    pub candidates: usize,
+    pub journeys: usize,
+}
+
+/// 候选集合搜索报告；生产路径只消费 `result`。
+#[derive(Debug)]
+pub struct SearchSetReport {
+    pub result: SearchResult,
+    pub origins: Vec<OriginSearchTiming>,
 }
 
 /// 查询参数。默认值刻意采用产品默认，而不是引擎内部默认。
@@ -189,6 +213,20 @@ pub fn search_set_with_stats(
     to: &[usize],
     opt: &SearchOptions,
 ) -> SearchResult {
+    search_set_with_report(data, from, to, opt, SearchSetExecution::Parallel).result
+}
+
+/// 候选集合搜索，并返回每个起点的耗时。
+///
+/// `Parallel` 与生产路径一致；`Serial` 按起点顺序逐个执行，用于确认并行
+/// 加速比和定位负载不均衡。两者共用同一套去重、排序和截断逻辑。
+pub fn search_set_with_report(
+    data: &Timetable,
+    from: &[usize],
+    to: &[usize],
+    opt: &SearchOptions,
+    execution: SearchSetExecution,
+) -> SearchSetReport {
     let mut origins: Vec<usize> = from
         .iter()
         .copied()
@@ -204,9 +242,12 @@ pub fn search_set_with_stats(
     destinations.sort_unstable();
     destinations.dedup();
     if origins.is_empty() || destinations.is_empty() {
-        return SearchResult {
-            journeys: Vec::new(),
-            stats: "候选 0 条".to_string(),
+        return SearchSetReport {
+            result: SearchResult {
+                journeys: Vec::new(),
+                stats: "候选 0 条".to_string(),
+            },
+            origins: Vec::new(),
         };
     }
     let mut set_opt = opt.clone();
@@ -215,19 +256,24 @@ pub fn search_set_with_stats(
     }
     let mut journeys = Vec::new();
     let mut stats_total = 0usize;
-    for result in search_origins(data, &origins, &destinations, &set_opt) {
-        stats_total += result
-            .stats
-            .strip_prefix("候选 ")
-            .and_then(|rest| rest.strip_suffix(" 条"))
-            .and_then(|count| count.parse::<usize>().ok())
-            .unwrap_or(0);
-        journeys.extend(result.journeys);
+    let mut timings = Vec::new();
+    for run in search_origins(data, &origins, &destinations, &set_opt, execution) {
+        stats_total += run.candidates;
+        journeys.extend(run.result.journeys);
+        timings.push(OriginSearchTiming {
+            origin: run.origin,
+            elapsed: run.elapsed,
+            candidates: run.candidates,
+            journeys: run.journeys,
+        });
     }
     if origins.len() == 1 {
-        return SearchResult {
-            journeys,
-            stats: format!("候选 {stats_total} 条"),
+        return SearchSetReport {
+            result: SearchResult {
+                journeys,
+                stats: format!("候选 {stats_total} 条"),
+            },
+            origins: timings,
         };
     }
     let mut seen = HashSet::new();
@@ -239,14 +285,25 @@ pub fn search_set_with_stats(
             .then_with(|| b.first_dep.cmp(&a.first_dep))
     });
     journeys.truncate(opt.top_k);
-    SearchResult {
-        journeys,
-        stats: format!("候选 {stats_total} 条"),
+    SearchSetReport {
+        result: SearchResult {
+            journeys,
+            stats: format!("候选 {stats_total} 条"),
+        },
+        origins: timings,
     }
 }
 
 /// 单次候选集合查询最多使用的起点搜索线程数；限制标签存储的峰值内存。
 const SET_SEARCH_MAX_WORKERS: usize = 8;
+
+struct OriginRun {
+    origin: usize,
+    elapsed: Duration,
+    candidates: usize,
+    journeys: usize,
+    result: SearchResult,
+}
 
 fn search_origin(
     data: &Timetable,
@@ -268,16 +325,45 @@ fn search_origin(
     search_internal(data, origin, &origin_destinations, opt)
 }
 
+fn candidate_count(result: &SearchResult) -> usize {
+    result
+        .stats
+        .strip_prefix("候选 ")
+        .and_then(|rest| rest.strip_suffix(" 条"))
+        .and_then(|count| count.parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
+fn timed_origin(
+    data: &Timetable,
+    origin: usize,
+    destinations: &[usize],
+    opt: &SearchOptions,
+) -> OriginRun {
+    let started = Instant::now();
+    let result = search_origin(data, origin, destinations, opt);
+    let candidates = candidate_count(&result);
+    let journeys = result.journeys.len();
+    OriginRun {
+        origin,
+        elapsed: started.elapsed(),
+        candidates,
+        journeys,
+        result,
+    }
+}
+
 fn search_origins(
     data: &Timetable,
     origins: &[usize],
     destinations: &[usize],
     opt: &SearchOptions,
-) -> Vec<SearchResult> {
-    if origins.len() <= 1 {
+    execution: SearchSetExecution,
+) -> Vec<OriginRun> {
+    if execution == SearchSetExecution::Serial || origins.len() <= 1 {
         return origins
             .iter()
-            .map(|&origin| search_origin(data, origin, destinations, opt))
+            .map(|&origin| timed_origin(data, origin, destinations, opt))
             .collect();
     }
     let workers = std::thread::available_parallelism()
@@ -288,19 +374,17 @@ fn search_origins(
     if workers <= 1 {
         return origins
             .iter()
-            .map(|&origin| search_origin(data, origin, destinations, opt))
+            .map(|&origin| timed_origin(data, origin, destinations, opt))
             .collect();
     }
-    let mut indexed: Vec<(usize, SearchResult)> = std::thread::scope(|scope| {
+    let mut indexed: Vec<(usize, OriginRun)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|worker| {
                 scope.spawn(move || {
                     let mut results = Vec::new();
                     for index in (worker..origins.len()).step_by(workers) {
-                        results.push((
-                            index,
-                            search_origin(data, origins[index], destinations, opt),
-                        ));
+                        results
+                            .push((index, timed_origin(data, origins[index], destinations, opt)));
                     }
                     results
                 })

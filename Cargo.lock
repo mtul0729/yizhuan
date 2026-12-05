@@ -1506,6 +1506,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
+name = "train-bench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "jiff",
+ "serde",
+ "serde_json",
+ "train-core",
+ "train-host",
+]
+
+[[package]]
 name = "train-cli"
 version = "0.1.0"
 dependencies = [

@@ -695,3 +695,65 @@ fn set_search_allows_another_origin_as_destination() {
     assert_eq!(journey.legs[0].from_station, beijing);
     assert_eq!(journey.legs.last().unwrap().to_station, shanghai);
 }
+
+#[test]
+fn set_search_report_matches_serial_and_parallel() {
+    let data = set_fixture();
+    let origins = [station(&data, "北京南"), station(&data, "天津南")];
+    let destinations = [station(&data, "上海虹桥"), station(&data, "杭州东")];
+    let opt = SearchOptions::default();
+    let parallel = super::search_set_with_report(
+        &data,
+        &origins,
+        &destinations,
+        &opt,
+        SearchSetExecution::Parallel,
+    );
+    let serial = super::search_set_with_report(
+        &data,
+        &origins,
+        &destinations,
+        &opt,
+        SearchSetExecution::Serial,
+    );
+    let signatures = |result: &SearchResult| {
+        result
+            .journeys
+            .iter()
+            .map(|journey| journey.signature())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(signatures(&parallel.result), signatures(&serial.result));
+    assert_eq!(parallel.result.stats, serial.result.stats);
+    assert_eq!(parallel.origins.len(), origins.len());
+    assert_eq!(serial.origins.len(), origins.len());
+    for run in &parallel.origins {
+        assert!(origins.contains(&run.origin));
+        assert_eq!(run.journeys, 2);
+    }
+    assert_eq!(
+        serial
+            .origins
+            .iter()
+            .map(|run| run.candidates)
+            .sum::<usize>(),
+        4
+    );
+}
+
+#[test]
+fn set_search_report_keeps_one_timing_for_single_origin() {
+    let data = fixture();
+    let from = station(&data, "北京南");
+    let to = station(&data, "上海虹桥");
+    let report = super::search_set_with_report(
+        &data,
+        &[from],
+        &[to],
+        &SearchOptions::default(),
+        SearchSetExecution::Parallel,
+    );
+    assert_eq!(report.origins.len(), 1);
+    assert_eq!(report.origins[0].origin, from);
+    assert_eq!(report.result.journeys.len(), report.origins[0].journeys);
+}
