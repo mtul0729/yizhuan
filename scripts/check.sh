@@ -45,10 +45,6 @@ else
         ts_changed=1
         ts_dirs+=("packages/ui-web/test")
         ;;
-      packages/cli/*)
-        ts_changed=1
-        ts_dirs+=("packages/cli/test")
-        ;;
       packages/*)
         ts_changed=1
         ts_all=1

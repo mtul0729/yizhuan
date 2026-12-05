@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn binary() -> &'static str {
-    env!("CARGO_BIN_EXE_yizhuan-rs")
+    env!("CARGO_BIN_EXE_yizhuan")
 }
 
 fn repo_root() -> PathBuf {

@@ -225,40 +225,40 @@ Web 搜索在服务端完成 12306 核验后直接写同一份逐车状态；浏
 
 ```bash
 # 只盘点本地快照，不联网
-bun run cli snapshots list --data-dir data/base
+yizhuan snapshots list --data-dir data/base
 
 # 按乘车日窗口有限刷新；预算与 TTL 防止放大成全量抓取
-bun run cli snapshots sync --date 2026-12-05 --days 4 --budget 4
+yizhuan snapshots sync --date 2026-12-05 --days 4 --budget 4
 
 # 忽略 TTL 与失败退避，强制重抓整窗；仍受预算限制
-bun run cli snapshots sync --date 2026-12-05 --force --budget 4
+yizhuan snapshots sync --date 2026-12-05 --force --budget 4
 
 # 主动核验某站某日发车的 12306 开行状态；0 预算只盘点
-bun run cli snapshots status --date 2026-12-07 --station 北京南 --budget 24
+yizhuan snapshots status --date 2026-12-07 --station 北京南 --budget 24
 
 # 查询前显式同步同一窗口，再按刷新后的快照搜索
-bun run cli search 北京 上海 --date 2026-12-05 --sync
+yizhuan search 北京 上海 --date 2026-12-05 --sync
 
 # 一次比较多个乘车日；结果按日期分组，不合并不同日期的同号车
-bun run cli search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
+yizhuan search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
 
 # 只同步一趟车的停站，写入按车次覆盖
-bun run cli snapshots train G1 --date 2026-12-07
+yizhuan snapshots train G1 --date 2026-12-07
 
 # 查询某站在服务日区间内的发车（默认今天前 2 天到后 7 天）
-bun run cli snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
+yizhuan snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
 
 # 空闲预建：未来 7 天（窗口另含回看 2 天），单次最多 2 个；失败只记账
-bun run cli snapshots prewarm --days 6 --budget 2
+yizhuan snapshots prewarm --days 6 --budget 2
 
 # 手动清理：删掉 3 天前的过去快照，未来日期全部保留，且至少留最新 1 份
-bun run cli snapshots prune --keep-past 3
+yizhuan snapshots prune --keep-past 3
 
 # 查看按查询补全的产出、失败与换乘重查效果；只读，不联网
-bun run cli snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
+yizhuan snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
 
 # 盘点派生数据来源；--all 显示全部，--kind manual-stop 只看人工补站
-bun run cli provenance --kind manual-stop --all
+yizhuan provenance --kind manual-stop --all
 ```
 
 数据库不会被网页构建复制。构建产物只有页面、样式和基础数据；快照、逐车状态
@@ -315,16 +315,16 @@ bun run cli provenance --kind manual-stop --all
 
 ```bash
 # 只读检查：解析全部数据，报告清单缺失、哈希不一致和坏行
-bun run cli data-check --data-dir data/base
+yizhuan data-check --data-dir data/base
 
 # 首次给现有数据目录生成清单
-bun run cli data-check --data-dir data/base --write-manifest
+yizhuan data-check --data-dir data/base --write-manifest
 
 # 发布前严格模式：清单缺失或解析告警都返回非零
-bun run cli data-check --data-dir ~/.local/state/yizhuan/data --strict
+yizhuan data-check --data-dir ~/.local/state/yizhuan/data --strict
 
 # 更新流程会自动生成清单；apply 失败会回滚
-bun run cli update --apply
+yizhuan update --apply
 ```
 
 `数据清单.json` 只覆盖 5 个随版本更新的生成文件：时刻表、站台、双编号、

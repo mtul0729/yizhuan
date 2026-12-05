@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { SEED_SYNC_DATA_FILES } from '../packages/core/src/dataFiles.ts';
-import { stateDataDir } from '../packages/cli/src/data.ts';
+import { stateDataDir } from '@yizhuan/core/server';
 
 function parseArgs(argv) {
   let dataDir = '';

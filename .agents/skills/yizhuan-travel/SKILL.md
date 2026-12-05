@@ -13,12 +13,11 @@ Codex 会自动发现，不需要另外安装。
 
 优先用当前仓库里的 CLI，避免误用系统里的旧版本。按顺序试，取第一个可用的入口：
 
-1. 若当前在 yizhuan 仓库根目录（存在 `packages/cli/src/main.ts`）：首次先
-   `bun install`，再运行 `bun run cli --version`
+1. 若当前在 yizhuan 仓库根目录（存在 `crates/train-cli/Cargo.toml`）：首次先
+   `cargo build -p train-cli`，再运行 `target/debug/yizhuan --version`
 2. `yizhuan --version`
-3. `packages/cli/dist/yizhuan --version`
 
-仓库 CLI 需要 Bun 1.4+；没有 `bun` 时先让用户安装 Bun，不要改用其他数据源。
+仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun，也不要改用其他数据源。
 下文用 `yizhuan` 代指实际入口。凡是要引用给用户的时刻、车次、票价，都用
 `--json` 调用。三者都找不到时先问用户仓库或数据目录的位置。
 

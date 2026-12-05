@@ -126,7 +126,6 @@ Windows PowerShell 5.1。
 | [data-format.md](docs/data-format.md) | 数据文件格式与校验 | 改数据契约 |
 | [local-deployment.md](docs/local-deployment.md) | 本机部署与时刻表按需更新 | 改部署方式 |
 | [performance-bench.md](docs/performance-bench.md) | 核心搜索离线基准的用法与边界 | 改基准或性能结论 |
-| [test-report.md](docs/test-report.md) | 自动生成的测试报告 | `bun run test:report` |
 
 ## 常用命令
 
@@ -146,9 +145,8 @@ bun install               # 首次安装依赖
 bun run dev               # 本地开发（Rust 服务 + 热构建），http://127.0.0.1:5173
 bun run build             # Bun.build 生产构建，输出 packages/ui-web/dist
 bun run serve             # 启动 Rust 本机服务（需在 nix develop 内）
-bun run typecheck         # 核心、CLI 和 Web 的类型检查
-bun test                  # 核心、数据清单、CLI 与 Web 单测
-bun run test:report       # 跑测试和类型检查，生成 docs/test-report.md
+bun run typecheck         # 核心、数据清单和 Web 的类型检查
+bun test                  # 核心、数据清单与 Web 单测
 bun run data:check        # 校验数据文件、版本和数据清单
 bun run check:online-contract # 显式联网检查 12306 在线接口契约
 bun run smoke:web         # 浏览器冒烟：加载 → 示例查询
@@ -167,42 +165,44 @@ nix develop .#android     # Android SDK/JDK 开发环境
 
 ## 命令行
 
-CLI 的查询命令（`search`、`stations`、`info`、`stops`）由 Rust 二进制
-`yizhuan-rs` 执行，不经过 Web 服务，适合脚本和手动调用。`bun run cli` 是薄包装：
-参数会原样转交给 Rust，数据管理命令仍由 TypeScript 实现。包装器按
-`YIZHUAN_RS_BIN` → `target/release` → `target/debug` → `PATH` 查找二进制，
-找不到时自动运行 `cargo build -p train-cli`。
+CLI 是纯 Rust 二进制 `yizhuan`，不经过 Web 服务，也不经过 Bun。构建并加入
+`PATH` 后即可直接调用：
 
 ```bash
-bun run cli info
+cargo build -p train-cli
+export PATH="$PWD/target/debug:$PATH"
+```
 
-bun run cli search 北京 上海 \
+```bash
+yizhuan info
+
+yizhuan search 北京 上海 \
   --depart 07:00 --arrive-before 22:00
 
-bun run cli search 北京南 杭州东 --mode multi --json
-bun run cli search 北京 上海 --date 2026-12-01
-bun run cli search 北京 上海 --date 2026-12-01 --no-verify
-bun run cli search 北京 上海 --date 2026-12-05 --sync
-bun run cli search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
+yizhuan search 北京南 杭州东 --mode multi --json
+yizhuan search 北京 上海 --date 2026-12-01
+yizhuan search 北京 上海 --date 2026-12-01 --no-verify
+yizhuan search 北京 上海 --date 2026-12-05 --sync
+yizhuan search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
 
-bun run cli stations 北京 --limit 20
-bun run cli stops G1
-bun run cli snapshots list
-bun run cli snapshots sync --date 2026-12-05 --days 4 --budget 4
-bun run cli snapshots sync --date 2026-12-05 --force --budget 4
-bun run cli snapshots status --date 2026-12-07 --station 北京南 --budget 24
-bun run cli snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
-bun run cli snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
-bun run cli snapshots train G1 --date 2026-12-07
-bun run cli snapshots prewarm --days 6 --budget 2
-bun run cli snapshots prune --keep-past 3
-bun run cli provenance --kind manual-stop --all
-bun run cli data-check --data-dir data/base
+yizhuan stations 北京 --limit 20
+yizhuan stops G1
+yizhuan snapshots list
+yizhuan snapshots sync --date 2026-12-05 --days 4 --budget 4
+yizhuan snapshots sync --date 2026-12-05 --force --budget 4
+yizhuan snapshots status --date 2026-12-07 --station 北京南 --budget 24
+yizhuan snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
+yizhuan snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
+yizhuan snapshots train G1 --date 2026-12-07
+yizhuan snapshots prewarm --days 6 --budget 2
+yizhuan snapshots prune --keep-past 3
+yizhuan provenance --kind manual-stop --all
+yizhuan data-check --data-dir data/base
 
-bun run cli online G531 --date 2026-12-05 \
+yizhuan online G531 --date 2026-12-05 \
   --from 北京南 --to 上海虹桥
 
-bun run build:cli   # 构建 Rust CLI：target/release/yizhuan-rs
+bun run build:cli   # 构建发布版：target/release/yizhuan
 ```
 
 `search` 默认联网核验 12306 停运车次；不可用或离线场景用 `--no-verify` 跳过核验。
@@ -259,8 +259,8 @@ SQLite，缺少原始原因的记录显示为未归因。
 时刻表更新也走同一个入口，默认 dry-run：
 
 ```bash
-bun run cli update          # 下载、解析并报告差异，不写数据
-bun run cli update --apply  # 写入；自动快照，校验失败回滚
+yizhuan update          # 下载、解析并报告差异，不写数据
+yizhuan update --apply  # 写入；自动快照，校验失败回滚
 ```
 
 数据目录按以下顺序选择，第一个可用的生效：
@@ -271,7 +271,7 @@ bun run cli update --apply  # 写入；自动快照，校验失败回滚
    `%LOCALAPPDATA%\yizhuan\data`）
 4. 仓库冻结种子 `data/base`（可能不是最新）
 
-完整的 `search` 筛选、模式和输出选项见 `bun run cli help search`。
+完整的 `search` 筛选、模式和输出选项见 `yizhuan search --help`。
 
 ## Agent skill（skills + CLI）
 
@@ -285,16 +285,16 @@ Codex 会从当前目录向上扫描 `.agents/skills/`，所以在仓库根目�
 ```bash
 git clone https://github.com/mtul0729/yizhuan.git
 cd yizhuan
-bun install
+cargo build -p train-cli
 ```
 
 然后在仓库根目录启动 Codex，直接说需求，例如“帮我规划下周末北京去杭州，别太折腾”。
 其他支持项目级 `.agents/skills/` 的客户端同理；只支持个人 skill 目录的客户端，
 把 `.agents/skills/yizhuan-travel` 链接到它自己的 skills 目录。
 
-仓库 CLI 需要 Bun 1.4+。skill 优先调用当前仓库的 `bun run cli`，避免误用系统里的
-旧版本；找不到时才回退到 `yizhuan` 或 `packages/cli/dist/yizhuan`。它不会另起一套
-搜索逻辑，所有时刻表事实仍由本仓库 CLI 给出。
+skill 优先调用当前仓库构建出的 `target/debug/yizhuan`，避免误用系统里的旧版本；
+找不到时才回退到 `PATH` 里的 `yizhuan`。它不会另起一套搜索逻辑，所有时刻表事实
+仍由本仓库 CLI 给出。构建需要 Rust 工具链，不需要安装 Bun 也能查询。
 
 ## 搜索算法
 
@@ -324,23 +324,23 @@ Web 搜索与 CLI 共用这份状态。
 `snapshots identity --date YYYY-MM-DD` 按需补齐，不做全国枚举。
 
 每次成功更新会生成 `数据清单.json`，绑定 5 个生成文件的数据版本、大小和
-SHA-256；发布前用 `bun run cli data-check --strict` 检查。Web 构建也会校验已有清单，
+SHA-256；发布前用 `yizhuan data-check --strict` 检查。Web 构建也会校验已有清单，
 缺失时按当前数据生成到 `dist/data/`，因此种子数据不必提交清单文件。
 
 ## 时刻表维护
 
 ```bash
 # 默认 dry-run：下载并解析，只报告差异，不写数据目录
-bun run update:data
+yizhuan update
 
 # 真正写入本机 state；自动建快照，校验失败回滚
-bun run update:data --apply
+yizhuan update --apply
 
 # 只有确实要刷新仓库冻结种子时才显式指定
-bun run update:data --apply --data-dir data/base
+yizhuan update --apply --data-dir data/base
 
 # 不补录 12306 临客，快很多
-bun run update:data --no-temp
+yizhuan update --no-temp
 ```
 
 ## 部署
