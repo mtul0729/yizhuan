@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -44,8 +45,9 @@ impl FakeRunner {
     }
 }
 
+#[async_trait]
 impl UpdateRunner for FakeRunner {
-    fn update(&self, request: &UpdateRequest) -> Result<UpdateReport, String> {
+    async fn update(&self, request: &UpdateRequest) -> Result<UpdateReport, String> {
         self.calls.lock().unwrap().push(request.clone());
         self.report.lock().unwrap().take().unwrap()
     }

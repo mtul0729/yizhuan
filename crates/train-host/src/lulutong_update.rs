@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use jiff::civil::Date;
 use train_core::lulutong::{
     build_timetable_text, count_timetable_file_trains, is_newer_version, mark_cancelled,
@@ -54,6 +55,13 @@ pub trait UpdateBridge {
     fn download(&mut self, url: &str, target: &Path) -> Result<(), String>;
 }
 
+/// 更新预取的异步网络接口；版本检查与数据包下载不再占用阻塞池。
+#[async_trait]
+pub trait AsyncUpdateBridge: Send + Sync {
+    async fn fetch_text(&self, url: &str) -> Result<String, String>;
+    async fn download(&self, url: &str, target: &Path) -> Result<(), String>;
+}
+
 /// 真实网络桥：版本请求与数据包下载都使用 30 秒超时。
 pub struct NetworkBridge;
 
@@ -89,6 +97,141 @@ impl UpdateBridge for NetworkBridge {
     }
 }
 
+pub struct AsyncNetworkBridge;
+
+#[async_trait]
+impl AsyncUpdateBridge for AsyncNetworkBridge {
+    async fn fetch_text(&self, url: &str) -> Result<String, String> {
+        let response = http_client::shared_async()
+            .get(url)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| format!("请求失败：{error}"))?;
+        response
+            .text()
+            .await
+            .map(|text| text.trim_start_matches('\u{feff}').to_string())
+            .map_err(|error| format!("读取响应失败：{error}"))
+    }
+
+    async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
+        let mut response = http_client::shared_async()
+            .get(url)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| format!("下载失败：{error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("下载失败：HTTP {}", response.status()));
+        }
+        if let Some(parent) = target.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| format!("创建缓存目录失败：{error}"))?;
+        }
+        let mut file = tokio::fs::File::create(target)
+            .await
+            .map_err(|error| format!("创建下载文件失败：{error}"))?;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| format!("读取下载响应失败：{error}"))?
+        {
+            tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+                .await
+                .map_err(|error| format!("写入下载文件失败：{error}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// 异步预取结果：远端版本与（需要解包时的）本地 zip 路径。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedUpdate {
+    pub remote_version: String,
+    pub temp_version: String,
+    pub zip: Option<PathBuf>,
+}
+
+/// 先检查远端版本，必要时把数据包下载到缓存；解包与解析仍由调用方完成。
+pub async fn prepare_update_async<B: AsyncUpdateBridge>(
+    bridge: &B,
+    cache_root: &Path,
+    log: &(dyn Fn(&str) + Send + Sync),
+) -> Result<PreparedUpdate, String> {
+    tokio::fs::create_dir_all(cache_root)
+        .await
+        .map_err(|error| format!("创建缓存目录失败：{error}"))?;
+    log("正在检查路路通数据版本 ...");
+    let text = bridge.fetch_text(VERSION_URL).await.unwrap_or_default();
+    let info = parse_remote_info(&text);
+    let remote_version = info.data.clone();
+    if remote_version.is_empty() {
+        return Err("无法获取远端数据版本号".to_string());
+    }
+    log(&format!(
+        "远端数据版本：{remote_version}{}",
+        if info.temp.is_empty() {
+            String::new()
+        } else {
+            format!("，临客版本：{}", info.temp)
+        }
+    ));
+    let runtime = cache_root.join("runtime");
+    let local_version = read_text_trim_async(&runtime.join("ver.txt")).await;
+    let runtime_ok = tokio::fs::try_exists(runtime.join("t_i"))
+        .await
+        .unwrap_or(false)
+        && tokio::fs::try_exists(runtime.join("s_i"))
+            .await
+            .unwrap_or(false)
+        && tokio::fs::try_exists(runtime.join("t_rule"))
+            .await
+            .unwrap_or(false);
+    if runtime_ok && !is_newer_version(&remote_version, &local_version) {
+        if local_version != remote_version {
+            log(&format!(
+                "本地数据版本 {local_version} 比远端 {remote_version} 新，保留本地数据"
+            ));
+        }
+        log(&format!("使用本地离线数据（版本 {local_version}）"));
+        return Ok(PreparedUpdate {
+            remote_version,
+            temp_version: info.temp,
+            zip: None,
+        });
+    }
+    let data_urls = if info.data_urls.is_empty() {
+        DATA_URLS.iter().map(|url| (*url).to_string()).collect()
+    } else {
+        info.data_urls
+    };
+    log("开始下载离线数据包 ...");
+    let zip = cache_root.join("an.db.zip");
+    for url in &data_urls {
+        match bridge.download(url, &zip).await {
+            Ok(()) if tokio::fs::try_exists(&zip).await.unwrap_or(false) => {
+                return Ok(PreparedUpdate {
+                    remote_version,
+                    temp_version: info.temp,
+                    zip: Some(zip),
+                });
+            }
+            Ok(()) => log(&format!("下载失败（{url}）：没有生成文件")),
+            Err(error) => log(&format!("下载失败（{url}）：{error}")),
+        }
+    }
+    Err("离线数据包下载失败，请检查网络后重试".to_string())
+}
+
+async fn read_text_trim_async(path: &Path) -> String {
+    tokio::fs::read(path)
+        .await
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        .unwrap_or_default()
+}
+
 /// 按服务日物化路路通离线包，并把结果暂存到同步事务中。
 pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     cache_root: PathBuf,
@@ -96,6 +239,7 @@ pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     include_temp: bool,
     now_ms: i64,
     bridge: B,
+    prepared: Option<PreparedUpdate>,
     temp_port: Option<Box<dyn TempSupplementPort>>,
     log: Box<dyn FnMut(&str)>,
 }
@@ -113,9 +257,16 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             include_temp: false,
             now_ms,
             bridge,
+            prepared: None,
             temp_port: None,
             log,
         }
+    }
+
+    /// 使用 async 预取结果，跳过物化器内部的版本检查与下载。
+    pub fn with_prepared(mut self, prepared: PreparedUpdate) -> Self {
+        self.prepared = Some(prepared);
+        self
     }
 
     /// 启用 12306 临客补录，并指定读取 `设置.ini` 的数据目录。
@@ -221,44 +372,57 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             .map_err(|error| format!("创建缓存目录失败：{error}"))?;
         let runtime = self.cache_root.join("runtime");
 
-        self.log("正在检查路路通数据版本 ...");
-        let info = self.fetch_remote_info();
-        let remote_version = info.data.clone();
-        let data_urls = if info.data_urls.is_empty() {
-            DATA_URLS.iter().map(|url| (*url).to_string()).collect()
-        } else {
-            info.data_urls.clone()
-        };
-        if remote_version.is_empty() {
-            return Ok(UpdateOutcome::failed(
-                service_date,
-                UpdateFailure::Network,
-                "无法获取远端数据版本号",
-            ));
-        }
-        self.log(&format!(
-            "远端数据版本：{remote_version}{}",
-            if info.temp.is_empty() {
-                String::new()
-            } else {
-                format!("，临客版本：{}", info.temp)
+        let prepared = self.prepared.take();
+        let (prepared_mode, remote_version, data_urls, prepared_zip) = match prepared {
+            Some(prepared) => (true, prepared.remote_version, Vec::new(), prepared.zip),
+            None => {
+                self.log("正在检查路路通数据版本 ...");
+                let info = self.fetch_remote_info();
+                let remote_version = info.data.clone();
+                let data_urls = if info.data_urls.is_empty() {
+                    DATA_URLS.iter().map(|url| (*url).to_string()).collect()
+                } else {
+                    info.data_urls.clone()
+                };
+                if remote_version.is_empty() {
+                    return Ok(UpdateOutcome::failed(
+                        service_date,
+                        UpdateFailure::Network,
+                        "无法获取远端数据版本号",
+                    ));
+                }
+                self.log(&format!(
+                    "远端数据版本：{remote_version}{}",
+                    if info.temp.is_empty() {
+                        String::new()
+                    } else {
+                        format!("，临客版本：{}", info.temp)
+                    }
+                ));
+                (false, remote_version, data_urls, None)
             }
-        ));
+        };
 
         let local_version = read_text_trim(&runtime.join("ver.txt"));
         let runtime_ok = runtime.join("t_i").is_file()
             && runtime.join("s_i").is_file()
             && runtime.join("t_rule").is_file();
         if !runtime_ok || is_newer_version(&remote_version, &local_version) {
-            self.log("开始下载离线数据包 ...");
-            let zip = self.cache_root.join("an.db.zip");
-            if !self.download_first(&data_urls, &zip) {
-                return Ok(UpdateOutcome::failed(
-                    service_date,
-                    UpdateFailure::Network,
-                    "离线数据包下载失败，请检查网络后重试",
-                ));
-            }
+            let zip = match prepared_zip {
+                Some(zip) => zip,
+                None => {
+                    self.log("开始下载离线数据包 ...");
+                    let zip = self.cache_root.join("an.db.zip");
+                    if !self.download_first(&data_urls, &zip) {
+                        return Ok(UpdateOutcome::failed(
+                            service_date,
+                            UpdateFailure::Network,
+                            "离线数据包下载失败，请检查网络后重试",
+                        ));
+                    }
+                    zip
+                }
+            };
             self.log("下载完成，正在解包 ...");
             self.extract_archive(&zip, &runtime)?;
             self.log(&format!(
@@ -266,12 +430,14 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
                 read_text_trim(&runtime.join("ver.txt"))
             ));
         } else {
-            if local_version != remote_version {
-                self.log(&format!(
-                    "本地数据版本 {local_version} 比远端 {remote_version} 新，保留本地数据"
-                ));
+            if !prepared_mode {
+                if local_version != remote_version {
+                    self.log(&format!(
+                        "本地数据版本 {local_version} 比远端 {remote_version} 新，保留本地数据"
+                    ));
+                }
+                self.log(&format!("使用本地离线数据（版本 {local_version}）"));
             }
-            self.log(&format!("使用本地离线数据（版本 {local_version}）"));
         }
 
         self.log("正在解析图定列车数据 ...");
@@ -746,6 +912,29 @@ mod tests {
         }
     }
 
+    struct AsyncScriptedBridge {
+        version: String,
+        downloads: BTreeMap<String, Result<Vec<u8>, String>>,
+    }
+
+    #[async_trait]
+    impl AsyncUpdateBridge for AsyncScriptedBridge {
+        async fn fetch_text(&self, _url: &str) -> Result<String, String> {
+            Ok(self.version.clone())
+        }
+
+        async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
+            let bytes = self
+                .downloads
+                .get(url)
+                .ok_or_else(|| "没有配置下载内容".to_string())?
+                .clone()?;
+            tokio::fs::write(target, bytes)
+                .await
+                .map_err(|error| error.to_string())
+        }
+    }
+
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
             "yizhuan-{label}-{}-{:?}",
@@ -852,6 +1041,53 @@ mod tests {
         assert_eq!(legacy.temp, "20261202");
         let without_object = parse_remote_info("\"data\":\"20261206\"");
         assert_eq!(without_object.data, "20261206");
+    }
+
+    #[tokio::test]
+    async fn prepares_download_with_mirror_fallback() {
+        let root = temp_root("prepare-download");
+        let bridge = AsyncScriptedBridge {
+            version: "\"version\":{\"data\":\"20261205\"},\
+                      \"dataUrl\":[\"http://first.test/an.db\",\"http://second.test/an.db\"]"
+                .to_string(),
+            downloads: BTreeMap::from([
+                (
+                    "http://first.test/an.db".to_string(),
+                    Err("连接超时".to_string()),
+                ),
+                (
+                    "http://second.test/an.db".to_string(),
+                    Ok(b"zip-bytes".to_vec()),
+                ),
+            ]),
+        };
+        let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = logs.clone();
+        let log = move |line: &str| sink.lock().unwrap().push(line.to_string());
+        let prepared = prepare_update_async(&bridge, &root, &log).await.unwrap();
+        assert_eq!(prepared.remote_version, "20261205");
+        let zip = prepared.zip.expect("需要下载数据包");
+        assert_eq!(tokio::fs::read(&zip).await.unwrap(), b"zip-bytes");
+        let logs = logs.lock().unwrap().clone();
+        assert!(
+            logs.iter()
+                .any(|line| line.contains("下载失败（http://first.test/an.db）"))
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn prepare_reuses_newer_local_runtime() {
+        let root = temp_root("prepare-local");
+        write_runtime(&root, "20261206");
+        let bridge = AsyncScriptedBridge {
+            version: "\"version\":{\"data\":\"20261205\"}".to_string(),
+            downloads: BTreeMap::new(),
+        };
+        let prepared = prepare_update_async(&bridge, &root, &|_| {}).await.unwrap();
+        assert_eq!(prepared.remote_version, "20261205");
+        assert!(prepared.zip.is_none());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

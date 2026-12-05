@@ -43,8 +43,8 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     };
     let runner = ctx.state.update.clone();
     let _write = ctx.state.write_lock.lock().await;
-    match crate::blocking::run(move || runner.update(&request)).await {
-        Ok(Ok(report)) => {
+    match runner.update(&request).await {
+        Ok(report) => {
             if report.outcome.success
                 && let Err(error) = ctx.state.reload_locked().await
             {
@@ -55,13 +55,9 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
                 logs: report.logs,
             })
         }
-        Ok(Err(message)) => http::json(
+        Err(message) => http::json(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             &serde_json::json!({ "error": message }),
-        ),
-        Err(error) => http::json(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            &serde_json::json!({ "error": format!("更新任务失败：{error}") }),
         ),
     }
 }

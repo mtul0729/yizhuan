@@ -11,7 +11,7 @@ use serde::Serialize;
 use train_core::lulutong::count_timetable_file_trains;
 use train_core::snapshot_commit::StagedSnapshotCommit;
 use train_host::data::{absolute_path, resolve_writable_data_dir, update_cache_dir};
-use train_host::lulutong_update::LuLuTongMaterializer;
+use train_host::lulutong_update::{AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_async};
 use train_host::manifest;
 use train_host::snapshots::{
     SqliteIdentityStore, SqliteSnapshotLedger, import_station_codes_from_runtime,
@@ -58,7 +58,7 @@ pub(crate) fn run(args: UpdateArgs) -> Result<ExitCode> {
         eprintln!("[cli] 数据目录：{}", data_dir.display());
     }
     let json = args.json;
-    let log: Arc<dyn Fn(&str)> = Arc::new(move |line: &str| {
+    let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |line: &str| {
         if json {
             eprintln!("[update] {line}");
         } else {
@@ -88,7 +88,7 @@ struct UpdateOptions<'a> {
     include_temp: bool,
     add_stations: bool,
     db: Option<&'a Path>,
-    log: &'a Arc<dyn Fn(&str)>,
+    log: &'a Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 fn run_update(args: &UpdateArgs, options: &UpdateOptions<'_>) -> Result<ExitCode> {
@@ -214,6 +214,12 @@ fn update_work_dir(
         .with_context(|| format!("打开快照数据库失败：{}", db_path.display()))?;
 
     let mut staged = StagedSnapshotCommit::new(service_date).map_err(anyhow::Error::msg)?;
+    let prepared = block_on(prepare_update_async(
+        &AsyncNetworkBridge,
+        cache_dir,
+        &|line| log(line),
+    ))
+    .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;
     let mut materializer = LuLuTongMaterializer::new(
         cache_dir.to_path_buf(),
         work_dir.to_path_buf(),
@@ -223,7 +229,8 @@ fn update_work_dir(
             let log = log.clone();
             move |line| log(line)
         },
-    );
+    )
+    .with_prepared(prepared);
     let outcome = materializer
         .materialize_all(service_date, &mut staged, 0, add_stations)
         .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;

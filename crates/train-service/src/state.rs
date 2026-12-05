@@ -172,6 +172,7 @@ impl AppStateBuilder {
             Arc::new(LocalUpdateRunner::new(
                 options.data_dir.clone(),
                 options.cache_dir.clone(),
+                Arc::new(crate::blocking::ServiceBlockingBridge),
             ))
         });
         let online = self
