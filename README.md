@@ -121,7 +121,8 @@ Windows PowerShell 5.1。
 
 ## 结构
 
-- `packages/core/`：TypeScript 共享数据层与兼容搜索实现，供数据管理命令和测试使用。
+- `packages/core/`：TypeScript 共享类型、数据清单与被 UI / 测试复用的纯函数；
+  搜索与时刻表主链在 Rust。
 - `crates/train-core/`：Rust 领域核心，搜索、快照窗口与在线数据解析。
 - `crates/train-host/`：平台适配：本地数据、SQLite 快照、12306 与路路通。
 - `crates/train-service/`：Axum HTTP 服务与静态站点，生产入口。
@@ -131,7 +132,6 @@ Windows PowerShell 5.1。
   Tailwind。
 - `packages/ui-web/web/`：页面入口、视图、对话和状态；只通过 `web/api/client.ts`
   访问 `/api/*`。
-- `packages/core/src/server/searchRun.ts`：TypeScript 侧的查询级执行器，保留给兼容测试。
 - `packages/ui-web/server/online/`：12306 只读在线增强；接口常量、样本契约、
   超时 / 缓存 / 限流集中维护。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
