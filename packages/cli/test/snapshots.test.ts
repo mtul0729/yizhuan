@@ -268,7 +268,7 @@ describe('snapshots 命令', () => {
     process.env.XDG_STATE_HOME = stateHome;
     try {
       expect(snapshotDbPath(repoDataDir())).toBe(
-        path.join(stateHome, 'train-transfer/data/snapshots.db'),
+        path.join(stateHome, 'yizhuan/data/snapshots.db'),
       );
       const dir = makeDataDir();
       expect(snapshotDbPath(dir)).toBe(path.join(dir, 'snapshots.db'));

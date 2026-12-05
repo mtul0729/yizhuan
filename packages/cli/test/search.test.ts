@@ -97,7 +97,7 @@ describe('train-transfer CLI', () => {
       'search', '北京', '上海', '--no-verify', '--json', '--data-dir', dataDir,
     ], { XDG_STATE_HOME: stateHome, TRAIN_SNAPSHOT_DB: '' });
     expect(result.code, result.stderr).toBe(0);
-    expect(existsSync(path.join(stateHome, 'train-transfer/data/snapshots.db'))).toBe(true);
+    expect(existsSync(path.join(stateHome, 'yizhuan/data/snapshots.db'))).toBe(true);
   }, 120000);
 
   it('--dates 按乘车日分组，不合并不同日期的车次', async () => {

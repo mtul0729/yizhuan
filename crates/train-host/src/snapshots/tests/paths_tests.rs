@@ -12,5 +12,5 @@ fn explicit_db_wins_and_state_path_is_used_for_repo_seed() {
 
     let repo_seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/base");
     let resolved = resolve_snapshot_db(&repo_seed, None);
-    assert!(resolved.ends_with("train-transfer/data/snapshots.db"));
+    assert!(resolved.ends_with("yizhuan/data/snapshots.db"));
 }
