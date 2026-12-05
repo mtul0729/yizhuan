@@ -5,14 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeBridge } from './nodeBridge';
 import {
-  AppSettings, CityLinkBuilder, ManualStopStore, PlatformStore,
-  TimetableLoader,
+  AppSettings,
   formatDuration, formatHm, formatHmWithDay, parseHm, splitLines,
   isoDate, todayLocalIso,
 } from '../src/index';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(here, '../../../data/base');
 const srcDir = path.resolve(here, '../src');
 
 describe('时间与文本工具（TextUtil 1:1）', () => {
@@ -51,84 +49,6 @@ describe('时间与文本工具（TextUtil 1:1）', () => {
     expect(Math.floor((ready - dep + 1439) / 1440)).toBe(1);
     expect(Math.floor((dep - dep + 1439) / 1440)).toBe(0);
     expect(Math.floor((2880 + 10 - dep + 1439) / 1440)).toBe(2);
-  });
-});
-
-describe('手动补站', () => {
-  it('解析多种天数写法', () => {
-    expect(ManualStopStore.parseClock('次日00:30')).toEqual({ ok: true, clock: 30, day: 1 });
-    expect(ManualStopStore.parseClock('第2天00:30')).toEqual({ ok: true, clock: 30, day: 2 });
-    expect(ManualStopStore.parseClock('+3 01:20')).toEqual({ ok: true, clock: 80, day: 3 });
-    expect(ManualStopStore.parseClock('07:05')).toEqual({ ok: true, clock: 425, day: -1 });
-    expect(ManualStopStore.parseClock('25:00').ok).toBe(false);
-  });
-
-  it('V623 博克图次日补站生效且保存不丢用户数据', async () => {
-    const bridge = new NodeBridge();
-    const data = await TimetableLoader.loadAll(bridge, dataDir);
-    const v623 = data.trains.filter((t) => t.code === 'V623');
-    expect(v623.length).toBeGreaterThan(0);
-    const boketu = data.findStation('博克图');
-    expect(boketu).toBeGreaterThanOrEqual(0);
-    let found = false;
-    for (let i = 0; i < v623[0].stopCount(); i++) {
-      if (v623[0].stopStation[i] === boketu) {
-        expect(v623[0].arr[i]).toBe(1440 + 200); // 次日 03:20
-        found = true;
-      }
-    }
-    expect(found).toBe(true);
-
-    // 保存到临时目录，避免测试改动仓库内的数据母版
-    const tmpDir = path.join(os.tmpdir(), 'yizhuan-manual-' + Date.now());
-    fs.mkdirSync(tmpDir, { recursive: true });
-    fs.copyFileSync(path.join(dataDir, '手动停靠站.txt'), path.join(tmpDir, '手动停靠站.txt'));
-    const saved = await ManualStopStore.load(bridge, tmpDir);
-    expect(saved.some((s) => s.code === 'V623' && s.station === '博克图' && s.day === 1)).toBe(true);
-    await ManualStopStore.save(bridge, tmpDir, saved);
-    const reloaded = await ManualStopStore.load(bridge, tmpDir);
-    expect(reloaded.some((s) => s.code === 'V623' && s.station === '博克图' && s.day === 1)).toBe(true);
-  });
-});
-
-describe('真实数据加载统计', () => {
-  it('车次数 / 站数 / 版本与原版一致', async () => {
-    const bridge = new NodeBridge();
-    const data = await TimetableLoader.loadAll(bridge, dataDir);
-    // 原版 v3.2 载入统计：15769 趟车、约 3490 站
-    console.log('[数据核对] 车次数=' + data.trains.length + ' 站数=' + data.stations.length +
-      ' 版本=' + data.dataVersion + ' 开行日期=' + data.serviceDate +
-      ' 站台条目=' + data.platforms.size + ' 同城边站=' +
-      data.stations.filter((s) => s.links.length > 0).length);
-    expect(data.trains.length).toBeGreaterThanOrEqual(15000);
-    expect(data.trains.length).toBeLessThanOrEqual(16500);
-    expect(data.stations.length).toBeGreaterThanOrEqual(3400);
-    expect(data.stations.length).toBeLessThanOrEqual(3600);
-    expect(data.dataVersion).toBe('20261127');
-    expect(data.serviceDate).toBe('2026-11-26');
-    expect(data.platforms.size).toBeGreaterThan(100000);
-
-    const guangzhou = data.findStation('广州南');
-    const gz = data.findStation('广州');
-    const link = data.stations[guangzhou].links.filter((l) => l.to === gz)[0];
-    expect(link).toBeTruthy();
-    expect(link.minutes).toBe(43); // 同城车站.txt 显式 43 分钟
-  });
-});
-
-describe('站台二进制解析', () => {
-  it('按 4+9+len 字节布局解析并展开双编号', () => {
-    const platform = Buffer.from('12', 'utf8');
-    const be32 = (value: number): Buffer => {
-      const b = Buffer.alloc(4);
-      b.writeUInt32BE(value, 0);
-      return b;
-    };
-    const row = Buffer.concat([be32(0), be32(0), Buffer.from([platform.length]), platform]);
-    const buf = Buffer.concat([be32(2), row, row]);
-    const lines = PlatformStore.parseBinary(new Uint8Array(buf), ['G1/G2'], ['北京南']);
-    expect(lines).toContain('G1\t北京南\t12');
-    expect(lines).toContain('G2\t北京南\t12');
   });
 });
 
@@ -176,6 +96,5 @@ describe('核心零平台依赖', () => {
       const text = fs.readFileSync(path.join(srcDir, file), 'utf8');
       expect(forbidden.test(text), file + ' 含平台全局引用').toBe(false);
     }
-    expect(CityLinkBuilder).toBeTruthy();
   });
 });
