@@ -12,6 +12,8 @@ const NO_DEPART: i32 = -1_000_000;
 const CITY_PASSES: usize = 3;
 /// 终点候选安全上限：远高于产品 `top_k` 上限，只用于防止极端数据撑爆标签池。
 const MAX_TERMINAL_LABELS: usize = 1000;
+/// 活跃站不超过该数量时，用站级倒排表求首个可上车站；再多样车扫描更划算。
+const INDEX_ACTIVE_STATION_LIMIT: usize = 64;
 const NO_LABEL: LabelId = LabelId::MAX;
 const NO_TRAIN: u32 = u32::MAX;
 const NO_STATION: u32 = u32::MAX;
@@ -75,17 +77,60 @@ pub(super) struct LabelStore {
     labels: Vec<Label>,
 }
 
+/// 每个车站的停站倒排表，按 `(车次, 停站序号)` 展开。
+///
+/// 只用于活跃车站较少时快速求每个车次的首个可上车站，避免逐车扫描
+/// 整段前缀；索引在整次候选集合查询中只构建一次。
+pub(super) struct StationIndex {
+    offsets: Vec<u32>,
+    entries: Vec<(u32, u32)>,
+}
+
+impl StationIndex {
+    pub(super) fn build(data: &Timetable) -> Self {
+        let mut offsets = vec![0u32; data.stations.len() + 1];
+        for train in &data.trains {
+            for stop in &train.stops {
+                offsets[stop.station + 1] += 1;
+            }
+        }
+        for index in 1..offsets.len() {
+            offsets[index] += offsets[index - 1];
+        }
+        let mut cursor = offsets[..data.stations.len()].to_vec();
+        let mut entries = vec![(0, 0); offsets[data.stations.len()] as usize];
+        for (train_id, train) in data.trains.iter().enumerate() {
+            for (stop_idx, stop) in train.stops.iter().enumerate() {
+                let slot = &mut cursor[stop.station];
+                entries[*slot as usize] = (train_id as u32, stop_idx as u32);
+                *slot += 1;
+            }
+        }
+        Self { offsets, entries }
+    }
+
+    fn at(&self, station: usize) -> &[(u32, u32)] {
+        &self.entries[self.offsets[station] as usize..self.offsets[station + 1] as usize]
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SearchContext<'a> {
     opt: &'a SearchOptions,
     terminal_targets: &'a [bool],
+    index: Option<&'a StationIndex>,
 }
 
 impl<'a> SearchContext<'a> {
-    pub(super) fn new(opt: &'a SearchOptions, terminal_targets: &'a [bool]) -> Self {
+    pub(super) fn new(
+        opt: &'a SearchOptions,
+        terminal_targets: &'a [bool],
+        index: Option<&'a StationIndex>,
+    ) -> Self {
         Self {
             opt,
             terminal_targets,
+            index,
         }
     }
 }
@@ -141,15 +186,7 @@ pub(super) fn expand_round(
     let windowed = data.windowed;
     // 窗口模式下首段只能上查询日当天的车，后续服务日只用于跨日换乘。
     let first_board_limit = if windowed { 1440 } else { i32::MAX };
-    let mut first_active = vec![usize::MAX; data.trains.len()];
-    for (train_id, train) in data.trains.iter().enumerate() {
-        for (index, stop) in train.stops.iter().enumerate() {
-            if !prev[stop.station].is_empty() {
-                first_active[train_id] = index;
-                break;
-            }
-        }
-    }
+    let first_active = first_active_stops(data, prev, ctx.index);
 
     for (train_id, train) in data.trains.iter().enumerate() {
         let start = first_active[train_id];
@@ -291,6 +328,39 @@ pub(super) fn expand_round(
             }
         }
     }
+}
+
+fn first_active_stops(
+    data: &Timetable,
+    prev: &[Vec<LabelId>],
+    index: Option<&StationIndex>,
+) -> Vec<usize> {
+    let mut first_active = vec![usize::MAX; data.trains.len()];
+    let active_stations = prev.iter().filter(|labels| !labels.is_empty()).count();
+    if let Some(index) = index.filter(|_| active_stations <= INDEX_ACTIVE_STATION_LIMIT) {
+        for (station, labels) in prev.iter().enumerate() {
+            if labels.is_empty() {
+                continue;
+            }
+            for &(train_id, stop_idx) in index.at(station) {
+                let train_id = train_id as usize;
+                let stop_idx = stop_idx as usize;
+                if stop_idx < first_active[train_id] {
+                    first_active[train_id] = stop_idx;
+                }
+            }
+        }
+    } else {
+        for (train_id, train) in data.trains.iter().enumerate() {
+            for (stop_idx, stop) in train.stops.iter().enumerate() {
+                if !prev[stop.station].is_empty() {
+                    first_active[train_id] = stop_idx;
+                    break;
+                }
+            }
+        }
+    }
+    first_active
 }
 
 /// 在当前轮标签集合上追加同城接驳边；最多迭代 `CITY_PASSES` 轮。

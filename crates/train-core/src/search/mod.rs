@@ -10,7 +10,9 @@ mod rules;
 #[cfg(test)]
 mod tests;
 
-use engine::{LabelStore, SearchContext, add_label, assemble, expand_city, expand_round};
+use engine::{
+    LabelStore, SearchContext, StationIndex, add_label, assemble, expand_city, expand_round,
+};
 pub(crate) use rules::{BanRule, is_banned, parse_bans, pass_bed_rule_fields, type_allowed};
 
 /// 产品默认车型；与 TypeScript `PRODUCT_SEARCH_DEFAULTS` 一致。
@@ -254,6 +256,7 @@ pub fn search_set_with_report(
             origins: Vec::new(),
         };
     }
+    let index = (origins.len() > 1).then(|| StationIndex::build(data));
     let mut set_opt = opt.clone();
     if origins.len() > 1 {
         set_opt.include_same_city_at_start = false;
@@ -261,7 +264,14 @@ pub fn search_set_with_report(
     let mut journeys = Vec::new();
     let mut stats_total = 0usize;
     let mut timings = Vec::new();
-    for run in search_origins(data, &origins, &destinations, &set_opt, execution) {
+    for run in search_origins(
+        data,
+        index.as_ref(),
+        &origins,
+        &destinations,
+        &set_opt,
+        execution,
+    ) {
         stats_total += run.candidates;
         journeys.extend(run.result.journeys);
         timings.push(OriginSearchTiming {
@@ -321,6 +331,7 @@ struct SearchOutcome {
 
 fn search_origin(
     data: &Timetable,
+    index: Option<&StationIndex>,
     origin: usize,
     destinations: &[usize],
     opt: &SearchOptions,
@@ -340,7 +351,7 @@ fn search_origin(
             assemble: Duration::ZERO,
         };
     }
-    search_internal(data, origin, &origin_destinations, opt)
+    search_internal(data, index, origin, &origin_destinations, opt)
 }
 
 fn candidate_count(result: &SearchResult) -> usize {
@@ -354,12 +365,13 @@ fn candidate_count(result: &SearchResult) -> usize {
 
 fn timed_origin(
     data: &Timetable,
+    index: Option<&StationIndex>,
     origin: usize,
     destinations: &[usize],
     opt: &SearchOptions,
 ) -> OriginRun {
     let started = Instant::now();
-    let outcome = search_origin(data, origin, destinations, opt);
+    let outcome = search_origin(data, index, origin, destinations, opt);
     let result = outcome.result;
     let candidates = candidate_count(&result);
     let journeys = result.journeys.len();
@@ -376,6 +388,7 @@ fn timed_origin(
 
 fn search_origins(
     data: &Timetable,
+    index: Option<&StationIndex>,
     origins: &[usize],
     destinations: &[usize],
     opt: &SearchOptions,
@@ -384,7 +397,7 @@ fn search_origins(
     if execution == SearchSetExecution::Serial || origins.len() <= 1 {
         return origins
             .iter()
-            .map(|&origin| timed_origin(data, origin, destinations, opt))
+            .map(|&origin| timed_origin(data, index, origin, destinations, opt))
             .collect();
     }
     let workers = std::thread::available_parallelism()
@@ -395,7 +408,7 @@ fn search_origins(
     if workers <= 1 {
         return origins
             .iter()
-            .map(|&origin| timed_origin(data, origin, destinations, opt))
+            .map(|&origin| timed_origin(data, index, origin, destinations, opt))
             .collect();
     }
     let mut indexed: Vec<(usize, OriginRun)> = std::thread::scope(|scope| {
@@ -403,9 +416,11 @@ fn search_origins(
             .map(|worker| {
                 scope.spawn(move || {
                     let mut results = Vec::new();
-                    for index in (worker..origins.len()).step_by(workers) {
-                        results
-                            .push((index, timed_origin(data, origins[index], destinations, opt)));
+                    for slot in (worker..origins.len()).step_by(workers) {
+                        results.push((
+                            slot,
+                            timed_origin(data, index, origins[slot], destinations, opt),
+                        ));
                     }
                     results
                 })
@@ -425,6 +440,7 @@ fn search_origins(
 
 fn search_internal(
     data: &Timetable,
+    index: Option<&StationIndex>,
     from: usize,
     to: &[usize],
     opt: &SearchOptions,
@@ -449,7 +465,7 @@ fn search_internal(
             }
         }
     }
-    let ctx = SearchContext::new(opt, &terminal_targets);
+    let ctx = SearchContext::new(opt, &terminal_targets, index);
     let mut store = LabelStore::default();
     let mut rounds: Vec<Vec<Vec<engine::LabelId>>> = (0..=max_rounds)
         .map(|_| vec![Vec::new(); data.stations.len()])
