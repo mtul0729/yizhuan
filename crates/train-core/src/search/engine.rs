@@ -12,25 +12,62 @@ const NO_DEPART: i32 = -1_000_000;
 const CITY_PASSES: usize = 3;
 /// 终点候选安全上限：远高于产品 `top_k` 上限，只用于防止极端数据撑爆标签池。
 const MAX_TERMINAL_LABELS: usize = 1000;
+const NO_LABEL: LabelId = LabelId::MAX;
+const NO_TRAIN: u32 = u32::MAX;
+const NO_STATION: u32 = u32::MAX;
+const FLAG_FROM_START: u8 = 1;
 
-pub(super) type LabelId = usize;
+pub(super) type LabelId = u32;
 
 #[derive(Debug)]
 struct Label {
     arr: i32,
     first_dep: i32,
-    trips: usize,
-    pred: Option<LabelId>,
-    train_id: Option<usize>,
-    board_idx: usize,
-    alight_idx: usize,
     day_offset: i32,
-    city_from: Option<usize>,
-    city_to: Option<usize>,
     city_minutes: i32,
-    city_source: Option<CityLinkSource>,
-    from_start: bool,
-    high_speed_legs: usize,
+    pred: LabelId,
+    train_id: u32,
+    city_from: u32,
+    city_to: u32,
+    board_idx: u32,
+    alight_idx: u32,
+    trips: u16,
+    high_speed_legs: u16,
+    city_source: u8,
+    flags: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<Label>() <= 48);
+
+impl Label {
+    fn pred(&self) -> Option<LabelId> {
+        (self.pred != NO_LABEL).then_some(self.pred)
+    }
+
+    fn train_id(&self) -> Option<usize> {
+        (self.train_id != NO_TRAIN).then_some(self.train_id as usize)
+    }
+
+    fn city_from(&self) -> Option<usize> {
+        (self.city_from != NO_STATION).then_some(self.city_from as usize)
+    }
+
+    fn city_to(&self) -> Option<usize> {
+        (self.city_to != NO_STATION).then_some(self.city_to as usize)
+    }
+
+    fn city_source(&self) -> Option<CityLinkSource> {
+        match self.city_source {
+            1 => Some(CityLinkSource::Local),
+            2 => Some(CityLinkSource::Official),
+            3 => Some(CityLinkSource::Auto),
+            _ => None,
+        }
+    }
+
+    fn is_from_start(&self) -> bool {
+        self.flags & FLAG_FROM_START != 0
+    }
 }
 
 #[derive(Debug, Default)]
@@ -55,7 +92,7 @@ impl<'a> SearchContext<'a> {
 
 impl LabelStore {
     fn push(&mut self, label: Label) -> LabelId {
-        let id = self.labels.len();
+        let id = LabelId::try_from(self.labels.len()).expect("标签池超过 u32 上限");
         self.labels.push(label);
         id
     }
@@ -66,7 +103,7 @@ impl LabelStore {
     }
 
     fn get(&self, id: LabelId) -> &Label {
-        &self.labels[id]
+        &self.labels[id as usize]
     }
 }
 
@@ -76,16 +113,16 @@ fn root_label(start: i32) -> Label {
         arr: start,
         first_dep: NO_DEPART,
         trips: 0,
-        pred: None,
-        train_id: None,
+        pred: NO_LABEL,
+        train_id: NO_TRAIN,
         board_idx: 0,
         alight_idx: 0,
         day_offset: 0,
-        city_from: None,
-        city_to: None,
+        city_from: NO_STATION,
+        city_to: NO_STATION,
         city_minutes: 0,
-        city_source: None,
-        from_start: true,
+        city_source: 0,
+        flags: FLAG_FROM_START,
         high_speed_legs: 0,
     }
 }
@@ -142,18 +179,18 @@ pub(super) fn expand_round(
                     arr: train.stops[index].arr + best_day * 1440,
                     first_dep,
                     trips: pred.trips + 1,
-                    pred: Some(pred_id),
-                    train_id: Some(train_id),
-                    board_idx: board,
-                    alight_idx: index,
+                    pred: pred_id,
+                    train_id: train_id as u32,
+                    board_idx: board as u32,
+                    alight_idx: index as u32,
                     day_offset: best_day * 1440,
-                    city_from: None,
-                    city_to: None,
+                    city_from: NO_STATION,
+                    city_to: NO_STATION,
                     city_minutes: 0,
-                    city_source: None,
-                    from_start: false,
+                    city_source: 0,
+                    flags: 0,
                     high_speed_legs: pred.high_speed_legs
-                        + usize::from(opt.high_speed_types.contains(&train.type_char)),
+                        + u16::from(opt.high_speed_types.contains(&train.type_char)),
                 };
                 let blocked = station == origin || chain_has_station(store, pred_id, station, data);
                 let label_id = store.push(label);
@@ -175,11 +212,11 @@ pub(super) fn expand_round(
                 if !transfer_allowed(store, candidate, station, data, opt) {
                     continue;
                 }
-                if candidate_label.from_start && train.stops[index].dep >= first_board_limit {
+                if candidate_label.is_from_start() && train.stops[index].dep >= first_board_limit {
                     continue;
                 }
                 let ready = candidate_label.arr
-                    + if candidate_label.from_start {
+                    + if candidate_label.is_from_start() {
                         0
                     } else {
                         opt.min_transfer_minutes
@@ -209,11 +246,13 @@ pub(super) fn expand_round(
                     if !transfer_allowed(store, candidate, station, data, opt) {
                         continue;
                     }
-                    if candidate_label.from_start && train.stops[index].dep >= first_board_limit {
+                    if candidate_label.is_from_start()
+                        && train.stops[index].dep >= first_board_limit
+                    {
                         continue;
                     }
                     let ready = candidate_label.arr
-                        + if candidate_label.from_start {
+                        + if candidate_label.is_from_start() {
                             0
                         } else {
                             opt.min_transfer_minutes
@@ -232,7 +271,7 @@ pub(super) fn expand_round(
             }
             let picked_label = store.get(picked);
             let ready_final = picked_label.arr
-                + if picked_label.from_start {
+                + if picked_label.is_from_start() {
                     0
                 } else {
                     opt.min_transfer_minutes
@@ -282,7 +321,7 @@ pub(super) fn expand_city(
                         (
                             label.first_dep,
                             label.trips,
-                            label.from_start,
+                            label.is_from_start(),
                             label.high_speed_legs,
                         )
                     };
@@ -299,16 +338,16 @@ pub(super) fn expand_city(
                         arr,
                         first_dep,
                         trips,
-                        pred: Some(label_id),
-                        train_id: None,
+                        pred: label_id,
+                        train_id: NO_TRAIN,
                         board_idx: 0,
                         alight_idx: 0,
                         day_offset: 0,
-                        city_from: Some(station),
-                        city_to: Some(link.to),
+                        city_from: station as u32,
+                        city_to: link.to as u32,
                         city_minutes: link.minutes,
-                        city_source: Some(link.source),
-                        from_start,
+                        city_source: city_source_code(link.source),
+                        flags: if from_start { FLAG_FROM_START } else { 0 },
                         high_speed_legs,
                     });
                     if !blocked && add_label(store, labels, terminal_labels, link.to, id, ctx) {
@@ -337,9 +376,9 @@ fn transfer_allowed(
     if label.trips == 0 {
         return true;
     }
-    let alight = match label.train_id {
-        Some(train_id) => Some(data.trains[train_id].stops[label.alight_idx].station),
-        None => label.city_from,
+    let alight = match label.train_id() {
+        Some(train_id) => Some(data.trains[train_id].stops[label.alight_idx as usize].station),
+        None => label.city_from(),
     };
     if alight.is_some_and(|station| opt.transfer_stations.contains(&station)) {
         return true;
@@ -544,7 +583,7 @@ fn build_journey(data: &Timetable, store: &LabelStore, last: LabelId) -> Option<
             break;
         }
         chain.push(label_id);
-        current = store.get(label_id).pred;
+        current = store.get(label_id).pred();
         guard += 1;
     }
     chain.reverse();
@@ -555,34 +594,35 @@ fn build_journey(data: &Timetable, store: &LabelStore, last: LabelId) -> Option<
     let mut first_dep = -1;
     for &label_id in &chain {
         let label = store.get(label_id);
-        if let Some(train_id) = label.train_id {
+        if let Some(train_id) = label.train_id() {
             let train = &data.trains[train_id];
-            let dep_abs = train.stops[label.board_idx].dep + label.day_offset;
+            let dep_abs = train.stops[label.board_idx as usize].dep + label.day_offset;
             if first_dep < 0 {
                 first_dep = dep_abs;
             }
             let leg = Leg {
                 train_id,
                 code: train.code.clone(),
-                from_station: train.stops[label.board_idx].station,
-                to_station: train.stops[label.alight_idx].station,
+                from_station: train.stops[label.board_idx as usize].station,
+                to_station: train.stops[label.alight_idx as usize].station,
                 dep_abs,
                 arr_abs: label.arr,
                 service_date: train.service_date.clone(),
             };
             sequence.push(SequenceItem::Leg(leg.clone()));
             legs.push(leg);
-        } else if let (Some(from_station), Some(to_station)) = (label.city_from, label.city_to) {
+        } else if let (Some(from_station), Some(to_station)) = (label.city_from(), label.city_to())
+        {
             let city = CityLeg {
                 from_station,
                 to_station,
-                start_abs: match label.pred {
+                start_abs: match label.pred() {
                     Some(pred) => store.get(pred).arr,
                     None => label.arr - label.city_minutes,
                 },
                 end_abs: label.arr,
                 minutes: label.city_minutes,
-                source: label.city_source.unwrap_or(CityLinkSource::Local),
+                source: label.city_source().unwrap_or(CityLinkSource::Local),
             };
             sequence.push(SequenceItem::City(city.clone()));
             city_legs.push(city);
@@ -597,7 +637,7 @@ fn build_journey(data: &Timetable, store: &LabelStore, last: LabelId) -> Option<
         sequence,
         first_dep,
         arrival: store.get(last).arr,
-        high_speed_legs: store.get(last).high_speed_legs,
+        high_speed_legs: store.get(last).high_speed_legs as usize,
     })
 }
 
@@ -635,14 +675,14 @@ fn chain_has_station(
     let mut guard = 0;
     while guard < 48 {
         let label = store.get(label_id);
-        if let Some(train_id) = label.train_id {
-            if data.trains[train_id].stops[label.alight_idx].station == station {
+        if let Some(train_id) = label.train_id() {
+            if data.trains[train_id].stops[label.alight_idx as usize].station == station {
                 return true;
             }
-        } else if label.city_to == Some(station) {
+        } else if label.city_to() == Some(station) {
             return true;
         }
-        let Some(pred) = label.pred else {
+        let Some(pred) = label.pred() else {
             break;
         };
         label_id = pred;
@@ -660,12 +700,12 @@ fn chain_uses_train(
     let mut guard = 0;
     while guard < 48 {
         let label = store.get(label_id);
-        if let Some(train_id) = label.train_id
+        if let Some(train_id) = label.train_id()
             && data.trains[train_id].group_id == group_id
         {
             return true;
         }
-        let Some(pred) = label.pred else {
+        let Some(pred) = label.pred() else {
             break;
         };
         label_id = pred;
@@ -679,5 +719,13 @@ fn ceil_day_offset(minutes: i32) -> i32 {
         0
     } else {
         (minutes + 1439) / 1440
+    }
+}
+
+fn city_source_code(source: CityLinkSource) -> u8 {
+    match source {
+        CityLinkSource::Local => 1,
+        CityLinkSource::Official => 2,
+        CityLinkSource::Auto => 3,
     }
 }
