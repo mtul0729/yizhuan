@@ -11,7 +11,7 @@
 局域网。它不是公网多用户服务，不提供租户隔离、公网鉴权或 TLS。
 
 默认部署是本机站点（`http://127.0.0.1:8766/`），由
-`crates/train-service` 的 `train-transfer-server` 提供静态文件和 `/api/*`。
+`crates/train-service` 的 `yizhuan-server` 提供静态文件和 `/api/*`。
 详见 [docs/local-deployment.md](docs/local-deployment.md)。
 
 ## 获取代码
@@ -150,7 +150,7 @@ nix develop .#android     # Android SDK/JDK 开发环境
 `APP_URL` 指向正在运行的服务。
 `accept:web` 默认复制 `data/base` 到临时目录、放入 12306 站名 fixture 并自行
 启动服务，不读写正式数据、设置或缓存；截图和通过项落在
-`/tmp/train-transfer-acceptance/<时间>/`（Windows 在 `%TEMP%` 下）。验证已运行的服务时传
+`/tmp/yizhuan-acceptance/<时间>/`（Windows 在 `%TEMP%` 下）。验证已运行的服务时传
 `--url http://127.0.0.1:5173/`。
 
 ## 命令行
@@ -185,7 +185,7 @@ bun run cli data-check --data-dir data/base
 bun run cli online G531 --date 2026-12-05 \
   --from 北京南 --to 上海虹桥
 
-bun run build:cli   # 打成单文件可执行程序 packages/cli/dist/train-transfer
+bun run build:cli   # 打成单文件可执行程序 packages/cli/dist/yizhuan
 ```
 
 `search` 默认联网核验 12306 停运车次；不可用或离线场景用 `--no-verify` 跳过核验。
@@ -301,7 +301,7 @@ bun run update:data --no-temp
 ## 部署
 
 本机部署只有一个 Rust 服务进程，同时提供静态文件和 `/api/*`；
-`train-transfer-web.service` 启动前会先 `cargo build --release -p train-service`。
+`yizhuan-web.service` 启动前会先 `cargo build --release -p train-service`。
 仓库不安装夜间更新或预建 timer：时刻表更新走页面按钮或 `POST /api/update`，
 快照预建走 `POST /api/snapshots/sync` 或手动 CLI；前端改动后手动构建并同步到
 state 的 `www/`。systemd unit 随仓库提供，端口由主机防火墙放行。
@@ -314,14 +314,14 @@ state 的 `www/`。systemd unit 随仓库提供，端口由主机防火墙放行
 ```bash
 cd /path/to/yizhuan
 mkdir -p ~/.config/systemd/user
-ln -sf "$PWD/systemd/user/train-transfer-web.service" ~/.config/systemd/user/
+ln -sf "$PWD/systemd/user/yizhuan-web.service" ~/.config/systemd/user/
 systemctl --user daemon-reload
 
 nix develop . -c bun install
 TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
 rsync -a --delete packages/ui-web/dist/ ~/.local/state/yizhuan/www/
-systemctl --user enable --now train-transfer-web.service
+systemctl --user enable --now yizhuan-web.service
 ```
 
 之后按需更新时刻表：
@@ -338,7 +338,7 @@ curl -sS -X POST 'http://127.0.0.1:8766/api/update' \
 
 Linux 端面向单用户本机或可信局域网，不面向公网多用户访问。
 
-- 直接运行 `train-transfer-server` 时默认只监听 `127.0.0.1:8766`。
+- 直接运行 `yizhuan-server` 时默认只监听 `127.0.0.1:8766`。
 - 仓库提供的 systemd unit 显式设置 `TRAIN_WEB_HOST=0.0.0.0`，供手机等可信
   设备在局域网内访问；必须由主机防火墙把 `8766/tcp` 限制在可信网段，不能做
   公网端口映射。

@@ -1,6 +1,6 @@
 # 本机部署与时刻表按需更新
 
-站点由 Rust `train-transfer-server`（Axum）提供：静态文件从 `state/www` 读取，
+站点由 Rust `yizhuan-server`（Axum）提供：静态文件从 `state/www` 读取，
 搜索、时刻表解析、SQLite 快照读写、12306 核验和在线增强都在同一个服务进程里
 完成。浏览器只发 `/api/*` 请求并渲染结果。
 
@@ -10,7 +10,7 @@
 
 - Rust 服务默认监听 `127.0.0.1:8766`；直接运行二进制或在开发机上临时验证时，
   不需要额外开放入站端口。
-- 仓库的 `train-transfer-web.service` 显式设置 `TRAIN_WEB_HOST=0.0.0.0`，只用于
+- 仓库的 `yizhuan-web.service` 显式设置 `TRAIN_WEB_HOST=0.0.0.0`，只用于
   可信局域网内的手机或第二台设备访问。主机防火墙必须只放行可信网段的
   `8766/tcp`，不得把该端口映射到公网。
 - 账号接口只接受本机 `127.0.0.1` / `::1` 请求，局域网访问返回 `403`；12306
@@ -20,7 +20,7 @@
 
 本机部署由一个常驻服务和按需维护入口组成：
 
-1. `train-transfer-web.service`：用户级 Rust 服务进程，启动前先构建 release
+1. `yizhuan-web.service`：用户级 Rust 服务进程，启动前先构建 release
    二进制；静态文件读 `state/www`，时刻表与快照直接读 `state/data`；同时提供
    搜索、按需同步、在线增强和 `/api/snapshots/*` 接口。
 2. `POST /api/update` 或页面上的更新按钮：从路路通离线包和 12306 更新时刻表，
@@ -81,7 +81,7 @@ PowerShell 7 时按提示安装后重试。
 3. 缺少 `node_modules` 时执行 `bun install`；
 4. 用 `TRAIN_OUT_DIR` 把前端构建到 `www\`；
 5. 执行 `cargo build --release -p train-service`；
-6. 启动 `target\release\train-transfer-server.exe`，默认打开
+6. 启动 `target\release\yizhuan-server.exe`，默认打开
    `http://127.0.0.1:8766/`。
 
 常用参数：
@@ -107,7 +107,7 @@ scripts\windows\start.ps1 -NoBrowser  # 不自动打开浏览器
 
 ```bash
 mkdir -p ~/.config/systemd/user
-ln -sf /path/to/yizhuan/systemd/user/train-transfer-web.service ~/.config/systemd/user/
+ln -sf /path/to/yizhuan/systemd/user/yizhuan-web.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
 
@@ -119,7 +119,7 @@ nix develop . -c bun install
 TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
 rsync -a --delete packages/ui-web/dist/ ~/.local/state/yizhuan/www/
-systemctl --user enable --now train-transfer-web.service
+systemctl --user enable --now yizhuan-web.service
 ```
 
 第一次启动会：
@@ -128,7 +128,7 @@ systemctl --user enable --now train-transfer-web.service
 2. 用 `bun scripts/sync-seed-data.mjs` 同步仓库里的静态参考文件
    （`同城车站.txt`、`同城换乘时间.txt`、`假同城车站.txt`）；
 3. 执行 `cargo build --release -p train-service`；
-4. 运行 `target/release/train-transfer-server`。
+4. 运行 `target/release/yizhuan-server`。
 
 时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。
 生成物（时刻表、站台、站名列表）由更新器重建；`普速卧铺规则.txt` 和
@@ -150,12 +150,12 @@ nix develop . -c cargo build --release -p train-service
 TRAIN_WWW_DIR=packages/ui-web/dist \
 TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
 TRAIN_WEB_PORT=8767 \
-  target/release/train-transfer-server
+  target/release/yizhuan-server
 ```
 
 ## 按需更新与发布
 
-项目仓的 `systemd/user/` 只提供 `train-transfer-web.service`：用户级 Rust 服务
+项目仓的 `systemd/user/` 只提供 `yizhuan-web.service`：用户级 Rust 服务
 进程，监听 `8766/tcp`，随 linger 开机启动；启动前增量构建 release 二进制。
 unit 直接跑工作树里的 flake devShell。改 unit 后先
 `systemctl --user daemon-reload`；项目稳定后再把服务定义搬进 `sysadmin` 的
@@ -178,7 +178,7 @@ curl -sS -X POST 'http://127.0.0.1:8766/api/snapshots/sync?date=2026-12-05&days=
 查看服务日志：
 
 ```bash
-journalctl --user -u train-transfer-web.service -n 100 --no-pager
+journalctl --user -u yizhuan-web.service -n 100 --no-pager
 ```
 
 更新器会打印远端数据版本、图定车次、补录临客数和数据差异，这些都在服务日志
@@ -236,7 +236,7 @@ bun run check:online-contract
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8766/
 curl -sS http://127.0.0.1:8766/api/meta | head
 ls -1 ~/.local/state/yizhuan/www | head
-systemctl --user status train-transfer-web.service
+systemctl --user status yizhuan-web.service
 ```
 
 `/api/meta` 返回数据版本、服务日、站点 / 车次数量与当前设置，可用于确认服务
@@ -270,7 +270,7 @@ rsync -a --delete packages/ui-web/dist/ "$state/www/"
 ```bash
 cd /path/to/yizhuan
 nix develop . -c cargo build --release -p train-service
-systemctl --user restart train-transfer-web.service
+systemctl --user restart yizhuan-web.service
 ```
 
 前端回滚仍按上面的手动构建和 `rsync` 发布；不要让更新接口再跑一次数据更新，
