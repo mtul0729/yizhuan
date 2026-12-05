@@ -12,10 +12,7 @@ fn temp_db_path(label: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    std::env::temp_dir().join(format!(
-        "yizhuan-{label}-{}-{nanos}.db",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("yizhuan-{label}-{}-{nanos}.db", std::process::id()))
 }
 
 fn remove_db(path: &Path) {

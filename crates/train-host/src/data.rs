@@ -412,8 +412,7 @@ mod tests {
 
     fn temp_data_dir() -> PathBuf {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("yizhuan-data-{}-{id}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yizhuan-data-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -462,7 +461,10 @@ mod tests {
         let root = migrate_app_dir(&base);
 
         assert_eq!(root, base.join(APP_DIR));
-        assert_eq!(fs::read_to_string(root.join("data/marker.txt")).unwrap(), "ok");
+        assert_eq!(
+            fs::read_to_string(root.join("data/marker.txt")).unwrap(),
+            "ok"
+        );
         assert!(!legacy.exists());
     }
 
