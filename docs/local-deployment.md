@@ -107,14 +107,14 @@ scripts\windows\start.ps1 -NoBrowser  # 不自动打开浏览器
 
 ```bash
 mkdir -p ~/.config/systemd/user
-ln -sf /path/to/train-transfer/systemd/user/train-transfer-web.service ~/.config/systemd/user/
+ln -sf /path/to/yizhuan/systemd/user/train-transfer-web.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
 
 先准备依赖、生成 `www/`，再启动服务：
 
 ```bash
-cd /path/to/train-transfer
+cd /path/to/yizhuan
 nix develop . -c bun install
 TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
@@ -137,7 +137,7 @@ systemctl --user enable --now train-transfer-web.service
 改 UI 后手动构建再同步：
 
 ```bash
-cd /path/to/train-transfer
+cd /path/to/yizhuan
 TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
 rsync -a --delete packages/ui-web/dist/ ~/.local/state/yizhuan/www/
@@ -256,7 +256,7 @@ state=~/.local/state/yizhuan
 ls -1 "$state/snapshots"
 rm -rf "$state/data"
 cp -a "$state/snapshots/<时间戳>" "$state/data"
-cd /path/to/train-transfer
+cd /path/to/yizhuan
 TRAIN_DATA_DIR="$state/data" nix develop . -c bun run build
 rsync -a --delete packages/ui-web/dist/ "$state/www/"
 ```
@@ -268,7 +268,7 @@ rsync -a --delete packages/ui-web/dist/ "$state/www/"
 应用代码回滚：切回上一个提交，重新构建 Rust release 并重启服务：
 
 ```bash
-cd /path/to/train-transfer
+cd /path/to/yizhuan
 nix develop . -c cargo build --release -p train-service
 systemctl --user restart train-transfer-web.service
 ```

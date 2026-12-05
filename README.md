@@ -312,7 +312,7 @@ state 的 `www/`。systemd unit 随仓库提供，端口由主机防火墙放行
 首次安装和启用：
 
 ```bash
-cd /path/to/train-transfer
+cd /path/to/yizhuan
 mkdir -p ~/.config/systemd/user
 ln -sf "$PWD/systemd/user/train-transfer-web.service" ~/.config/systemd/user/
 systemctl --user daemon-reload
