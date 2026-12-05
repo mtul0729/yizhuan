@@ -38,20 +38,6 @@ export type {
 } from './snapshotWorkspace';
 export { SnapshotPrewarmer } from './prewarm';
 export type { SnapshotPrewarmerOptions } from './prewarm';
-export { SearchRunner } from './searchRun';
-export type {
-  SearchRunDiscoveryPort,
-  SearchRunEngine,
-  SearchRunRequest,
-  SearchRunResult,
-  SearchRunnerOptions,
-  SearchRunSnapshotPort,
-  SearchRunSyncPolicy,
-  SearchRunSyncResult,
-  SearchRunSyncStatus,
-} from './searchRun';
-export { createSearchDiscovery } from './searchDiscovery';
-export type { SearchDiscoveryOptions } from './searchDiscovery';
 export {
   defaultPlannerCacheDbPath,
   defaultSnapshotDbPath,
@@ -78,14 +64,6 @@ export {
 } from './snapshotsDb';
 export { SqliteJsonCache } from './upstreamCache';
 export type { JsonCacheStore, SqliteJsonCacheOptions } from './upstreamCache';
-export {
-  DEFAULT_FRONTIER_CACHE_MAX_BYTES,
-  DEFAULT_FRONTIER_CACHE_MAX_ROWS,
-  DEFAULT_PLANNER_CACHE_MAX_ROWS,
-  DEFAULT_PLANNER_CACHE_TTL_MS,
-  SqlitePlannerCache,
-} from './plannerCache';
-export type { SqlitePlannerCacheOptions } from './plannerCache';
 export { SqliteTrainOverrideStore } from './trainOverrideStore';
 export type {
   TrainOverrideRecord,

@@ -113,16 +113,6 @@ export { SeatRules } from './seatRules';
 export { ManualStopStore } from './manualStops';
 export { PlatformStore } from './platform';
 
-export { Planner, JourneyFormatter } from './planner';
-export type {
-  PlanProfile,
-  PlannerCacheStats,
-  SearchResult,
-} from './planner';
-export { PLANNER_CACHE_VERSION, seatRulesCacheKey, timetableCacheKey } from './plannerCache';
-export type { CachedPlanResult, PlannerResultCache } from './plannerCache';
-export { FRONTIER_CACHE_VERSION } from './plannerFrontier';
-export type { PlannerFrontierCache } from './plannerFrontier';
 export {
   buildJourneyView,
   journeyHeaderText,
@@ -141,13 +131,6 @@ export type {
   JourneyViewOptions,
   JourneyWaitLine,
 } from './journeyView';
-export { MultiTransferSearch } from './multiTransfer';
-export type { MultiResult } from './multiTransfer';
-export { SegmentSplitSearch } from './segmentSplit';
-export type { SplitResult } from './segmentSplit';
-export { SearchModes } from './searchModes';
-export { HubRecommender, HUB_RECOMMEND_LIMIT, hubRecommendationText } from './hubRecommend';
-export type { HubRecommendOptions } from './hubRecommend';
 export { ServiceCalendar } from './serviceCalendar';
 export {
   REGION_PRIORITY_PREFIXES, BIG_SCREEN_STATION_LIMIT,
@@ -159,8 +142,6 @@ export {
 } from './userRoutePriority';
 export type { UserStationPair } from './userRoutePriority';
 export { LuLuTongUpdater } from './luLuTong';
-export { SearchEngine } from './searchEngine';
-export type { SearchMode, SearchExtras } from './searchEngine';
 export {
   PRODUCT_MAX_TRANSFERS,
   PRODUCT_SEARCH_DEFAULTS,

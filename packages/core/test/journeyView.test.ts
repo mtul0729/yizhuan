@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
   Journey,
-  JourneyFormatter,
   TimetableData,
   buildJourneyView,
   journeyHeaderText,
@@ -91,10 +90,9 @@ describe('行程展示 DTO', () => {
     expect(view.tight).toEqual({ gapMinutes: 10, minTransferMinutes: 15, savedMinutes: 5 });
   });
 
-  it('文本适配器与旧 JourneyFormatter 输出一致，并带紧凑换乘事实', () => {
+  it('文本适配器带紧凑换乘事实', () => {
     const { journey, data } = sample();
     const view = buildJourneyView(journey, data);
-    expect(journeyViewText(view)).toBe(JourneyFormatter.describeBodyWithBaseDay(journey, data, 0));
     expect(journeyViewText(view, { index: true }).startsWith('1）全程 ')).toBe(true);
 
     const tight = buildJourneyView(journey, data, {

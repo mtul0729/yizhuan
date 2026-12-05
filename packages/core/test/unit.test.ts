@@ -5,8 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeBridge } from './nodeBridge';
 import {
-  AppSettings, CityLinkBuilder, ManualStopStore, Planner, PlatformStore,
-  SeatRules, TimetableLoader, MultiTransferSearch,
+  AppSettings, CityLinkBuilder, ManualStopStore, PlatformStore,
+  SeatRules, TimetableLoader,
   formatDuration, formatHm, formatHmWithDay, parseHm, splitLines,
   isoDate, todayLocalIso,
 } from '../src/index';
@@ -51,22 +51,6 @@ describe('时间与文本工具（TextUtil 1:1）', () => {
     expect(Math.floor((ready - dep + 1439) / 1440)).toBe(1);
     expect(Math.floor((dep - dep + 1439) / 1440)).toBe(0);
     expect(Math.floor((2880 + 10 - dep + 1439) / 1440)).toBe(2);
-  });
-});
-
-describe('屏蔽规则', () => {
-  it('普通搜索：首字母 + 区间', () => {
-    const bans = Planner.parseBans(['Z9830-9999，G1', 'K']);
-    expect(bans.length).toBe(3);
-    expect(bans[0]).toMatchObject({ type: 'Z', min: 9830, max: 9999 });
-    expect(bans[1]).toMatchObject({ type: 'G', min: 1, max: 1 });
-    expect(bans[2]).toMatchObject({ type: 'K', matchAny: true });
-  });
-
-  it('多换乘搜索：支持尾缀', () => {
-    const bans = MultiTransferSearch.parseBans(['G1234A', 'K1-99']);
-    expect(bans[0]).toMatchObject({ type: 'G', min: 1234, tail: 'A' });
-    expect(bans[1]).toMatchObject({ type: 'K', min: 1, max: 99 });
   });
 });
 
@@ -199,8 +183,7 @@ describe('核心零平台依赖', () => {
   it('算法与数据层不直接引用 window/wx/electron/fs', () => {
     const algorithmFiles = [
       'types.ts', 'text.ts', 'timetable.ts', 'cityLink.ts', 'seatRules.ts',
-      'manualStops.ts', 'platform.ts', 'planner.ts', 'multiTransfer.ts',
-      'segmentSplit.ts', 'searchModes.ts', 'searchEngine.ts',
+      'manualStops.ts', 'platform.ts',
       'serviceCalendar.ts', 'luLuTong.ts',
     ];
     const forbidden = /\b(window|wx|electron)\b|require\s*\(\s*['"]fs['"]\s*\)|from\s+['"](?:node:)?fs['"]/;
