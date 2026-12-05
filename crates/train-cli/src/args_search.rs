@@ -88,28 +88,28 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_parser = parse_clock_value)]
     pub(crate) depart: Option<i32>,
     /// 最晚出发 HH:MM
-    #[arg(long = "depart-before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) depart_before: Option<i32>,
     /// 最早到达 HH:MM
-    #[arg(long = "arrive-after", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) arrive_after: Option<i32>,
     /// 最晚到达 HH:MM
-    #[arg(long = "arrive-before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) arrive_before: Option<i32>,
     /// 只保留出发当天到达
-    #[arg(long = "same-day")]
+    #[arg(long)]
     pub(crate) same_day: bool,
     /// 只保留次日到达
-    #[arg(long = "next-day")]
+    #[arg(long)]
     pub(crate) next_day: bool,
     /// 出发时间不限
-    #[arg(long = "any-time")]
+    #[arg(long)]
     pub(crate) any_time: bool,
     /// 最多中转次数（0–3）
-    #[arg(long = "max-transfers", default_value_t = 3, value_parser = clap::value_parser!(u16).range(0..=3))]
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u16).range(0..=3))]
     pub(crate) max_transfers: u16,
     /// 最小换乘分钟（0–240）
-    #[arg(long = "min-transfer", default_value_t = 15, value_parser = clap::value_parser!(i32).range(0..=240))]
+    #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(i32).range(0..=240))]
     pub(crate) min_transfer: i32,
     /// 最多返回方案数（1–200）
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u16).range(1..=200))]
@@ -121,13 +121,13 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_parser = parse_separated_list)]
     pub(crate) ban: Vec<SeparatedList>,
     /// 只允许在这些站换乘
-    #[arg(long = "transfer-station", value_parser = parse_separated_list)]
+    #[arg(long, value_parser = parse_separated_list)]
     pub(crate) transfer_station: Vec<SeparatedList>,
     /// 必须经过这些站
-    #[arg(long = "must-pass", value_parser = parse_separated_list)]
+    #[arg(long, value_parser = parse_separated_list)]
     pub(crate) must_pass: Vec<SeparatedList>,
     /// 出发端包含同城站
-    #[arg(long = "same-city")]
+    #[arg(long)]
     pub(crate) same_city: bool,
     /// 多换乘允许隔夜衔接
     #[arg(long)]
@@ -142,7 +142,7 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_enum, default_value_t = ProfileArg::Desktop)]
     pub(crate) profile: ProfileArg,
     /// 排除全列无硬座
-    #[arg(long = "exclude-no-hard-seat")]
+    #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧
     #[arg(long = "exclude-soft-sleeper")]
@@ -151,19 +151,19 @@ pub(crate) struct SearchArgs {
     #[arg(long)]
     pub(crate) verify: bool,
     /// 跳过 12306 停运核验
-    #[arg(long = "no-verify")]
+    #[arg(long)]
     pub(crate) no_verify: bool,
     /// 查询前按需刷新该日期窗口的本地快照
     #[arg(long)]
     pub(crate) sync: bool,
     /// 单次最多刷新几个服务日（0–16）
-    #[arg(long = "sync-budget", default_value_t = 4, value_parser = clap::value_parser!(u16).range(0..=16))]
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(0..=16))]
     pub(crate) sync_budget: u16,
     /// 关闭按查询补全
-    #[arg(long = "no-discover")]
+    #[arg(long)]
     pub(crate) no_discover: bool,
     /// 按查询补全预算（0–8）
-    #[arg(long = "discover-budget", default_value_t = 4, value_parser = clap::value_parser!(u16).range(0..=8))]
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(0..=8))]
     pub(crate) discover_budget: u16,
     /// 输出 JSON
     #[arg(long)]

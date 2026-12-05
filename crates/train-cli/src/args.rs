@@ -76,10 +76,10 @@ pub(crate) struct DirectArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 关闭按查询补全（车站大屏）
-    #[arg(long = "no-discover")]
+    #[arg(long)]
     pub(crate) no_discover: bool,
     /// 按查询补全预算（0–8）；0 等同于关闭
-    #[arg(long = "discover-budget", default_value_t = 4)]
+    #[arg(long, default_value_t = 4)]
     pub(crate) discover_budget: usize,
     /// 出发站；支持「北京南站」这类后缀
     #[arg(long)]
@@ -91,28 +91,28 @@ pub(crate) struct DirectArgs {
     #[arg(long, value_parser = parse_clock_value)]
     pub(crate) depart: Option<i32>,
     /// 最晚出发 HH:MM
-    #[arg(long = "before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) before: Option<i32>,
     /// 最早到达 HH:MM
-    #[arg(long = "arrive-after", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) arrive_after: Option<i32>,
     /// 最晚到达 HH:MM
-    #[arg(long = "arrive-before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) arrive_before: Option<i32>,
     /// 只保留次日到达
-    #[arg(long = "next-day")]
+    #[arg(long)]
     pub(crate) next_day: bool,
     /// 只保留出发当天到达
-    #[arg(long = "same-day")]
+    #[arg(long)]
     pub(crate) same_day: bool,
     /// 最晚到达日；0 表示出发当天
-    #[arg(long = "max-arrival-days", default_value_t = 4)]
+    #[arg(long, default_value_t = 4)]
     pub(crate) max_arrival_days: i32,
     /// 车型字母，如 G,D；all 表示不限
     #[arg(long, value_parser = parse_types_value)]
     pub(crate) types: Option<HashSet<char>>,
     /// 排除全卧铺车次
-    #[arg(long = "exclude-no-hard-seat")]
+    #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧车次
     #[arg(long = "exclude-soft-sleeper")]
@@ -146,7 +146,7 @@ pub(crate) struct HubsArgs {
     #[arg(long, value_parser = parse_types_value)]
     pub(crate) types: Option<HashSet<char>>,
     /// 出发端包含同城站
-    #[arg(long = "same-city")]
+    #[arg(long)]
     pub(crate) same_city: bool,
     /// 最多返回枢纽数
     #[arg(long, default_value_t = 10)]
@@ -176,7 +176,7 @@ pub(crate) struct OnlineArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 查询同车分段（车内换座）
-    #[arg(long = "seat-change")]
+    #[arg(long)]
     pub(crate) seat_change: bool,
     /// 输出 JSON，便于与 TypeScript 版本对照
     #[arg(long)]
@@ -282,10 +282,10 @@ pub(crate) struct SnapshotSyncArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 路路通缓存目录；默认 update 缓存目录
-    #[arg(long = "cache-dir")]
+    #[arg(long)]
     pub(crate) cache_dir: Option<PathBuf>,
     /// 从 12306 车站大屏补录临客 / 表外缺失车次
-    #[arg(long = "with-temp")]
+    #[arg(long)]
     pub(crate) with_temp: bool,
     /// 输出 JSON，便于与 TypeScript 版本对照
     #[arg(long)]
@@ -314,13 +314,13 @@ pub(crate) struct SnapshotPruneArgs {
     #[arg(long)]
     pub(crate) date: Option<String>,
     /// 保留今天之前几天
-    #[arg(long = "keep-past", default_value_t = 3)]
+    #[arg(long, default_value_t = 3)]
     pub(crate) keep_past: i32,
     /// 保留今天之后几天；省略则未来日期全保留
-    #[arg(long = "keep-future")]
+    #[arg(long)]
     pub(crate) keep_future: Option<i32>,
     /// 无论如何至少保留最新几份快照
-    #[arg(long = "keep-min", default_value_t = 1)]
+    #[arg(long, default_value_t = 1)]
     pub(crate) keep_min: usize,
     /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
     #[arg(long)]
@@ -357,7 +357,7 @@ pub(crate) struct SnapshotTrainArgs {
     /// 车次，如 G1
     pub(crate) train: String,
     /// 12306 内部车次号；省略时从车次身份表读取
-    #[arg(long = "train-no")]
+    #[arg(long)]
     pub(crate) train_no: Option<String>,
     /// 只保留按顺序经过「出发站 → 目的站」的车次
     #[arg(long)]
@@ -466,7 +466,7 @@ pub(crate) struct SnapshotDiscoverArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 路路通缓存目录；默认 update 缓存目录
-    #[arg(long = "cache-dir")]
+    #[arg(long)]
     pub(crate) cache_dir: Option<PathBuf>,
     /// 输出 JSON，便于与 TypeScript 版本对照
     #[arg(long)]
@@ -482,7 +482,7 @@ pub(crate) struct SnapshotIdentityArgs {
     #[arg(long)]
     pub(crate) data_dir: Option<PathBuf>,
     /// 路路通缓存目录；默认 update 缓存目录
-    #[arg(long = "cache-dir")]
+    #[arg(long)]
     pub(crate) cache_dir: Option<PathBuf>,
     /// 快照数据库；默认数据目录下 snapshots.db
     #[arg(long)]
@@ -507,10 +507,10 @@ pub(crate) struct MultiArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 关闭按查询补全（车站大屏）
-    #[arg(long = "no-discover")]
+    #[arg(long)]
     pub(crate) no_discover: bool,
     /// 按查询补全预算（0–8）；0 等同于关闭
-    #[arg(long = "discover-budget", default_value_t = 4)]
+    #[arg(long, default_value_t = 4)]
     pub(crate) discover_budget: usize,
     /// 出发站；支持「北京南站」这类后缀
     #[arg(long)]
@@ -522,46 +522,46 @@ pub(crate) struct MultiArgs {
     #[arg(long, value_parser = parse_clock_value)]
     pub(crate) depart: Option<i32>,
     /// 最晚出发 HH:MM
-    #[arg(long = "before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) before: Option<i32>,
     /// 最早到达 HH:MM
-    #[arg(long = "arrive-after", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) arrive_after: Option<i32>,
     /// 最晚到达 HH:MM
-    #[arg(long = "arrive-before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) arrive_before: Option<i32>,
     /// 只保留次日到达
-    #[arg(long = "next-day")]
+    #[arg(long)]
     pub(crate) next_day: bool,
     /// 只保留出发当天到达
-    #[arg(long = "same-day")]
+    #[arg(long)]
     pub(crate) same_day: bool,
     /// 最晚到达日；0 表示出发当天
-    #[arg(long = "max-arrival-days", default_value_t = 4)]
+    #[arg(long, default_value_t = 4)]
     pub(crate) max_arrival_days: i32,
     /// 车型字母，如 G,D；all 表示不限
     #[arg(long, value_parser = parse_types_value)]
     pub(crate) types: Option<HashSet<char>>,
     /// 最多换乘次数（0–3）
-    #[arg(long = "max-transfers", default_value_t = 3)]
+    #[arg(long, default_value_t = 3)]
     pub(crate) max_transfers: usize,
     /// 最小换乘分钟
-    #[arg(long = "min-transfer", default_value_t = 15)]
+    #[arg(long, default_value_t = 15)]
     pub(crate) min_transfer: i32,
     /// 换乘余量：从最小换乘分钟中减去，最低 1 分钟
     #[arg(long, default_value_t = 0)]
     pub(crate) slack: i32,
     /// 只允许在这些站换乘，可逗号分隔
-    #[arg(long = "transfer-station", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     pub(crate) transfer_station: Vec<String>,
     /// 必须经过这些站，可逗号分隔
-    #[arg(long = "must-pass", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     pub(crate) must_pass: Vec<String>,
     /// 屏蔽车次，可逗号分隔；支持 G1234A / K1-99
-    #[arg(long = "ban", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     pub(crate) ban: Vec<String>,
     /// 出发端包含同城站
-    #[arg(long = "same-city")]
+    #[arg(long)]
     pub(crate) same_city: bool,
     /// 允许隔夜衔接：单次等待 12 小时、总时长 48 小时
     #[arg(long)]
@@ -570,7 +570,7 @@ pub(crate) struct MultiArgs {
     #[arg(long, default_value = "desktop")]
     pub(crate) profile: String,
     /// 排除全卧铺车次
-    #[arg(long = "exclude-no-hard-seat")]
+    #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧车次
     #[arg(long = "exclude-soft-sleeper")]
@@ -595,10 +595,10 @@ pub(crate) struct SplitArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 关闭按查询补全（车站大屏）
-    #[arg(long = "no-discover")]
+    #[arg(long)]
     pub(crate) no_discover: bool,
     /// 按查询补全预算（0–8）；0 等同于关闭
-    #[arg(long = "discover-budget", default_value_t = 4)]
+    #[arg(long, default_value_t = 4)]
     pub(crate) discover_budget: usize,
     /// 出发站；支持「北京南站」这类后缀
     #[arg(long)]
@@ -610,37 +610,37 @@ pub(crate) struct SplitArgs {
     #[arg(long, value_parser = parse_clock_value)]
     pub(crate) depart: Option<i32>,
     /// 最晚出发 HH:MM
-    #[arg(long = "before", value_parser = parse_clock_value)]
+    #[arg(long, value_parser = parse_clock_value)]
     pub(crate) before: Option<i32>,
     /// 最晚到达日；0 表示出发当天
-    #[arg(long = "max-arrival-days", default_value_t = 4)]
+    #[arg(long, default_value_t = 4)]
     pub(crate) max_arrival_days: i32,
     /// 车型字母，如 G,D；all 表示不限
     #[arg(long, value_parser = parse_types_value)]
     pub(crate) types: Option<HashSet<char>>,
     /// 最多换乘次数（0–3）
-    #[arg(long = "max-transfers", default_value_t = 3)]
+    #[arg(long, default_value_t = 3)]
     pub(crate) max_transfers: usize,
     /// 最小换乘分钟
-    #[arg(long = "min-transfer", default_value_t = 15)]
+    #[arg(long, default_value_t = 15)]
     pub(crate) min_transfer: i32,
     /// 换乘余量：从最小换乘分钟中减去，最低 1 分钟
     #[arg(long, default_value_t = 0)]
     pub(crate) slack: i32,
     /// 只允许在这些站换乘，可逗号分隔
-    #[arg(long = "transfer-station", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     pub(crate) transfer_station: Vec<String>,
     /// 必须经过这些站，可逗号分隔
-    #[arg(long = "must-pass", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     pub(crate) must_pass: Vec<String>,
     /// 屏蔽车次，可逗号分隔；支持 G1234A / K1-99
-    #[arg(long = "ban", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     pub(crate) ban: Vec<String>,
     /// 性能档位：desktop 或 mobile；只影响每站标签上限
     #[arg(long, default_value = "desktop")]
     pub(crate) profile: String,
     /// 排除全卧铺车次
-    #[arg(long = "exclude-no-hard-seat")]
+    #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧车次
     #[arg(long = "exclude-soft-sleeper")]
