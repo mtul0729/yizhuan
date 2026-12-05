@@ -284,7 +284,9 @@ pub fn is_high_speed(type_char: char) -> bool {
 }
 
 fn pass_journey_constraints(journey: &Journey, opt: &SplitOptions) -> bool {
-    pass_must_pass_stations(journey, &opt.must_pass_stations)
+    let first_clock = journey.first_dep.rem_euclid(1440);
+    (opt.depart_earliest..=opt.depart_latest).contains(&first_clock)
+        && pass_must_pass_stations(journey, &opt.must_pass_stations)
         && pass_transfer_stations_fields(journey, opt.restrict_transfers, &opt.transfer_stations)
         && pass_bed_rules_fields(
             journey,
@@ -358,6 +360,22 @@ mod tests {
         assert_eq!(split.first_dep, 8 * 60 + 10);
         assert_eq!(split.arrival, 11 * 60 + 50);
         assert_eq!(split.high_speed_legs, 2);
+    }
+
+    #[test]
+    fn replacement_cannot_move_first_departure_outside_the_window() {
+        let data = fixture();
+        let opt = SplitOptions {
+            max_transfers: 0,
+            sub_max_transfers: 2,
+            depart_earliest: 7 * 60,
+            depart_latest: 8 * 60 + 5,
+            ..SplitOptions::default()
+        };
+        let result = run(&data, &opt);
+        assert!(result.journeys.iter().all(|journey| {
+            (opt.depart_earliest..=opt.depart_latest).contains(&journey.first_dep)
+        }));
     }
 
     #[test]

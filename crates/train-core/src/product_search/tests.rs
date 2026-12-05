@@ -389,10 +389,12 @@ fn running_restores_cancelled_train_and_unknown_keeps_it_hidden() {
         &extras,
         Some(&mut running),
     );
-    assert!(restored
-        .journeys
-        .iter()
-        .any(|journey| journey.legs.iter().any(|leg| leg.code == "G6")));
+    assert!(
+        restored
+            .journeys
+            .iter()
+            .any(|journey| journey.legs.iter().any(|leg| leg.code == "G6"))
+    );
 
     let mut unknown = FakeVerifier {
         stopped: HashSet::new(),

@@ -76,6 +76,30 @@ fn codes(result: &MultiResult) -> Vec<String> {
 }
 
 #[test]
+fn departure_window_applies_to_the_first_leg() {
+    let mut data = Timetable::default();
+    let jia = add_station(&mut data, "甲");
+    let yi = add_station(&mut data, "乙");
+    let bing = add_station(&mut data, "丙");
+    add_train(&mut data, "G1", &[(jia, 420, 420), (yi, 480, 480)]);
+    add_train(&mut data, "G2", &[(jia, 490, 490), (yi, 550, 550)]);
+    add_train(&mut data, "G3", &[(yi, 610, 610), (bing, 670, 670)]);
+
+    let mut opt = make_options();
+    opt.min_transfers = 1;
+    opt.depart_earliest = 8 * 60 + 5;
+    opt.depart_latest = 8 * 60 + 15;
+    let hit = MultiTransferSearch::new(&data).search(jia, bing, &opt);
+    assert!(!hit.journeys.is_empty());
+    assert!(
+        hit.journeys
+            .iter()
+            .all(|journey| (8 * 60 + 5..=8 * 60 + 15).contains(&journey.first_dep))
+    );
+    assert_eq!(codes(&hit), vec!["G2/G3"]);
+}
+
+#[test]
 fn same_city_at_start_only_when_enabled() {
     let mut data = Timetable::default();
     let jia = add_station(&mut data, "甲");
