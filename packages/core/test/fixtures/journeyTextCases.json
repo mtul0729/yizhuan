@@ -1,0 +1,191 @@
+{
+  "headers": [
+    {
+      "name": "普通换乘 + 高铁 + 同城接驳",
+      "input": {
+        "durationText": "4小时0分钟",
+        "spanDays": 0,
+        "transferCount": 1,
+        "highSpeedLegs": 1,
+        "cityLegCount": 1,
+        "rideText": "3小时30分钟"
+      },
+      "expected": "全程 4小时0分钟，换乘 1 次（其中高铁 1 段），同城接驳 1 段，车上约 3小时30分钟"
+    },
+    {
+      "name": "跨天 + 无高铁 + 无同城接驳",
+      "input": {
+        "durationText": "26小时0分钟",
+        "spanDays": 1,
+        "transferCount": 0,
+        "highSpeedLegs": 0,
+        "cityLegCount": 0,
+        "rideText": "24小时0分钟"
+      },
+      "expected": "全程 26小时0分钟（跨 1 天），换乘 0 次，车上约 24小时0分钟"
+    }
+  ],
+  "views": [
+    {
+      "name": "站台 + 本地接驳 + 等待 + tight + 带序号",
+      "view": {
+        "index": 3,
+        "signature": "sig-1",
+        "header": {
+          "text": "全程 4小时0分钟，换乘 1 次（其中高铁 1 段），同城接驳 1 段，车上约 3小时30分钟",
+          "durationMinutes": 240,
+          "durationText": "4小时0分钟",
+          "spanDays": 0,
+          "transferCount": 1,
+          "highSpeedLegs": 1,
+          "cityLegCount": 1,
+          "rideMinutes": 210,
+          "rideText": "3小时30分钟"
+        },
+        "lines": [
+          {
+            "kind": "leg",
+            "trainCode": "G1",
+            "serviceDate": "2026-12-05",
+            "fromStation": "甲",
+            "toStation": "乙",
+            "departMinutes": 480,
+            "arriveMinutes": 600,
+            "departText": "08:00",
+            "arriveText": "10:00",
+            "durationMinutes": 120,
+            "durationText": "2小时0分钟",
+            "fromPlatform": "3",
+            "toPlatform": "4"
+          },
+          {
+            "kind": "city",
+            "fromStation": "乙",
+            "toStation": "丙",
+            "startMinutes": 600,
+            "endMinutes": 620,
+            "startText": "10:00",
+            "endText": "10:20",
+            "minutes": 20,
+            "source": "local"
+          },
+          {
+            "kind": "wait",
+            "minutes": 30
+          },
+          {
+            "kind": "leg",
+            "trainCode": "D2",
+            "serviceDate": "2026-12-05",
+            "fromStation": "丙",
+            "toStation": "丁",
+            "departMinutes": 630,
+            "arriveMinutes": 720,
+            "departText": "10:30",
+            "arriveText": "12:00",
+            "durationMinutes": 90,
+            "durationText": "1小时30分钟",
+            "fromPlatform": "5",
+            "toPlatform": "6"
+          },
+          {
+            "kind": "arrive",
+            "station": "丁",
+            "arriveMinutes": 720,
+            "arriveText": "12:00"
+          }
+        ],
+        "firstDep": 480,
+        "arrival": 720,
+        "departText": "08:00",
+        "arriveText": "12:00",
+        "durationMinutes": 240,
+        "transferCount": 1,
+        "highSpeedLegs": 1,
+        "tight": {
+          "gapMinutes": 10,
+          "minTransferMinutes": 15,
+          "savedMinutes": 5
+        }
+      },
+      "expectedLines": [
+        "甲 08:00 〔3站台〕 → 乙 10:00 〔4站台〕  G1（2小时0分钟）",
+        "同城接驳 乙 → 丙  约 20 分钟",
+        "等待 30 分钟",
+        "丙 10:30 〔5站台〕 → 丁 12:00 〔6站台〕  D2（1小时30分钟）",
+        "到达 丁 12:00"
+      ],
+      "expectedTight": "⚡ 最短一次换乘 10 分钟（比最小换乘少 5 分钟，需抓紧）",
+      "expectedText": "全程 4小时0分钟，换乘 1 次（其中高铁 1 段），同城接驳 1 段，车上约 3小时30分钟\r\n    ⚡ 最短一次换乘 10 分钟（比最小换乘少 5 分钟，需抓紧）\r\n    甲 08:00 〔3站台〕 → 乙 10:00 〔4站台〕  G1（2小时0分钟）\r\n    同城接驳 乙 → 丙  约 20 分钟\r\n    等待 30 分钟\r\n    丙 10:30 〔5站台〕 → 丁 12:00 〔6站台〕  D2（1小时30分钟）\r\n    到达 丁 12:00\r\n",
+      "expectedIndexedText": "3）全程 4小时0分钟，换乘 1 次（其中高铁 1 段），同城接驳 1 段，车上约 3小时30分钟\r\n    ⚡ 最短一次换乘 10 分钟（比最小换乘少 5 分钟，需抓紧）\r\n    甲 08:00 〔3站台〕 → 乙 10:00 〔4站台〕  G1（2小时0分钟）\r\n    同城接驳 乙 → 丙  约 20 分钟\r\n    等待 30 分钟\r\n    丙 10:30 〔5站台〕 → 丁 12:00 〔6站台〕  D2（1小时30分钟）\r\n    到达 丁 12:00\r\n"
+    },
+    {
+      "name": "跨天 + 官方接驳 + 无站台 + 无 tight",
+      "view": {
+        "index": 1,
+        "signature": "sig-2",
+        "header": {
+          "text": "全程 1小时30分钟（跨 1 天），换乘 0 次，同城接驳 1 段，车上约 1小时0分钟",
+          "durationMinutes": 90,
+          "durationText": "1小时30分钟",
+          "spanDays": 1,
+          "transferCount": 0,
+          "highSpeedLegs": 0,
+          "cityLegCount": 1,
+          "rideMinutes": 60,
+          "rideText": "1小时0分钟"
+        },
+        "lines": [
+          {
+            "kind": "leg",
+            "trainCode": "K1",
+            "serviceDate": "2026-12-05",
+            "fromStation": "甲",
+            "toStation": "乙",
+            "departMinutes": 1380,
+            "arriveMinutes": 1440,
+            "departText": "23:00",
+            "arriveText": "次日00:00",
+            "durationMinutes": 60,
+            "durationText": "1小时0分钟",
+            "fromPlatform": "",
+            "toPlatform": ""
+          },
+          {
+            "kind": "city",
+            "fromStation": "乙",
+            "toStation": "丙",
+            "startMinutes": 1440,
+            "endMinutes": 1470,
+            "startText": "次日00:00",
+            "endText": "次日00:30",
+            "minutes": 30,
+            "source": "official"
+          },
+          {
+            "kind": "arrive",
+            "station": "丙",
+            "arriveMinutes": 1470,
+            "arriveText": "次日00:30"
+          }
+        ],
+        "firstDep": 1380,
+        "arrival": 1470,
+        "departText": "23:00",
+        "arriveText": "次日00:30",
+        "durationMinutes": 90,
+        "transferCount": 0,
+        "highSpeedLegs": 0,
+        "tight": null
+      },
+      "expectedLines": [
+        "甲 23:00 → 乙 次日00:00  K1（1小时0分钟）",
+        "同城接驳 乙 → 丙  约 30 分钟（12306 官方预留值）",
+        "到达 丙 次日00:30"
+      ],
+      "expectedTight": null,
+      "expectedText": "全程 1小时30分钟（跨 1 天），换乘 0 次，同城接驳 1 段，车上约 1小时0分钟\r\n    甲 23:00 → 乙 次日00:00  K1（1小时0分钟）\r\n    同城接驳 乙 → 丙  约 30 分钟（12306 官方预留值）\r\n    到达 丙 次日00:30\r\n",
+      "expectedIndexedText": "1）全程 1小时30分钟（跨 1 天），换乘 0 次，同城接驳 1 段，车上约 1小时0分钟\r\n    甲 23:00 → 乙 次日00:00  K1（1小时0分钟）\r\n    同城接驳 乙 → 丙  约 30 分钟（12306 官方预留值）\r\n    到达 丙 次日00:30\r\n"
+    }
+  ]
+}

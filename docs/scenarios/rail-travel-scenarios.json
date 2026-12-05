@@ -1,0 +1,159 @@
+{
+  "baseUrl": "http://127.0.0.1:8766",
+  "scenarios": [
+    {
+      "id": "S1",
+      "intent": "周五 18:00 后从北京去上海，两市都有多个车站",
+      "from": "北京",
+      "to": "上海",
+      "travelDate": "2026-12-04",
+      "options": {
+        "maxTransfers": 1,
+        "minTransferMinutes": 30,
+        "earliestDeparture": 1080,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true
+      },
+      "expect": "优先给出北京南 / 北京朝阳等站出发、上海虹桥 / 上海站到达的直达或一次换乘方案"
+    },
+    {
+      "id": "S2",
+      "intent": "周日中午 12:00 前回到北京，上海任意站出发",
+      "from": "上海",
+      "to": "北京",
+      "travelDate": "2026-12-06",
+      "options": {
+        "maxTransfers": 1,
+        "minTransferMinutes": 20,
+        "latestArrival": 720,
+        "arrivalMustBeSameDay": true,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true
+      },
+      "expect": "只出现当天 12:00 前到达北京的方案，包括上海虹桥早上出发的高铁"
+    },
+    {
+      "id": "S3",
+      "intent": "成都到敦煌，接受隔夜换乘和长时间等待",
+      "from": "成都",
+      "to": "敦煌",
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 2,
+        "minTransferMinutes": 60,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true,
+        "allowOvernightTransfer": true,
+        "maxArrivalDays": 2
+      },
+      "expect": "从成都东出发，经西安 / 兰州等站换乘，允许跨夜等待"
+    },
+    {
+      "id": "S4",
+      "intent": "广州到哈尔滨，只坐普速卧铺，不坐高铁",
+      "from": "广州",
+      "to": "哈尔滨",
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 1,
+        "minTransferMinutes": 20,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true,
+        "allowedTypes": ["K", "T", "Z"],
+        "maxArrivalDays": 3
+      },
+      "expect": "给出广州白云等站直达哈尔滨的普速车，或明确说明为什么没有"
+    },
+    {
+      "id": "S5",
+      "intent": "义乌到景德镇，小站短途",
+      "from": "义乌",
+      "to": "景德镇",
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 1,
+        "minTransferMinutes": 20,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": false,
+        "allowSameCityTransfer": true
+      },
+      "expect": "优先直达；没有直达时给出上饶等短途换乘，并说明景德镇北到景德镇的同城接驳"
+    },
+    {
+      "id": "S6",
+      "intent": "杭州到苏州，早上出发，接受同城换站",
+      "from": "杭州",
+      "to": "苏州",
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 1,
+        "minTransferMinutes": 20,
+        "earliestDeparture": 420,
+        "latestDeparture": 720,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true
+      },
+      "expect": "杭州东直达苏州，或同城换站后总时长仍合理"
+    },
+    {
+      "id": "S7",
+      "intent": "北京到乌鲁木齐，跨日长途，接受换乘",
+      "from": "北京",
+      "to": "乌鲁木齐",
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 2,
+        "minTransferMinutes": 20,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true,
+        "allowOvernightTransfer": true,
+        "maxArrivalDays": 3
+      },
+      "expect": "给出 1–2 次换乘的跨日方案，并清楚标出到达日"
+    },
+    {
+      "id": "S8",
+      "intent": "带老人从北京去成都，不接受换乘",
+      "from": "北京",
+      "to": "成都",
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 0,
+        "minTransferMinutes": 20,
+        "resultLimit": 10,
+        "includeSameCityAtOrigin": true,
+        "includeSameCityAtDestination": true,
+        "allowSameCityTransfer": true
+      },
+      "expect": "给出北京西到成都东的直达高铁，而不是因为选了“成都站”就报无方案"
+    },
+    {
+      "id": "S9",
+      "intent": "北京或天津出发，去上海或杭州，任一组合都算",
+      "from": "北京",
+      "to": "上海",
+      "fromCandidates": ["北京", "天津"],
+      "toCandidates": ["上海", "杭州"],
+      "travelDate": "2026-12-05",
+      "options": {
+        "maxTransfers": 2,
+        "minTransferMinutes": 20,
+        "resultLimit": 20
+      },
+      "expect": "结果覆盖北京/天津到上海/杭州的候选组合，并标出实际上下车站",
+      "expectCandidates": true
+    }
+  ]
+}

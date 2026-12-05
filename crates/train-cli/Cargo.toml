@@ -1,0 +1,21 @@
+[package]
+name = "train-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "train-transfer-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+jiff.workspace = true
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+train-core = { path = "../train-core" }
+train-host = { path = "../train-host" }
+ureq = "2"
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
+

@@ -1,0 +1,285 @@
+# 本机部署与时刻表按需更新
+
+站点由 Rust `train-transfer-server`（Axum）提供：静态文件从 `state/www` 读取，
+搜索、时刻表解析、SQLite 快照读写、12306 核验和在线增强都在同一个服务进程里
+完成。浏览器只发 `/api/*` 请求并渲染结果。
+
+## 部署边界
+
+这是单用户本机工具，不是面向公网的多用户服务。
+
+- Rust 服务默认监听 `127.0.0.1:8766`；直接运行二进制或在开发机上临时验证时，
+  不需要额外开放入站端口。
+- 仓库的 `train-transfer-web.service` 显式设置 `TRAIN_WEB_HOST=0.0.0.0`，只用于
+  可信局域网内的手机或第二台设备访问。主机防火墙必须只放行可信网段的
+  `8766/tcp`，不得把该端口映射到公网。
+- 账号接口只接受本机 `127.0.0.1` / `::1` 请求，局域网访问返回 `403`；12306
+  会话 Cookie 只保存在本机私有状态目录。
+- 当前不提供公网鉴权、多租户隔离、TLS 或面向不可信用户的限流。若需要公网
+  访问，必须先设计认证、授权、传输加密和滥用防护。
+
+本机部署由一个常驻服务和按需维护入口组成：
+
+1. `train-transfer-web.service`：用户级 Rust 服务进程，启动前先构建 release
+   二进制；静态文件读 `state/www`，时刻表与快照直接读 `state/data`；同时提供
+   搜索、按需同步、在线增强和 `/api/snapshots/*` 接口。
+2. `POST /api/update` 或页面上的更新按钮：从路路通离线包和 12306 更新时刻表，
+   写本机 state，不碰仓库 `data/base`；写入前备份主数据文件，失败自动回滚。
+3. `POST /api/snapshots/sync` 或手动 `snapshots sync` / `snapshots prewarm`：
+   按预算补未来日期的快照；需要时再手动跑 `snapshots prune`。
+4. 前端发布：改 UI 后手动 `bun run build` 并 `rsync` 到 `state/www`。
+
+仓库不安装夜间更新或预建 timer。时刻表、快照和前端都只在需要时手动更新，
+避免无人值守任务在数据源异常时反复联网。
+
+仓库里的 `data/base/` 是冻结种子，不参与日常更新，也不接收 `snapshots`
+写操作；构建时用 `TRAIN_DATA_DIR` 指向状态目录。只有显式传
+`--data-dir data/base` 才会刷新种子。
+
+## 目录布局
+
+Linux 默认状态目录是 `~/.local/state/train-transfer`；Windows 是
+`%LOCALAPPDATA%\train-transfer`，两者结构相同。需要整体挪动时设置
+`TRAIN_STATE_HOME`（状态根）或分别覆盖 `TRAIN_DATA_DIR` / `TRAIN_WWW_DIR`。
+
+| 路径 | 内容 |
+| --- | --- |
+| `data/` | 可写数据。首次部署时从仓库 `data/base/` 播种，之后只由更新接口和服务写入 |
+| `data/snapshots.db` | 按服务日存放的时刻表快照、按站按日索引、逐车状态、稳定身份与刷新账本 |
+| `snapshots/<时间戳>/` | 每次 `--apply` 前的数据快照，保留 10 份 |
+| `www/` | 当前前端构建产物，Rust 服务的站点根目录；不承载快照数据 |
+
+没有 release 目录和 `current` 符号链接。`www/` 是唯一线上版本，回滚靠快照和
+重新构建。
+
+## Windows 单机运行
+
+Windows 路径不依赖 Nix、bash、systemd 或 WSL。准备：
+
+1. 安装 [PowerShell 7](https://aka.ms/powershell)：`winget install --id Microsoft.PowerShell -e`。
+2. 安装 [Bun for Windows](https://bun.sh/docs/installation)。
+3. 安装 [Rust](https://rustup.rs/)，默认使用 MSVC toolchain。
+4. 安装 Visual Studio Build Tools，勾选“使用 C++ 的桌面开发”，供 Rust 链接使用。
+
+在仓库根目录双击 `scripts\windows\start.cmd`，或在 PowerShell 7 中运行：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\windows\start.ps1
+```
+
+`start.cmd` 只负责检查并调用 `pwsh`；`start.ps1` 带
+`#Requires -Version 7.0`，不会为 Windows PowerShell 5.1 做兼容。没有
+PowerShell 7 时按提示安装后重试。
+
+脚本会依次：
+
+1. 在 `%LOCALAPPDATA%\train-transfer` 下创建 `data\`、`www\`、`cache\`；
+2. 首次运行时从 `data\base\` 复制种子文件，跳过 `snapshots.db*`；
+3. 缺少 `node_modules` 时执行 `bun install`；
+4. 用 `TRAIN_OUT_DIR` 把前端构建到 `www\`；
+5. 执行 `cargo build --release -p train-service`；
+6. 启动 `target\release\train-transfer-server.exe`，默认打开
+   `http://127.0.0.1:8766/`。
+
+常用参数：
+
+```powershell
+scripts\windows\start.ps1 -Lan        # 监听 0.0.0.0，供手机访问
+scripts\windows\start.ps1 -Port 8780  # 换端口
+scripts\windows\start.ps1 -NoBrowser  # 不自动打开浏览器
+```
+
+`-Lan` 只改变监听地址；仍需在 Windows 防火墙中把端口限制到可信局域网。脚本
+不会修改防火墙规则，也不做公网端口映射。Windows 下账号会话文件放在用户目录，
+继承当前用户 ACL；不像 Unix 那样额外设置 `0600`。
+
+重新运行会复用 `data\`，不会覆盖手动修改。需要重置时先备份
+`%LOCALAPPDATA%\train-transfer\data`，再删除该目录并重新运行脚本。
+
+## 首次部署
+
+项目稳定前 unit 由项目仓自带，不写进 `sysadmin` 的 NixOS 配置；系统仓只在
+可信局域网接口放行 `8766/tcp`，并在 `users.users.<用户名>.linger = true` 下让
+用户级 unit 随开机运行。首次安装：
+
+```bash
+mkdir -p ~/.config/systemd/user
+ln -sf /path/to/train-transfer/systemd/user/train-transfer-web.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+```
+
+先准备依赖、生成 `www/`，再启动服务：
+
+```bash
+cd /path/to/train-transfer
+nix develop . -c bun install
+TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+  nix develop . -c bun run build
+rsync -a --delete packages/ui-web/dist/ ~/.local/state/train-transfer/www/
+systemctl --user enable --now train-transfer-web.service
+```
+
+第一次启动会：
+
+1. 发现 `data/` 为空时从 `data/base/` 复制；
+2. 用 `bun scripts/sync-seed-data.mjs` 同步仓库里的静态参考文件
+   （`同城车站.txt`、`同城换乘时间.txt`、`假同城车站.txt`）；
+3. 执行 `cargo build --release -p train-service`；
+4. 运行 `target/release/train-transfer-server`。
+
+时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。
+生成物（时刻表、站台、站名列表）由更新器重建；`普速卧铺规则.txt` 和
+`手动停靠站.txt` 属于用户可编辑文件，同步时不会覆盖本机版本。
+
+改 UI 后手动构建再同步：
+
+```bash
+cd /path/to/train-transfer
+TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+  nix develop . -c bun run build
+rsync -a --delete packages/ui-web/dist/ ~/.local/state/train-transfer/www/
+```
+
+临时验证新构建、不碰线上 `www/` 时，可以直接让 Rust 服务读 `dist/` 并换端口：
+
+```bash
+nix develop . -c cargo build --release -p train-service
+TRAIN_WWW_DIR=packages/ui-web/dist \
+TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+TRAIN_WEB_PORT=8767 \
+  target/release/train-transfer-server
+```
+
+## 按需更新与发布
+
+项目仓的 `systemd/user/` 只提供 `train-transfer-web.service`：用户级 Rust 服务
+进程，监听 `8766/tcp`，随 linger 开机启动；启动前增量构建 release 二进制。
+unit 直接跑工作树里的 flake devShell。改 unit 后先
+`systemctl --user daemon-reload`；项目稳定后再把服务定义搬进 `sysadmin` 的
+NixOS 配置。
+
+需要更新时刻表时，用页面更新按钮或：
+
+```bash
+curl -sS -X POST 'http://127.0.0.1:8766/api/update' \
+  -H 'Content-Type: application/json' \
+  -d '{"serviceDate":"2026-12-05","includeTemp":true,"addStations":true}'
+```
+
+需要预建快照时，用页面触发或：
+
+```bash
+curl -sS -X POST 'http://127.0.0.1:8766/api/snapshots/sync?date=2026-12-05&days=6&budget=2'
+```
+
+查看服务日志：
+
+```bash
+journalctl --user -u train-transfer-web.service -n 100 --no-pager
+```
+
+更新器会打印远端数据版本、图定车次、补录临客数和数据差异，这些都在服务日志
+里。仓库不提供夜间 timer；数据源异常时不会无人值守地反复联网。
+
+## 搜索与快照接口
+
+搜索由 `crates/train-service` 在服务进程内执行：
+
+- `POST /api/search` 接收起终点、筛选条件和乘车日；缺少该服务日快照时先按
+  `[D-2, D+maxArrivalDays]` 同步窗口，成功后再搜索。
+- 同一服务日第一次查询会联网补快照，通常多等数秒；之后直接读 SQLite。
+  失败后退避 10 分钟，期间继续用上次成功的快照出结果并在页面提示。
+- 查询发现会补全缺失的直达 / 换乘车次，并逐车向 12306 核验开行状态。
+  逐车开行状态的持久化缓存尚未复用，每次搜索直接联网。
+- 搜索在服务进程的 blocking 线程池执行，每次查询装载只读数据与快照库；
+  单用户场景下可接受。
+
+写接口默认开启，只接受同源浏览器请求。需要收紧时设 `TRAIN_SNAPSHOT_WRITE=0`。
+`GET /api/snapshots`、`/window`、`/nearest` 与 `POST /api/snapshots/sync` 保留为
+盘点和手动维护入口，页面搜索不再调用它们。
+
+## 在线增强接口
+
+`/api/online/train` 与 `/api/online/journey` 由同一个 Rust 服务进程提供，
+不需要额外服务或环境变量。它们只做只读查询：
+
+- 浏览器和 CLI 只请求本站接口，不直连 12306，也不接触余票 Cookie。
+- 服务端集中访问 12306 站名表、余票初始化、票价和正晚点接口；批量接口最多
+  8 段并逐段降级；Cookie 只保存在进程内存。
+- 单次请求有 12 秒超时，结果缓存 60 秒，上游请求串行且至少间隔 500 ms。
+- 上游失败、超时或 12306 改版时返回 `200` 和 `unavailable`，只影响结果卡里的在线
+  区域；搜索、排序和文本输出不变。
+- 正晚点只按发站查询临近车次，远日期可能返回“查询失败”；按不可用降级，不视为
+  部署故障。
+
+给机器放行出站 `443/tcp` 即可，不需要新增入站端口。验证：
+
+```bash
+curl -sS 'http://127.0.0.1:8766/api/online/train?train=G531&date=2026-12-05&from=%E5%8C%97%E4%BA%AC%E5%8D%97&to=%E4%B8%8A%E6%B5%B7%E8%99%B9%E6%A1%A5'
+
+bun run check:online-contract
+```
+
+日常更新不跑在线契约检查：它依赖当天有车次和预售期，失败不阻塞时刻表更新。
+需要巡检时手动运行，或用单独的 cron / systemd timer 调
+`bun run check:online-contract --json`。
+
+## 访问与验证
+
+本机地址：`http://127.0.0.1:8766/`。可信局域网地址：
+`http://<主机局域网地址>:8766/`。
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8766/
+curl -sS http://127.0.0.1:8766/api/meta | head
+ls -1 ~/.local/state/train-transfer/www | head
+systemctl --user status train-transfer-web.service
+```
+
+`/api/meta` 返回数据版本、服务日、站点 / 车次数量与当前设置，可用于确认服务
+读到的是哪份数据。构建产物只包含页面、样式和基础数据，不含快照数据库。
+
+## 回滚
+
+数据回滚（恢复快照，再手动重建发布）：
+
+```bash
+state=~/.local/state/train-transfer
+ls -1 "$state/snapshots"
+rm -rf "$state/data"
+cp -a "$state/snapshots/<时间戳>" "$state/data"
+cd /path/to/train-transfer
+TRAIN_DATA_DIR="$state/data" nix develop . -c bun run build
+rsync -a --delete packages/ui-web/dist/ "$state/www/"
+```
+
+整目录快照包含 `snapshots.db`；恢复数据目录时快照数据库也一起回滚。更新失败时
+更新器会自动执行同样的恢复流程；
+这条路径已用临时目录实测过（建快照 → 失败 → 恢复 → `sha256sum -c` 全部一致）。
+
+应用代码回滚：切回上一个提交，重新构建 Rust release 并重启服务：
+
+```bash
+cd /path/to/train-transfer
+nix develop . -c cargo build --release -p train-service
+systemctl --user restart train-transfer-web.service
+```
+
+前端回滚仍按上面的手动构建和 `rsync` 发布；不要让更新接口再跑一次数据更新，
+除非本来就要更新时刻表。
+
+## 已知限制
+
+- **只有 HTTP**：局域网访问能用全部查询功能；浏览器不缓存应用壳或时刻表。
+- **无鉴权**：防火墙只对局域网放行 8766，任何能访问该端口的人都能读站点，
+  也能调用写接口。写接口只做同源校验，不替代身份认证。
+- **构建依赖工作区**：Web 服务启动前跑 `bun scripts/sync-seed-data.mjs` 和
+  Cargo，`node_modules` 必须存在；首次部署先 `bun install`，升级依赖后也要
+  重新安装。更新接口在服务进程内执行，不依赖定时任务。
+- **更新失败不影响服务**：`rsync` 是最后一步，更新或构建失败时 `www/` 保持原样，
+  journal 里能看到失败原因；需要时再次手动触发即可。
+- **12306 核验只覆盖查询结果**：搜索时逐趟查 12306 开行日历，不在更新阶段全量
+  核验一万多趟车，避免请求量过大和被限流。
+- **单进程搜索**：查询在同一个服务的 blocking 线程池执行，每次装载只读数据；
+  单用户或家庭局域网足够，要多用户并发需另行评估缓存与隔离。
+

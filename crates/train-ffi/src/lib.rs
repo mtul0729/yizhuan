@@ -1,0 +1,159 @@
+//! Rust 核心的 UniFFI 边界：Android 等平台外壳直接调用，不经过本地 HTTP 服务。
+//!
+//! 这里只做参数编排与 JSON 序列化，搜索与快照读取全部复用 `train-core` /
+//! `train-host`；字段命名与现有 `/api/*` 响应保持一致。
+
+mod snapshots;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use train_core::{
+    DESKTOP_PROFILE, MOBILE_PROFILE, SearchExtras, SearchMode as CoreSearchMode, SearchRequest,
+    is_iso_date, search_product,
+};
+use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
+
+uniffi::setup_scaffolding!("train_ffi");
+
+/// FFI 调用失败；消息直接来自核心校验或数据装载错误。
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum FfiError {
+    #[error("{message}")]
+    Failure { message: String },
+}
+
+impl FfiError {
+    fn new(message: impl Into<String>) -> Self {
+        Self::Failure {
+            message: message.into(),
+        }
+    }
+}
+
+fn failure(error: impl std::fmt::Display) -> FfiError {
+    FfiError::new(error.to_string())
+}
+
+/// 搜索模式；Kotlin 侧得到 `SearchMode` 枚举，不再传字符串。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SearchMode {
+    Normal,
+    Multi,
+    Split,
+}
+
+impl From<SearchMode> for CoreSearchMode {
+    fn from(mode: SearchMode) -> Self {
+        match mode {
+            SearchMode::Normal => CoreSearchMode::Normal,
+            SearchMode::Multi => CoreSearchMode::Multi,
+            SearchMode::Split => CoreSearchMode::Split,
+        }
+    }
+}
+
+/// 离线搜索请求；只把调用级参数类型化，可选搜索参数仍用 `options_json`。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SearchInput {
+    pub from: String,
+    pub to: String,
+    pub options_json: String,
+    pub travel_date: String,
+    pub mode: SearchMode,
+    pub slack: i32,
+    pub mobile: bool,
+}
+
+/// 绑定到某个数据目录的核心客户端。
+#[derive(uniffi::Object)]
+pub struct TrainFfi {
+    data_dir: PathBuf,
+}
+
+#[uniffi::export]
+impl TrainFfi {
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -> Arc<Self> {
+        Arc::new(Self {
+            data_dir: data_dir.into(),
+        })
+    }
+
+    /// 离线产品搜索；返回与 `POST /api/search` 相同的 `SearchOutcome` JSON。
+    ///
+    /// `options_json` 是搜索参数对象，`mode` 为 `normal` / `multi` / `split`；
+    /// `mobile` 选择移动端性能档位。当前 FFI 明确不联网，也不做快照自动同步。
+    pub fn search(&self, input: SearchInput) -> Result<String, FfiError> {
+        search(&self.data_dir, input)
+    }
+
+    /// 读取闭区间内的快照；返回与 `GET /api/snapshots/window` 相同的 JSON。
+    pub fn snapshot_window(&self, from: String, to: String) -> Result<String, FfiError> {
+        snapshots::window(&self.data_dir, &from, &to)
+    }
+
+    /// 读取离参考日期最近的快照；返回与 `GET /api/snapshots/nearest` 相同的 JSON。
+    pub fn nearest_snapshot(&self, date: String) -> Result<String, FfiError> {
+        snapshots::nearest(&self.data_dir, &date)
+    }
+}
+
+fn search(data_dir: &std::path::Path, input: SearchInput) -> Result<String, FfiError> {
+    let from = input.from.trim();
+    let to = input.to.trim();
+    if from.is_empty() || to.is_empty() {
+        return Err(FfiError::new("出发站与目的站不能为空"));
+    }
+    let travel_date = input.travel_date.trim();
+    if !travel_date.is_empty() && !is_iso_date(travel_date) {
+        return Err(FfiError::new("travelDate 需要 YYYY-MM-DD"));
+    }
+    let request = SearchRequest::from_json_str(if input.options_json.trim().is_empty() {
+        "{}"
+    } else {
+        &input.options_json
+    })
+    .map_err(failure)?;
+    let extras = SearchExtras {
+        mode: input.mode.into(),
+        slack: input.slack.clamp(0, 1440),
+        travel_date: travel_date.to_string(),
+        can_network: false,
+        verify_online: false,
+    };
+    let profile = if input.mobile {
+        MOBILE_PROFILE
+    } else {
+        DESKTOP_PROFILE
+    };
+    let result = run_search(
+        SearchRunRequest {
+            data_dir,
+            db: None,
+            service_date: (!travel_date.is_empty()).then_some(travel_date),
+            max_arrival_days: request.max_arrival_days,
+            from,
+            to,
+            station_policy: StationPolicy::Optional,
+            discovery_budget: 0,
+            ports: None,
+            sync: None,
+        },
+        |data, _context| {
+            let mut options = request
+                .resolve(&data.timetable)
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            options.bed_rules = Some(data.seat_rules.clone());
+            Ok(options)
+        },
+        |data, options, _context| {
+            Ok(search_product(
+                data, from, to, options, profile, &extras, None,
+            ))
+        },
+    )
+    .map_err(failure)?;
+    serde_json::to_string(&result.outcome).map_err(failure)
+}

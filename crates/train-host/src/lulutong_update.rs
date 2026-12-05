@@ -1,0 +1,1118 @@
+//! 路路通离线数据物化：版本检查、下载、解包与快照暂存。
+//!
+//! 网络与文件访问留在 CLI 外壳；核心只负责离线包解析与暂存提交。
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use jiff::civil::Date;
+use train_core::lulutong::{
+    build_timetable_text, count_timetable_file_trains, is_newer_version, mark_cancelled,
+    parse_all_buckets, read_cancellations, read_index_file, read_rule_file,
+};
+use train_core::{
+    RunStatus, ServiceStatusRecord, SnapshotMaterializer, SnapshotWriteOptions,
+    StagedSnapshotCommit, UpdateFailure, UpdateOutcome, service_status_source_priority,
+};
+
+use crate::lulutong_main_data::{MainDataUpdate, write_main_data};
+use crate::temp_supplement_runner::{
+    NetworkTempSupplementPort, TempSupplementPort, supplement_temporary_trains,
+};
+
+const VERSION_URL: &str = "http://down.lltskb.com/android.ver";
+const DATA_URLS: [&str; 2] = [
+    "http://223.107.87.50:8011/an.db",
+    "http://down.lltskb.com/an.db",
+];
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 物化模式：`Snapshot` 只写日期快照，`All` 同时重写主数据文件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMode {
+    Snapshot,
+    All,
+}
+
+/// 远端版本文件解析结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteInfo {
+    pub data: String,
+    pub temp: String,
+    pub data_urls: Vec<String>,
+    pub temp_urls: Vec<String>,
+}
+
+/// 网络取数接口；测试可注入本地响应，避免访问外网。
+pub trait UpdateBridge {
+    fn fetch_text(&mut self, url: &str) -> Result<String, String>;
+    fn download(&mut self, url: &str, target: &Path) -> Result<(), String>;
+}
+
+/// 真实网络桥：版本请求与数据包下载都使用 30 秒超时。
+pub struct NetworkBridge;
+
+impl UpdateBridge for NetworkBridge {
+    fn fetch_text(&mut self, url: &str) -> Result<String, String> {
+        let response = match ureq::get(url).timeout(REQUEST_TIMEOUT).call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(_, response)) => response,
+            Err(error) => return Err(format!("请求失败：{error}")),
+        };
+        response
+            .into_string()
+            .map(|text| text.trim_start_matches('\u{feff}').to_string())
+            .map_err(|error| format!("读取响应失败：{error}"))
+    }
+
+    fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
+        let response = match ureq::get(url).timeout(REQUEST_TIMEOUT).call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(status, _)) => {
+                return Err(format!("下载失败：HTTP {status}"));
+            }
+            Err(error) => return Err(format!("下载失败：{error}")),
+        };
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("创建缓存目录失败：{error}"))?;
+        }
+        let mut reader = response.into_reader();
+        let mut file =
+            File::create(target).map_err(|error| format!("创建下载文件失败：{error}"))?;
+        io::copy(&mut reader, &mut file).map_err(|error| format!("写入下载文件失败：{error}"))?;
+        Ok(())
+    }
+}
+
+/// 按服务日物化路路通离线包，并把结果暂存到同步事务中。
+pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
+    cache_root: PathBuf,
+    data_dir: PathBuf,
+    include_temp: bool,
+    now_ms: i64,
+    bridge: B,
+    temp_port: Option<Box<dyn TempSupplementPort>>,
+    log: Box<dyn FnMut(&str)>,
+}
+
+impl<B: UpdateBridge> LuLuTongMaterializer<B> {
+    pub fn with_bridge(
+        cache_root: PathBuf,
+        now_ms: i64,
+        bridge: B,
+        log: Box<dyn FnMut(&str)>,
+    ) -> Self {
+        Self {
+            data_dir: cache_root.clone(),
+            cache_root,
+            include_temp: false,
+            now_ms,
+            bridge,
+            temp_port: None,
+            log,
+        }
+    }
+
+    /// 启用 12306 临客补录，并指定读取 `设置.ini` 的数据目录。
+    pub fn with_temp_port(mut self, data_dir: PathBuf, port: Box<dyn TempSupplementPort>) -> Self {
+        self.data_dir = data_dir;
+        self.include_temp = true;
+        self.temp_port = Some(port);
+        self
+    }
+
+    /// 一键更新：重写主数据文件并暂存日期快照。
+    pub fn materialize_all(
+        &mut self,
+        service_date: &str,
+        staged: &mut StagedSnapshotCommit,
+        existing_train_count: usize,
+        add_stations: bool,
+    ) -> Result<UpdateOutcome, String> {
+        self.update(
+            service_date,
+            staged,
+            existing_train_count,
+            UpdateMode::All,
+            add_stations,
+        )
+    }
+
+    fn log(&mut self, line: &str) {
+        (self.log)(line);
+    }
+
+    fn fetch_remote_info(&mut self) -> RemoteInfo {
+        let text = self.bridge.fetch_text(VERSION_URL).unwrap_or_default();
+        parse_remote_info(&text)
+    }
+
+    fn download_first(&mut self, urls: &[String], target: &Path) -> bool {
+        for url in urls {
+            match self.bridge.download(url, target) {
+                Ok(()) if target.is_file() => return true,
+                Ok(()) => self.log(&format!("下载失败（{url}）：没有生成文件")),
+                Err(error) => self.log(&format!("下载失败（{url}）：{error}")),
+            }
+        }
+        false
+    }
+
+    /// 先解包到临时目录验包，确认关键文件存在后才覆盖 `runtime`。
+    fn extract_archive(&mut self, zip_path: &Path, destination: &Path) -> Result<(), String> {
+        let staging = self.cache_root.join("_unzip");
+        if staging.exists() {
+            fs::remove_dir_all(&staging)
+                .map_err(|error| format!("清理临时解包目录失败：{error}"))?;
+        }
+        fs::create_dir_all(&staging).map_err(|error| format!("创建临时解包目录失败：{error}"))?;
+
+        let result = extract_archive_files(zip_path, &staging, destination);
+        if result.is_ok() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
+
+    fn update(
+        &mut self,
+        service_date: &str,
+        staged: &mut StagedSnapshotCommit,
+        existing_train_count: usize,
+        mode: UpdateMode,
+        add_stations: bool,
+    ) -> Result<UpdateOutcome, String> {
+        match self.update_inner(
+            service_date,
+            staged,
+            existing_train_count,
+            mode,
+            add_stations,
+        ) {
+            Ok(outcome) => Ok(outcome),
+            Err(message) => {
+                self.log(&format!("更新失败：{message}"));
+                Ok(UpdateOutcome::failed(
+                    service_date,
+                    UpdateFailure::Unknown,
+                    &message,
+                ))
+            }
+        }
+    }
+
+    fn update_inner(
+        &mut self,
+        service_date: &str,
+        staged: &mut StagedSnapshotCommit,
+        existing_train_count: usize,
+        mode: UpdateMode,
+        add_stations: bool,
+    ) -> Result<UpdateOutcome, String> {
+        let date: Date = service_date
+            .parse()
+            .map_err(|error| format!("解析服务日失败：{error}"))?;
+        fs::create_dir_all(&self.cache_root)
+            .map_err(|error| format!("创建缓存目录失败：{error}"))?;
+        let runtime = self.cache_root.join("runtime");
+
+        self.log("正在检查路路通数据版本 ...");
+        let info = self.fetch_remote_info();
+        let remote_version = info.data.clone();
+        let data_urls = if info.data_urls.is_empty() {
+            DATA_URLS.iter().map(|url| (*url).to_string()).collect()
+        } else {
+            info.data_urls.clone()
+        };
+        if remote_version.is_empty() {
+            return Ok(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::Network,
+                "无法获取远端数据版本号",
+            ));
+        }
+        self.log(&format!(
+            "远端数据版本：{remote_version}{}",
+            if info.temp.is_empty() {
+                String::new()
+            } else {
+                format!("，临客版本：{}", info.temp)
+            }
+        ));
+
+        let local_version = read_text_trim(&runtime.join("ver.txt"));
+        let runtime_ok = runtime.join("t_i").is_file()
+            && runtime.join("s_i").is_file()
+            && runtime.join("t_rule").is_file();
+        if !runtime_ok || is_newer_version(&remote_version, &local_version) {
+            self.log("开始下载离线数据包 ...");
+            let zip = self.cache_root.join("an.db.zip");
+            if !self.download_first(&data_urls, &zip) {
+                return Ok(UpdateOutcome::failed(
+                    service_date,
+                    UpdateFailure::Network,
+                    "离线数据包下载失败，请检查网络后重试",
+                ));
+            }
+            self.log("下载完成，正在解包 ...");
+            self.extract_archive(&zip, &runtime)?;
+            self.log(&format!(
+                "离线数据已更新（包内版本 {}）",
+                read_text_trim(&runtime.join("ver.txt"))
+            ));
+        } else {
+            if local_version != remote_version {
+                self.log(&format!(
+                    "本地数据版本 {local_version} 比远端 {remote_version} 新，保留本地数据"
+                ));
+            }
+            self.log(&format!("使用本地离线数据（版本 {local_version}）"));
+        }
+
+        self.log("正在解析图定列车数据 ...");
+        if !runtime.join("t_i").is_file()
+            || !runtime.join("s_i").is_file()
+            || !runtime.join("t_rule").is_file()
+        {
+            return Ok(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::Validation,
+                "离线数据文件不完整（缺少 t_i 或 s_i）",
+            ));
+        }
+        let train_index = fs::read(runtime.join("t_i"))
+            .map_err(|error| format!("读取离线车次索引失败：{error}"))?;
+        let station_index = fs::read(runtime.join("s_i"))
+            .map_err(|error| format!("读取离线站名索引失败：{error}"))?;
+        let rule_text = fs::read(runtime.join("t_rule"))
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .map_err(|error| format!("读取离线开行规则失败：{error}"))?;
+        let train_names = read_index_file(&train_index);
+        let station_names = read_index_file(&station_index);
+        let rules = read_rule_file(&rule_text);
+        if train_names.is_empty() || station_names.is_empty() {
+            return Ok(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::Validation,
+                "离线数据文件不完整（缺少 t_i 或 s_i）",
+            ));
+        }
+
+        let mut buckets = BTreeMap::new();
+        for entry in
+            fs::read_dir(&runtime).map_err(|error| format!("读取离线数据目录失败：{error}"))?
+        {
+            let entry = entry.map_err(|error| format!("读取离线数据文件失败：{error}"))?;
+            let name = entry.file_name();
+            let Some(bucket) = crate::bucket_number(&name.to_string_lossy()) else {
+                continue;
+            };
+            let bytes =
+                fs::read(entry.path()).map_err(|error| format!("读取离线分桶失败：{error}"))?;
+            buckets.insert(bucket, bytes);
+        }
+
+        let mut records = parse_all_buckets(&buckets, date, &train_names, &station_names, &rules);
+        self.log(&format!("图定列车匹配到 {} 趟", records.len()));
+        if records.is_empty() {
+            let message = format!(
+                "按 {} 没有匹配到任何车次，未覆盖原有数据。请检查开行日期是否在数据版本 {remote_version} 的有效期内。",
+                slash_date(date)
+            );
+            self.log(&message);
+            return Ok(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::NoService,
+                &message,
+            ));
+        }
+
+        let mut cancelled_codes = Vec::new();
+        if let Ok(bytes) = fs::read(runtime.join("sch.dat")) {
+            let cancellations = read_cancellations(&bytes);
+            if !cancellations.is_empty() {
+                cancelled_codes = mark_cancelled(&mut records, date, &cancellations);
+                self.log(&format!(
+                    "按路路通停运记录标记 {} 趟为低优先级停运",
+                    cancelled_codes.len()
+                ));
+            }
+        }
+
+        let mut added_temp = 0;
+        if self.include_temp {
+            added_temp = if let Some(port) = self.temp_port.as_mut() {
+                supplement_temporary_trains(
+                    &mut **port,
+                    &runtime,
+                    &self.data_dir,
+                    service_date,
+                    &mut records,
+                    staged,
+                    self.now_ms,
+                    &mut *self.log,
+                )
+            } else {
+                self.log("未配置 12306 补录桥，跳过临客补录");
+                0
+            };
+            self.log(&format!(
+                "从 12306 补录临客/缺失车次 {added_temp} 趟（停运车在搜索时实时核验）"
+            ));
+        }
+
+        let existing_train_count = if mode == UpdateMode::All {
+            count_timetable_file_trains(&read_text_trim(&self.data_dir.join("列车时刻表.txt")))
+        } else {
+            existing_train_count
+        };
+        if existing_train_count > 1000 && records.len() * 3 < existing_train_count {
+            let message = format!(
+                "按 {} 只匹配到 {} 趟车，而现有数据有 {existing_train_count} 趟，日期可能填错了，已取消写入（原有数据未改动）。",
+                slash_date(date),
+                records.len()
+            );
+            self.log(&message);
+            return Ok(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::Validation,
+                &message,
+            ));
+        }
+
+        let text = build_timetable_text(date, &remote_version, &mut records);
+        let mut new_stations = 0;
+        if mode == UpdateMode::All {
+            new_stations = write_main_data(
+                MainDataUpdate {
+                    data_dir: &self.data_dir,
+                    runtime: &runtime,
+                    now_ms: self.now_ms,
+                    remote_version: &remote_version,
+                    train_names: &train_names,
+                    station_names: &station_names,
+                    records: &records,
+                    timetable_text: &text,
+                    add_stations,
+                },
+                &mut *self.log,
+            )?;
+        }
+        let fetched_at = jiff::Timestamp::from_millisecond(self.now_ms)
+            .map_err(|error| format!("时间戳超出可表示范围：{error}"))?
+            .to_string();
+        staged
+            .stage_snapshot(
+                service_date,
+                &text,
+                SnapshotWriteOptions {
+                    train_count: Some(records.len()),
+                    data_version: Some(remote_version.clone()),
+                    fetched_at: Some(fetched_at),
+                    source: Some("lulutong".to_string()),
+                },
+            )
+            .map_err(|error| format!("暂存日期快照失败：{error}"))?;
+
+        let priority = service_status_source_priority("lulutong");
+        for code in &cancelled_codes {
+            let mut record = ServiceStatusRecord::new(
+                code,
+                service_date,
+                RunStatus::Stopped,
+                self.now_ms,
+                "lulutong",
+            );
+            record.source_priority = Some(priority);
+            if let Err(error) = staged.stage_status(record) {
+                self.log(&format!("写入路路通停运状态失败（不影响快照）：{error}"));
+            }
+        }
+        if !cancelled_codes.is_empty() {
+            self.log(&format!(
+                "已写入 {} 条路路通停运状态（低优先级）",
+                cancelled_codes.len()
+            ));
+        }
+
+        let mut outcome = UpdateOutcome::ok(service_date, records.len(), &remote_version);
+        outcome.station_count = station_names.len();
+        outcome.new_stations = new_stations;
+        outcome.temp_trains = added_temp;
+        outcome.service_date = slash_date(date);
+        outcome.snapshot_date = iso_date(date);
+        outcome.message = if mode == UpdateMode::All {
+            "更新完成".to_string()
+        } else {
+            "日期快照已更新".to_string()
+        };
+        Ok(outcome)
+    }
+}
+
+impl<B: UpdateBridge> SnapshotMaterializer for LuLuTongMaterializer<B> {
+    fn materialize(&mut self, service_date: &str) -> Result<UpdateOutcome, String> {
+        Ok(UpdateOutcome::failed(
+            service_date,
+            UpdateFailure::Validation,
+            "路路通更新需要通过暂存事务提交",
+        ))
+    }
+
+    fn materialize_staged(
+        &mut self,
+        service_date: &str,
+        staged: &mut StagedSnapshotCommit,
+        existing_train_count: usize,
+    ) -> Option<Result<UpdateOutcome, String>> {
+        Some(self.update(
+            service_date,
+            staged,
+            existing_train_count,
+            UpdateMode::Snapshot,
+            false,
+        ))
+    }
+}
+
+impl LuLuTongMaterializer<NetworkBridge> {
+    pub fn new<L>(
+        cache_root: PathBuf,
+        data_dir: PathBuf,
+        now_ms: i64,
+        include_temp: bool,
+        log: L,
+    ) -> Self
+    where
+        L: FnMut(&str) + 'static,
+    {
+        let mut materializer = Self::with_bridge(cache_root, now_ms, NetworkBridge, Box::new(log));
+        materializer.data_dir = data_dir.clone();
+        if include_temp {
+            materializer =
+                materializer.with_temp_port(data_dir, Box::new(NetworkTempSupplementPort));
+        }
+        materializer
+    }
+}
+
+/// 解析远端 `android.ver`：优先 `version` 对象，缺失时回退整段文本。
+pub fn parse_remote_info(text: &str) -> RemoteInfo {
+    let text = text.trim_start_matches('\u{feff}');
+    let scope = version_object_scope(text).unwrap_or(text);
+    let mut info = RemoteInfo {
+        data: extract_date_field(scope, "data").unwrap_or_default(),
+        temp: extract_date_field(scope, "temp").unwrap_or_default(),
+        data_urls: extract_urls(text, "dataUrl"),
+        temp_urls: extract_urls(text, "tempUrl"),
+    };
+    if info.data.is_empty() {
+        info.data = extract_date_field(text, "data").unwrap_or_default();
+    }
+    info
+}
+
+fn version_object_scope(text: &str) -> Option<&str> {
+    let start = text.find("\"version\"")? + "\"version\"".len();
+    let rest = &text[start..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    let inner = after.strip_prefix('{')?;
+    let end = inner.find('}')?;
+    Some(&inner[..end])
+}
+
+fn extract_date_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let bytes = text.as_bytes();
+    let mut search = 0;
+    while let Some(relative) = text[search..].find(&needle) {
+        let start = search + relative;
+        let mut index = start + needle.len();
+        index = skip_whitespace(bytes, index);
+        if bytes.get(index) != Some(&b':') {
+            search = start + 1;
+            continue;
+        }
+        index = skip_whitespace(bytes, index + 1);
+        if bytes.get(index) != Some(&b'"') {
+            search = start + 1;
+            continue;
+        }
+        index += 1;
+        let end = index + 8;
+        if end >= bytes.len()
+            || !bytes[index..end].iter().all(u8::is_ascii_digit)
+            || bytes[end] != b'"'
+        {
+            search = start + 1;
+            continue;
+        }
+        return Some(text[index..end].to_string());
+    }
+    None
+}
+
+fn skip_whitespace(bytes: &[u8], mut index: usize) -> usize {
+    while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+        index += 1;
+    }
+    index
+}
+
+fn extract_urls(text: &str, key: &str) -> Vec<String> {
+    let needle = format!("\"{key}\"");
+    let Some(start) = text.find(&needle) else {
+        return Vec::new();
+    };
+    let bytes = text.as_bytes();
+    let mut index = skip_whitespace(bytes, start + needle.len());
+    if bytes.get(index) != Some(&b':') {
+        return Vec::new();
+    }
+    index = skip_whitespace(bytes, index + 1);
+    if bytes.get(index) != Some(&b'[') {
+        return Vec::new();
+    }
+    let inner_start = index + 1;
+    let Some(inner_end) = text[inner_start..].find(']').map(|end| inner_start + end) else {
+        return Vec::new();
+    };
+    let inner = &text[inner_start..inner_end];
+    let mut urls = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = inner[cursor..].find('"') {
+        let quote = cursor + relative;
+        let value_start = quote + 1;
+        let Some(value_end) = inner[value_start..].find('"').map(|end| value_start + end) else {
+            break;
+        };
+        let value = &inner[value_start..value_end];
+        if value.starts_with("http://") || value.starts_with("https://") {
+            urls.push(value.to_string());
+        }
+        cursor = value_end + 1;
+    }
+    urls
+}
+
+fn read_text_trim(path: &Path) -> String {
+    fs::read(path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        .unwrap_or_default()
+}
+
+fn slash_date(date: Date) -> String {
+    format!("{:04}/{:02}/{:02}", date.year(), date.month(), date.day())
+}
+
+fn iso_date(date: Date) -> String {
+    date.to_string()
+}
+
+fn extract_archive_files(
+    zip_path: &Path,
+    staging: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    let file = File::open(zip_path)
+        .map_err(|error| format!("打开离线数据包失败：{}：{error}", zip_path.display()))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|error| format!("读取离线数据包失败：{error}"))?;
+    let mut names = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| format!("读取离线数据包条目失败：{error}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().to_string();
+        validate_top_level_name(&name)?;
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("读取离线数据包条目失败：{name}：{error}"))?;
+        fs::write(staging.join(&name), bytes)
+            .map_err(|error| format!("写入临时解包文件失败：{name}：{error}"))?;
+        names.push(name);
+    }
+
+    let upper: Vec<String> = names.iter().map(|name| name.to_ascii_uppercase()).collect();
+    let has_train_index = upper.iter().any(|name| name == "T.I" || name == "T_I");
+    let has_station_index = upper.iter().any(|name| name == "S.I" || name == "S_I");
+    let has_rule = upper
+        .iter()
+        .any(|name| name == "T.RULE" || name == "T_RULE");
+    if !has_train_index || !has_station_index || !has_rule {
+        return Err(format!(
+            "离线数据包缺少 t_i / s_i / t_rule（或 t.i / s.i / t.rule），已放弃写入；实际文件：{}",
+            names.join(", ")
+        ));
+    }
+
+    fs::create_dir_all(destination).map_err(|error| format!("创建离线数据目录失败：{error}"))?;
+    let mut dat_count = 0;
+    for name in &names {
+        let (target, is_train_bucket) = normalize_archive_name(name);
+        if is_train_bucket {
+            dat_count += 1;
+        }
+        let bytes = fs::read(staging.join(name))
+            .map_err(|error| format!("读取临时解包文件失败：{name}：{error}"))?;
+        fs::write(destination.join(target), bytes)
+            .map_err(|error| format!("写入离线数据文件失败：{name}：{error}"))?;
+    }
+    if dat_count == 0 {
+        return Err("离线数据包中没有 t*.dat，已放弃写入".to_string());
+    }
+    Ok(())
+}
+
+fn validate_top_level_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.starts_with('/')
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains(':')
+    {
+        return Err(format!("离线数据包包含非法路径：{name}"));
+    }
+    Ok(())
+}
+
+/// 把包内文件名规范成运行时文件名；返回 `(目标名, 是否 t*.dat)`。
+fn normalize_archive_name(name: &str) -> (String, bool) {
+    let upper = name.to_ascii_uppercase();
+    if let Some(digits) = upper
+        .strip_prefix('S')
+        .and_then(|rest| rest.strip_suffix(".DAT"))
+        .filter(|digits| !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit()))
+    {
+        return (format!("s{digits}.dat"), false);
+    }
+    if let Some(digits) = upper
+        .strip_prefix('T')
+        .and_then(|rest| rest.strip_suffix(".DAT"))
+        .filter(|digits| !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit()))
+    {
+        return (format!("t{digits}.dat"), true);
+    }
+    match upper.as_str() {
+        "S.I" | "S_I" => ("s_i".to_string(), false),
+        "T.I" | "T_I" => ("t_i".to_string(), false),
+        "T.RULE" | "T_RULE" => ("t_rule".to_string(), false),
+        _ => (name.to_string(), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use train_core::DiscoveredTrain;
+    use train_core::StationBoardResult;
+
+    use super::*;
+
+    const NOW: i64 = 1_798_761_600_000; // 2026-12-01T00:00:00Z
+
+    struct ScriptedBridge {
+        version: String,
+        downloads: BTreeMap<String, Vec<u8>>,
+    }
+
+    impl UpdateBridge for ScriptedBridge {
+        fn fetch_text(&mut self, _url: &str) -> Result<String, String> {
+            Ok(self.version.clone())
+        }
+
+        fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
+            let bytes = self
+                .downloads
+                .get(url)
+                .ok_or_else(|| "没有配置下载内容".to_string())?;
+            fs::write(target, bytes).map_err(|error| error.to_string())
+        }
+    }
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "train-transfer-{label}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    fn index_bytes(items: &[&str]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(items.len() as u16).to_be_bytes());
+        for item in items {
+            bytes.extend_from_slice(&(item.len() as u16).to_be_bytes());
+            bytes.extend_from_slice(item.as_bytes());
+        }
+        bytes
+    }
+
+    fn encode_u16_255(value: u16) -> [u8; 2] {
+        [(value / 255) as u8, (value % 255) as u8]
+    }
+
+    fn encode_u32_base128(mut value: u32) -> [u8; 4] {
+        let mut bytes = [0u8; 4];
+        for byte in &mut bytes {
+            *byte = (value % 128) as u8;
+            value /= 128;
+        }
+        bytes
+    }
+
+    fn bucket_bytes(train_index: u16, station_indexes: [u16; 2]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&encode_u16_255(train_index));
+        let mut payload = vec![0u8; 15];
+        payload[13..15].copy_from_slice(&encode_u16_255(2));
+        payload[3..7].copy_from_slice(&encode_u32_base128(20261201));
+        payload[7..11].copy_from_slice(&encode_u32_base128(20261231));
+        payload[11..13].copy_from_slice(&encode_u16_255(9));
+        bytes.extend_from_slice(&payload);
+        for station_index in station_indexes {
+            bytes.extend_from_slice(&encode_u16_255(station_index));
+            bytes.extend_from_slice(&[8, 0, 5, 0, 0]);
+        }
+        bytes
+    }
+
+    fn cancellation_bytes(train_index: u16) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&encode_u16_255(train_index));
+        bytes.extend_from_slice(&encode_u16_255(16384));
+        bytes.push(1);
+        bytes.push(1);
+        bytes.extend_from_slice(&encode_u32_base128(20261201));
+        bytes.extend_from_slice(&encode_u32_base128(20261231));
+        bytes
+    }
+
+    fn write_runtime(root: &Path, version: &str) {
+        let runtime = root.join("runtime");
+        fs::create_dir_all(&runtime).unwrap();
+        fs::write(runtime.join("ver.txt"), version).unwrap();
+        fs::write(runtime.join("t_i"), index_bytes(&["G1"])).unwrap();
+        fs::write(runtime.join("s_i"), index_bytes(&["甲站", "乙站"])).unwrap();
+        fs::write(runtime.join("t_rule"), "").unwrap();
+        fs::write(runtime.join("t0.dat"), bucket_bytes(0, [0, 1])).unwrap();
+        fs::write(runtime.join("sch.dat"), cancellation_bytes(0)).unwrap();
+    }
+
+    fn materializer(root: &Path, version: &str) -> LuLuTongMaterializer<ScriptedBridge> {
+        LuLuTongMaterializer::with_bridge(
+            root.to_path_buf(),
+            NOW,
+            ScriptedBridge {
+                version: version.to_string(),
+                downloads: BTreeMap::new(),
+            },
+            Box::new(|_line| {}),
+        )
+    }
+
+    #[test]
+    fn parses_version_object_and_legacy_fallbacks() {
+        let text = "\u{feff}{\"version\":{\"data\":\"20261205\",\"temp\":\"20261201\"},\
+                    \"data\":\"19990101\",\
+                    \"dataUrl\":[\"https://example.test/a.db\",\"http://example.test/b.db\"],\
+                    \"tempUrl\":[\"http://example.test/temp.db\"]}";
+        let info = parse_remote_info(text);
+        assert_eq!(info.data, "20261205");
+        assert_eq!(info.temp, "20261201");
+        assert_eq!(
+            info.data_urls,
+            vec![
+                "https://example.test/a.db".to_string(),
+                "http://example.test/b.db".to_string()
+            ]
+        );
+        assert_eq!(info.temp_urls, vec!["http://example.test/temp.db"]);
+
+        let legacy = parse_remote_info("{\"temp\":\"20261202\"}");
+        assert_eq!(legacy.data, "");
+        assert_eq!(legacy.temp, "20261202");
+        let without_object = parse_remote_info("\"data\":\"20261206\"");
+        assert_eq!(without_object.data, "20261206");
+    }
+
+    #[test]
+    fn normalizes_archive_names_and_rejects_unsafe_paths() {
+        assert_eq!(
+            normalize_archive_name("T12.DAT"),
+            ("t12.dat".to_string(), true)
+        );
+        assert_eq!(
+            normalize_archive_name("s7.dat"),
+            ("s7.dat".to_string(), false)
+        );
+        assert_eq!(normalize_archive_name("T.I"), ("t_i".to_string(), false));
+        assert_eq!(normalize_archive_name("S_I"), ("s_i".to_string(), false));
+        assert_eq!(
+            normalize_archive_name("t.rule"),
+            ("t_rule".to_string(), false)
+        );
+        assert_eq!(
+            normalize_archive_name("ver.txt"),
+            ("ver.txt".to_string(), false)
+        );
+        assert!(validate_top_level_name("../evil").is_err());
+        assert!(validate_top_level_name("nested/file").is_err());
+        assert!(validate_top_level_name("C:evil").is_err());
+    }
+
+    #[test]
+    fn extracts_zip_with_old_and_new_names() {
+        let root = temp_root("unzip");
+        fs::create_dir_all(&root).unwrap();
+        let zip_path = root.join("an.db.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, bytes) in [
+            ("T.I", index_bytes(&["G1"])),
+            ("S_I", index_bytes(&["甲站"])),
+            ("T.RULE", b"1 1".to_vec()),
+            ("T3.DAT", vec![1, 2, 3]),
+            ("S4.DAT", vec![4, 5]),
+            ("ver.txt", b"20261205".to_vec()),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&bytes).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let staging = root.join("_unzip");
+        fs::create_dir_all(&staging).unwrap();
+        let runtime = root.join("runtime");
+        extract_archive_files(&zip_path, &staging, &runtime).unwrap();
+        assert!(runtime.join("t_i").is_file());
+        assert!(runtime.join("s_i").is_file());
+        assert!(runtime.join("t_rule").is_file());
+        assert!(runtime.join("t3.dat").is_file());
+        assert!(runtime.join("s4.dat").is_file());
+        assert!(runtime.join("ver.txt").is_file());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn materialize_all_rewrites_main_data_and_stages_snapshot() {
+        let root = temp_root("materialize-all");
+        write_runtime(&root, "20261205");
+        fs::write(root.join("列车时刻表.txt"), "OLD\r\n").unwrap();
+        fs::write(root.join("车次双编号.txt"), "OLD\r\n").unwrap();
+        fs::write(root.join("站台信息.txt"), "OLD\r\n").unwrap();
+        fs::write(root.join("全国火车站列表.txt"), "甲站\r\n").unwrap();
+        fs::write(
+            root.join("火车站经纬度.txt"),
+            "火车站名\t经纬度\r\n甲站\t1.000000000000,2.000000000000\r\n",
+        )
+        .unwrap();
+        let mut materializer = materializer(&root, "\"version\":{\"data\":\"20261205\"}");
+        let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
+        let outcome = materializer
+            .materialize_all("2026-12-02", &mut staged, 0, false)
+            .unwrap();
+
+        assert!(outcome.success, "{}", outcome.message);
+        assert_eq!(outcome.message, "更新完成");
+        assert_eq!(outcome.new_stations, 1);
+        assert!(staged.has_snapshot());
+        let timetable = fs::read(root.join("列车时刻表.txt")).unwrap();
+        assert!(timetable.starts_with(&[0xef, 0xbb, 0xbf]));
+        let dual = fs::read(root.join("车次双编号.txt")).unwrap();
+        assert!(dual.starts_with(&[0xef, 0xbb, 0xbf]));
+        assert_eq!(
+            fs::read_to_string(root.join("站台信息.txt")).unwrap(),
+            "OLD\r\n"
+        );
+        let stations = fs::read_to_string(root.join("全国火车站列表.txt")).unwrap();
+        assert!(stations.contains("甲站"));
+        assert!(stations.contains("乙站"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn materializes_offline_runtime_and_stages_cancellations() {
+        let root = temp_root("materialize");
+        write_runtime(&root, "20261205");
+        let mut materializer = materializer(&root, "\"version\":{\"data\":\"20261205\"}");
+        let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
+        let outcome = materializer
+            .materialize_staged("2026-12-02", &mut staged, 0)
+            .unwrap()
+            .unwrap();
+        assert!(outcome.success, "{}", outcome.message);
+        assert_eq!(outcome.train_count, 1);
+        assert_eq!(outcome.station_count, 2);
+        assert_eq!(outcome.version, "20261205");
+        assert_eq!(outcome.service_date, "2026/12/02");
+        assert_eq!(outcome.snapshot_date, "2026-12-02");
+        assert_eq!(outcome.message, "日期快照已更新");
+        assert!(staged.has_snapshot());
+        let statuses = staged.take_statuses();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].train_code, "G1");
+        assert_eq!(statuses[0].status, RunStatus::Stopped);
+        assert_eq!(statuses[0].source, "lulutong");
+        assert_eq!(statuses[0].source_priority, Some(20));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn materialize_reports_no_service_and_sanity_guard() {
+        let root = temp_root("guards");
+        write_runtime(&root, "20261205");
+        let mut materializer = materializer(&root, "\"version\":{\"data\":\"20261205\"}");
+
+        let mut staged = StagedSnapshotCommit::new("2027-01-01").unwrap();
+        let outcome = materializer
+            .materialize_staged("2027-01-01", &mut staged, 0)
+            .unwrap()
+            .unwrap();
+        assert!(!outcome.success);
+        assert_eq!(outcome.failure, Some(UpdateFailure::NoService));
+        assert_eq!(
+            outcome.message,
+            "按 2027/01/01 没有匹配到任何车次，未覆盖原有数据。请检查开行日期是否在数据版本 20261205 的有效期内。"
+        );
+        assert!(!staged.has_snapshot());
+
+        let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
+        let outcome = materializer
+            .materialize_staged("2026-12-02", &mut staged, 1001)
+            .unwrap()
+            .unwrap();
+        assert!(!outcome.success);
+        assert_eq!(outcome.failure, Some(UpdateFailure::Validation));
+        assert!(outcome.message.contains("日期可能填错了"));
+        assert!(!staged.has_snapshot());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn materialize_requires_remote_version_even_with_local_data() {
+        let root = temp_root("network");
+        write_runtime(&root, "20261205");
+        let mut materializer = materializer(&root, "");
+        let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
+        let outcome = materializer
+            .materialize_staged("2026-12-02", &mut staged, 0)
+            .unwrap()
+            .unwrap();
+        assert!(!outcome.success);
+        assert_eq!(outcome.failure, Some(UpdateFailure::Network));
+        assert_eq!(outcome.message, "无法获取远端数据版本号");
+        assert!(!staged.has_snapshot());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    struct ScriptedTempPort {
+        trains: Vec<DiscoveredTrain>,
+    }
+
+    impl TempSupplementPort for ScriptedTempPort {
+        fn discover(
+            &mut self,
+            _runtime_dir: &Path,
+            _service_date: &str,
+            stations: &[String],
+            _log: &mut dyn FnMut(&str),
+        ) -> Result<StationBoardResult, String> {
+            assert!(stations.contains(&"甲站".to_string()));
+            assert!(stations.contains(&"乙站".to_string()));
+            Ok(StationBoardResult {
+                trains: self.trains.clone(),
+                queried: 0,
+                by_station_name: Default::default(),
+            })
+        }
+
+        fn check_running(&mut self, code: &str, _service_date: &str) -> RunStatus {
+            if code == "G9" {
+                RunStatus::Running
+            } else {
+                RunStatus::Stopped
+            }
+        }
+
+        fn fetch_stops(
+            &mut self,
+            _train_no: &str,
+            _service_date: &str,
+        ) -> Result<Vec<String>, String> {
+            Ok(vec![
+                "甲站\t08:00\t08:00".to_string(),
+                "丙站\t09:00\t09:05".to_string(),
+                "乙站\t10:00\t10:00".to_string(),
+            ])
+        }
+
+        fn sleep_ms(&mut self, millis: u64) {
+            assert_eq!(millis, 60);
+        }
+    }
+
+    #[test]
+    fn materialize_with_temp_supplement_adds_missing_trains() {
+        let root = temp_root("with-temp");
+        write_runtime(&root, "20261205");
+        fs::write(root.join("设置.ini"), "FromStation=甲站\nToStation=乙站\n").unwrap();
+        let port = ScriptedTempPort {
+            trains: vec![DiscoveredTrain {
+                code: "G9".to_string(),
+                train_no: "24000G9".to_string(),
+                from: "甲站".to_string(),
+                to: "乙站".to_string(),
+            }],
+        };
+        let mut materializer = materializer(&root, "\"version\":{\"data\":\"20261205\"}")
+            .with_temp_port(root.clone(), Box::new(port));
+        let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
+        let outcome = materializer
+            .materialize_staged("2026-12-02", &mut staged, 0)
+            .unwrap()
+            .unwrap();
+
+        assert!(outcome.success, "{}", outcome.message);
+        assert_eq!(outcome.train_count, 2);
+        let identities = staged.take_identities();
+        assert_eq!(identities.len(), 1);
+        assert_eq!(identities[0].train_code, "G9");
+        assert_eq!(identities[0].source, "12306-station-board");
+        let statuses = staged.take_statuses();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].train_code, "G1");
+        let draft = staged.take_snapshot().unwrap();
+        assert!(draft.text.contains("G9"));
+        assert!(draft.text.contains("丙站"));
+        assert_eq!(draft.train_count, 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn materialize_without_bridge_returns_validation_failure() {
+        let root = temp_root("plain");
+        let mut materializer = materializer(&root, "\"data\":\"20261205\"");
+        let outcome = materializer.materialize("2026-12-02").unwrap();
+        assert!(!outcome.success);
+        assert_eq!(outcome.failure, Some(UpdateFailure::Validation));
+        assert_eq!(outcome.message, "路路通更新需要通过暂存事务提交");
+        let _ = fs::remove_dir_all(root);
+    }
+}

@@ -1,0 +1,770 @@
+//! 12306 在线增强外壳：网络、Cookie 与缓存留在 CLI，解析与展示复用核心。
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::time::Duration;
+
+use anyhow::Result;
+use train_core::{
+    OnlineAvailability, OnlineEnhancementResult, OnlinePunctuality, OnlineQuery, OnlineSeatStop,
+    SeatChangeOption, SeatChangeResult, SeatChangeSegment, SeatDiscount, TicketPrice, TicketSeat,
+    add_days_iso, attach_discounts, attach_prices, find_station_code, normalize_left_ticket_path,
+    normalize_online_station_name, online_query_key, parse_left_ticket_init,
+    parse_station_name_script, parse_ticket_payload, parse_ticket_price_payload,
+    parse_train_status_payload, seat_available, split_stop_candidates,
+};
+
+mod cache;
+mod helpers;
+mod http;
+mod run;
+
+pub use cache::{OnlineCache, SqliteOnlineCache};
+pub use http::{HttpMethod, HttpRequest, HttpResponse, OnlineTransport, UreqTransport};
+pub use run::{OnlineRunOptions, run};
+
+use helpers::*;
+
+const KYFW_ORIGIN: &str = "https://kyfw.12306.cn";
+const LEFT_TICKET_INIT: &str = "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
+const STATION_NAMES: &str = "https://kyfw.12306.cn/otn/resources/js/framework/station_name.js";
+const TRAIN_STATUS: &str = "https://kyfw.12306.cn/otn/zwdch/query";
+const LEFT_TICKET_REFERER: &str = "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
+const ONLINE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                                 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const SESSION_TTL_MS: i64 = 10 * 60 * 1000;
+const STATION_CACHE_TTL_MS: i64 = 12 * 60 * 60 * 1000;
+const SEAT_CHANGE_MAX_CANDIDATES: usize = 3;
+const SEAT_CHANGE_MAX_OPTIONS: usize = 2;
+const SEAT_CHANGE_BUDGET_MS: i64 = 25_000;
+
+#[derive(Clone)]
+pub struct ClientOptions {
+    pub timeout_ms: u64,
+    pub cache_ttl_ms: i64,
+    pub persist_ttl_ms: i64,
+    pub price_ttl_ms: i64,
+    pub min_interval_ms: i64,
+    pub now: std::sync::Arc<dyn Fn() -> i64 + Send + Sync>,
+}
+
+impl Default for ClientOptions {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 12_000,
+            cache_ttl_ms: 60_000,
+            persist_ttl_ms: 5 * 60_000,
+            price_ttl_ms: 6 * 60 * 60_000,
+            min_interval_ms: 500,
+            now: std::sync::Arc::new(|| jiff::Timestamp::now().as_millisecond()),
+        }
+    }
+}
+
+impl ClientOptions {
+    fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TicketSession {
+    cookie: String,
+    path: String,
+    expires_at: i64,
+}
+
+#[derive(Debug, Clone)]
+struct TicketLookup {
+    train_no: String,
+    from_station_no: String,
+    to_station_no: String,
+    seat_types: String,
+    exchange: bool,
+    discounts: Vec<SeatDiscount>,
+    items: Vec<TicketSeat>,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct TicketLookupResult {
+    availability: OnlineAvailability,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct TicketPriceInput {
+    train_no: String,
+    date: String,
+    from_station_no: String,
+    to_station_no: String,
+    seat_types: String,
+    cookie: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum SeatStops {
+    Loaded(Vec<OnlineSeatStop>),
+    Failed(String),
+}
+
+struct CacheEntry<T> {
+    expires_at: i64,
+    value: T,
+}
+
+pub struct OnlineClient<T: OnlineTransport> {
+    transport: T,
+    options: ClientOptions,
+    cache: Option<Box<dyn OnlineCache>>,
+    stations: RefCell<Option<CacheEntry<HashMap<String, String>>>>,
+    session: RefCell<Option<TicketSession>>,
+    query_cache: RefCell<HashMap<String, CacheEntry<OnlineEnhancementResult>>>,
+    seat_cache: RefCell<HashMap<String, CacheEntry<SeatChangeResult>>>,
+    price_cache: RefCell<HashMap<String, CacheEntry<Vec<TicketPrice>>>>,
+    last_start: Cell<i64>,
+}
+
+impl<T: OnlineTransport> OnlineClient<T> {
+    pub fn new(transport: T, options: ClientOptions) -> Self {
+        Self {
+            transport,
+            options,
+            cache: None,
+            stations: RefCell::new(None),
+            session: RefCell::new(None),
+            query_cache: RefCell::new(HashMap::new()),
+            seat_cache: RefCell::new(HashMap::new()),
+            price_cache: RefCell::new(HashMap::new()),
+            last_start: Cell::new(0),
+        }
+    }
+
+    pub fn with_cache(mut self, cache: Box<dyn OnlineCache>) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
+    fn now(&self) -> i64 {
+        (self.options.now)()
+    }
+
+    fn throttle(&self) {
+        let wait = self.last_start.get() + self.options.min_interval_ms - self.now();
+        if wait > 0 {
+            std::thread::sleep(Duration::from_millis(wait as u64));
+        }
+        self.last_start.set(self.now());
+    }
+
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.transport.request(request)
+    }
+
+    fn get_with_retry(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<HttpResponse, String> {
+        let mut last_error = String::from("12306 请求失败");
+        for attempt in 0..2 {
+            let mut request = HttpRequest::get(url, timeout);
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            match self.send(&request) {
+                Ok(response) if response.status >= 500 && attempt == 0 => {
+                    last_error = format!("12306 接口返回 HTTP {}", response.status);
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Ok(response) => return Ok(response),
+                Err(error) if attempt == 0 => {
+                    last_error = error;
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last_error)
+    }
+
+    fn station_table(&self) -> Result<HashMap<String, String>, String> {
+        if let Some(entry) = self.stations.borrow().as_ref()
+            && entry.expires_at > self.now()
+        {
+            return Ok(entry.value.clone());
+        }
+        let response =
+            self.get_with_retry(STATION_NAMES, &[("accept", "*/*")], self.options.timeout())?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("12306 站名表返回 HTTP {}", response.status));
+        }
+        let table = parse_station_name_script(&response.body);
+        if table.is_empty() {
+            return Err("12306 站名表格式无法识别".to_string());
+        }
+        *self.stations.borrow_mut() = Some(CacheEntry {
+            expires_at: self.now() + STATION_CACHE_TTL_MS,
+            value: table.clone(),
+        });
+        Ok(table)
+    }
+
+    fn station_code(&self, name: &str) -> Result<String, String> {
+        let table = self.station_table()?;
+        let trimmed = name.trim();
+        find_station_code(&table, trimmed)
+            .map(str::to_string)
+            .ok_or_else(|| format!("12306 站名表里没有「{trimmed}」"))
+    }
+
+    fn session(&self) -> Result<TicketSession, String> {
+        if let Some(session) = self.session.borrow().as_ref()
+            && session.expires_at > self.now()
+        {
+            return Ok(session.clone());
+        }
+        let response = self.get_with_retry(
+            LEFT_TICKET_INIT,
+            &[
+                ("accept", "text/html,application/xhtml+xml"),
+                ("user-agent", ONLINE_USER_AGENT),
+            ],
+            self.options.timeout(),
+        )?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("12306 余票会话初始化返回 HTTP {}", response.status));
+        }
+        let declared_path = parse_left_ticket_init(&response.body);
+        let session = TicketSession {
+            cookie: response.set_cookie_header(),
+            path: normalize_left_ticket_path(declared_path.as_deref().unwrap_or("")),
+            expires_at: self.now() + SESSION_TTL_MS,
+        };
+        *self.session.borrow_mut() = Some(session.clone());
+        Ok(session)
+    }
+
+    fn lookup(&self, query: &OnlineQuery) -> Result<Option<TicketLookup>, String> {
+        let from_code = self.station_code(&query.from)?;
+        let to_code = self.station_code(&query.to)?;
+        let mut session = self.session()?;
+        let (payload, warnings) =
+            self.fetch_left_ticket_payload(&mut session, &query.date, &from_code, &to_code, true)?;
+        *self.session.borrow_mut() = Some(session);
+        let Some(parsed) = parse_ticket_payload(&payload, &query.train)? else {
+            return Ok(None);
+        };
+        Ok(Some(TicketLookup {
+            train_no: parsed.train_no,
+            from_station_no: parsed.from_station_no,
+            to_station_no: parsed.to_station_no,
+            seat_types: parsed.seat_types,
+            exchange: parsed.exchange,
+            discounts: parsed.discounts,
+            items: parsed.seats,
+            warnings,
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fetch_left_ticket_payload(
+        &self,
+        session: &mut TicketSession,
+        date: &str,
+        from_code: &str,
+        to_code: &str,
+        allow_redirect: bool,
+    ) -> Result<(serde_json::Value, Vec<String>), String> {
+        let url = format!(
+            "{KYFW_ORIGIN}/otn/{}?leftTicketDTO.train_date={}&leftTicketDTO.from_station={}\
+             &leftTicketDTO.to_station={}&purpose_codes=ADULT",
+            session.path,
+            form_encode(date),
+            form_encode(from_code),
+            form_encode(to_code)
+        );
+        let mut request = HttpRequest::get(url, self.options.timeout())
+            .header("accept", "application/json, text/javascript, */*; q=0.01")
+            .header("referer", LEFT_TICKET_REFERER)
+            .header("user-agent", ONLINE_USER_AGENT)
+            .header("x-requested-with", "XMLHttpRequest");
+        request.follow_redirects = false;
+        if !session.cookie.is_empty() {
+            request = request.header("cookie", &session.cookie);
+        }
+        let response = self.send(&request)?;
+        if (300..400).contains(&response.status) {
+            let next = normalize_left_ticket_path(
+                response
+                    .header("location")
+                    .and_then(redirect_path)
+                    .as_deref()
+                    .unwrap_or_default(),
+            );
+            if allow_redirect && next != session.path {
+                session.path = next.clone();
+                let (payload, warnings) =
+                    self.fetch_left_ticket_payload(session, date, from_code, to_code, false)?;
+                return Ok((
+                    payload,
+                    prepend_warning(format!("12306 余票接口已切换到 {next}"), warnings),
+                ));
+            }
+            return Err(format!(
+                "12306 余票接口发生重定向（HTTP {}）",
+                response.status
+            ));
+        }
+        if !(200..300).contains(&response.status) {
+            return Err(format!("12306 余票接口返回 HTTP {}", response.status));
+        }
+        let payload: serde_json::Value = serde_json::from_str(&response.body)
+            .map_err(|_| "12306 余票接口返回了非 JSON 数据".to_string())?;
+        if allow_redirect
+            && let Some(next_url) = payload.get("c_url").and_then(|value| value.as_str())
+        {
+            let next = normalize_left_ticket_path(next_url);
+            if next != session.path {
+                session.path = next.clone();
+                let (payload, warnings) =
+                    self.fetch_left_ticket_payload(session, date, from_code, to_code, false)?;
+                return Ok((
+                    payload,
+                    prepend_warning(format!("12306 余票接口已切换到 {next}"), warnings),
+                ));
+            }
+        }
+        Ok((payload, Vec::new()))
+    }
+
+    fn price(&self, input: &TicketPriceInput) -> Result<Vec<TicketPrice>, String> {
+        if input.train_no.is_empty()
+            || input.from_station_no.is_empty()
+            || input.to_station_no.is_empty()
+            || input.seat_types.is_empty()
+        {
+            return Err("余票行缺少车次内部编号、站序或席别编码".to_string());
+        }
+        let key = price_cache_key(input);
+        if let Some(entry) = self.price_cache.borrow().get(&key)
+            && entry.expires_at > self.now()
+        {
+            return Ok(entry.value.clone());
+        }
+        if let Some(value) = self.cache_get("online-price", &key)
+            && let Ok(prices) = serde_json::from_str::<Vec<TicketPrice>>(&value)
+        {
+            self.price_cache.borrow_mut().insert(
+                key.clone(),
+                CacheEntry {
+                    expires_at: self.now() + self.options.price_ttl_ms,
+                    value: prices.clone(),
+                },
+            );
+            return Ok(prices);
+        }
+        let url = format!(
+            "{KYFW_ORIGIN}/otn/leftTicket/queryTicketPrice?train_no={}&from_station_no={}\
+             &to_station_no={}&seat_types={}&train_date={}",
+            form_encode(&input.train_no),
+            form_encode(&input.from_station_no),
+            form_encode(&input.to_station_no),
+            form_encode(&input.seat_types),
+            form_encode(&input.date)
+        );
+        let mut request = HttpRequest::get(url, self.options.timeout())
+            .header("accept", "application/json, text/javascript, */*; q=0.01")
+            .header("referer", LEFT_TICKET_REFERER)
+            .header("user-agent", ONLINE_USER_AGENT)
+            .header("x-requested-with", "XMLHttpRequest");
+        if !input.cookie.is_empty() {
+            request = request.header("cookie", &input.cookie);
+        }
+        let response = self.send(&request)?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("12306 票价接口返回 HTTP {}", response.status));
+        }
+        let payload: serde_json::Value = serde_json::from_str(&response.body)
+            .map_err(|_| "12306 票价接口返回了非 JSON 数据".to_string())?;
+        let prices = parse_ticket_price_payload(&payload)?;
+        self.price_cache.borrow_mut().insert(
+            key.clone(),
+            CacheEntry {
+                expires_at: self.now() + self.options.price_ttl_ms,
+                value: prices.clone(),
+            },
+        );
+        if let Ok(value) = serde_json::to_string(&prices) {
+            self.cache_set("online-price", &key, &value, self.options.price_ttl_ms);
+        }
+        Ok(prices)
+    }
+
+    fn punctuality(&self, query: &OnlineQuery) -> OnlinePunctuality {
+        match self.query_punctuality(query) {
+            Ok(punctuality) => punctuality,
+            Err(message) => unavailable_punctuality(&safe_message(&message)),
+        }
+    }
+
+    fn query_punctuality(&self, query: &OnlineQuery) -> Result<OnlinePunctuality, String> {
+        let station = query.from.trim();
+        let body = format!(
+            "cxlx=1&cz={}&cc={}&czEn={}&randCode=",
+            form_encode(station),
+            form_encode(&query.train),
+            encode_uri(station).replace('%', "-")
+        );
+        let timeout = Duration::from_millis(self.options.timeout_ms.min(8_000));
+        let request = HttpRequest::post(TRAIN_STATUS, body, timeout)
+            .header("accept", "application/json, text/javascript, */*; q=0.01")
+            .header(
+                "content-type",
+                "application/x-www-form-urlencoded; charset=UTF-8",
+            )
+            .header(
+                "referer",
+                "https://kyfw.12306.cn/otn/view/onTimeOrLate.html",
+            )
+            .header("user-agent", ONLINE_USER_AGENT)
+            .header("x-requested-with", "XMLHttpRequest");
+        let response = self.send(&request)?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("12306 正晚点接口返回 HTTP {}", response.status));
+        }
+        let payload: serde_json::Value = serde_json::from_str(&response.body)
+            .map_err(|_| "12306 正晚点接口返回了非 JSON 数据".to_string())?;
+        Ok(parse_train_status_payload(&payload))
+    }
+
+    fn lookup_availability(&self, query: &OnlineQuery) -> TicketLookupResult {
+        let mut warnings = Vec::new();
+        let lookup = match self.lookup(query) {
+            Ok(Some(lookup)) => lookup,
+            Ok(None) => {
+                return TicketLookupResult {
+                    availability: unavailable_availability(
+                        query,
+                        "notFound",
+                        "该日期未查到本次列车余票信息",
+                    ),
+                    warnings,
+                };
+            }
+            Err(error) => {
+                return TicketLookupResult {
+                    availability: unavailable_availability(query, "error", &safe_message(&error)),
+                    warnings,
+                };
+            }
+        };
+        warnings.extend(lookup.warnings);
+        let mut items = lookup.items;
+        let cookie = self
+            .session
+            .borrow()
+            .as_ref()
+            .map_or_else(String::new, |session| session.cookie.clone());
+        match self.price(&TicketPriceInput {
+            train_no: lookup.train_no,
+            date: query.date.clone(),
+            from_station_no: lookup.from_station_no,
+            to_station_no: lookup.to_station_no,
+            seat_types: lookup.seat_types,
+            cookie,
+        }) {
+            Ok(prices) => attach_prices(&mut items, &prices),
+            Err(error) => warnings.push(format!("票价未查询：{}", safe_message(&error))),
+        }
+        attach_discounts(&mut items, &lookup.discounts);
+        TicketLookupResult {
+            availability: OnlineAvailability {
+                status: "ok".to_string(),
+                from: Some(query.from.clone()),
+                to: Some(query.to.clone()),
+                reason: None,
+                exchange: Some(lookup.exchange),
+                message: items.is_empty().then(|| "暂无可售席别".to_string()),
+                items,
+            },
+            warnings,
+        }
+    }
+
+    pub fn query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
+        let key = online_query_key(query);
+        if let Some(entry) = self.query_cache.borrow().get(&key)
+            && entry.expires_at > self.now()
+        {
+            return entry.value.clone();
+        }
+        if let Some(value) = self.cache_get("online-result", &key)
+            && let Ok(result) = serde_json::from_str::<OnlineEnhancementResult>(&value)
+        {
+            self.query_cache.borrow_mut().insert(
+                key.clone(),
+                CacheEntry {
+                    expires_at: self.now() + self.options.cache_ttl_ms,
+                    value: result.clone(),
+                },
+            );
+            return result;
+        }
+        self.throttle();
+        let result = self.run_query(query);
+        self.query_cache.borrow_mut().insert(
+            key.clone(),
+            CacheEntry {
+                expires_at: self.now() + self.options.cache_ttl_ms,
+                value: result.clone(),
+            },
+        );
+        if result.availability.status == "ok"
+            && let Ok(value) = serde_json::to_string(&result)
+        {
+            self.cache_set("online-result", &key, &value, self.options.persist_ttl_ms);
+        }
+        result
+    }
+
+    fn run_query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
+        let lookup = self.lookup_availability(query);
+        let punctuality = self.punctuality(query);
+        OnlineEnhancementResult {
+            train: query.train.clone(),
+            date: query.date.clone(),
+            fetched_at: iso_now(self.now()),
+            availability: lookup.availability,
+            punctuality,
+            warnings: lookup.warnings,
+        }
+    }
+
+    pub fn seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
+        let key = online_query_key(query);
+        if let Some(entry) = self.seat_cache.borrow().get(&key)
+            && entry.expires_at > self.now()
+        {
+            return entry.value.clone();
+        }
+        if let Some(value) = self.cache_get("online-seat-change", &key)
+            && let Ok(result) = serde_json::from_str::<SeatChangeResult>(&value)
+        {
+            self.seat_cache.borrow_mut().insert(
+                key.clone(),
+                CacheEntry {
+                    expires_at: self.now() + self.options.cache_ttl_ms,
+                    value: result.clone(),
+                },
+            );
+            return result;
+        }
+        self.throttle();
+        let result = self.run_seat_change(query, stops);
+        self.seat_cache.borrow_mut().insert(
+            key.clone(),
+            CacheEntry {
+                expires_at: self.now() + self.options.cache_ttl_ms,
+                value: result.clone(),
+            },
+        );
+        if result.status == "ok"
+            && let Ok(value) = serde_json::to_string(&result)
+        {
+            self.cache_set(
+                "online-seat-change",
+                &key,
+                &value,
+                self.options.persist_ttl_ms,
+            );
+        }
+        result
+    }
+
+    fn run_seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
+        let base = SeatChangeResult {
+            train: query.train.clone(),
+            date: query.date.clone(),
+            from: query.from.clone(),
+            to: query.to.clone(),
+            fetched_at: iso_now(self.now()),
+            status: "unavailable".to_string(),
+            message: None,
+            options: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let stops = match stops {
+            SeatStops::Loaded(stops) => stops,
+            SeatStops::Failed(error) => {
+                return SeatChangeResult {
+                    message: Some(format!("读取停站失败：{}", safe_message(&error))),
+                    ..base
+                };
+            }
+        };
+        if stops.len() < 2 {
+            return SeatChangeResult {
+                message: Some("时刻表里没有这趟车的停站数据".to_string()),
+                ..base
+            };
+        }
+        let candidates =
+            split_stop_candidates(&stops, &query.from, &query.to, SEAT_CHANGE_MAX_CANDIDATES);
+        if candidates.is_empty() {
+            return SeatChangeResult {
+                message: Some("这趟车在出发与到达之间没有可切分的中途停站".to_string()),
+                ..base
+            };
+        }
+        let from_day_offset = stops
+            .iter()
+            .find(|stop| {
+                normalize_online_station_name(&stop.station)
+                    == normalize_online_station_name(&query.from)
+            })
+            .map_or(0, |stop| stop.day_offset);
+        let mut warnings = Vec::new();
+        let started = self.now();
+        let mut found = Vec::new();
+        let mut queries = 0usize;
+        let mut unavailable = 0usize;
+        let mut last_segment_at = 0i64;
+        for change in candidates {
+            let second_date = add_days_iso(&query.date, change.day_offset - from_day_offset);
+            if self.now() - started > SEAT_CHANGE_BUDGET_MS {
+                warnings.push("查询达到时间上限，已提前结束".to_string());
+                break;
+            }
+            let first = paced_lookup(
+                self,
+                &mut last_segment_at,
+                OnlineQuery {
+                    train: query.train.clone(),
+                    date: query.date.clone(),
+                    from: query.from.clone(),
+                    to: change.station.clone(),
+                },
+            );
+            queries += 1;
+            if first.availability.status != "ok" {
+                unavailable += 1;
+            }
+            if first.availability.status != "ok"
+                || !first.availability.items.iter().any(seat_available)
+            {
+                continue;
+            }
+            let second = paced_lookup(
+                self,
+                &mut last_segment_at,
+                OnlineQuery {
+                    train: query.train.clone(),
+                    date: second_date.clone(),
+                    from: change.station.clone(),
+                    to: query.to.clone(),
+                },
+            );
+            queries += 1;
+            if second.availability.status != "ok" {
+                unavailable += 1;
+            }
+            if second.availability.status != "ok"
+                || !second.availability.items.iter().any(seat_available)
+            {
+                continue;
+            }
+            let segments = vec![
+                SeatChangeSegment {
+                    train: query.train.clone(),
+                    date: query.date.clone(),
+                    from: query.from.clone(),
+                    to: change.station.clone(),
+                    availability: first.availability,
+                },
+                SeatChangeSegment {
+                    train: query.train.clone(),
+                    date: second_date,
+                    from: change.station.clone(),
+                    to: query.to.clone(),
+                    availability: second.availability,
+                },
+            ];
+            let option_warnings = first
+                .warnings
+                .iter()
+                .chain(second.warnings.iter())
+                .cloned()
+                .collect();
+            let prices = segments
+                .iter()
+                .map(|segment| lowest_seat_price(&segment.availability.items))
+                .collect::<Vec<_>>();
+            let total_price = if prices.iter().all(Option::is_some) {
+                Some(
+                    (prices.iter().map(|price| price.unwrap_or(0.0)).sum::<f64>() * 10.0).round()
+                        / 10.0,
+                )
+            } else {
+                None
+            };
+            found.push(SeatChangeOption {
+                change_station: change.station,
+                segments,
+                total_price,
+                warnings: option_warnings,
+            });
+            if found.len() >= SEAT_CHANGE_MAX_OPTIONS {
+                break;
+            }
+        }
+        if found.is_empty() {
+            if queries > 0 && unavailable == queries {
+                return SeatChangeResult {
+                    message: Some("12306 查询失败，未能核验分段余票".to_string()),
+                    warnings,
+                    ..base
+                };
+            }
+            return SeatChangeResult {
+                status: "ok".to_string(),
+                message: Some("没有找到两段同时有票的切分方案".to_string()),
+                warnings,
+                ..base
+            };
+        }
+        SeatChangeResult {
+            status: "ok".to_string(),
+            options: found,
+            warnings,
+            ..base
+        }
+    }
+
+    fn cache_get(&self, namespace: &str, key: &str) -> Option<String> {
+        self.cache.as_ref()?.get(namespace, key)
+    }
+
+    fn cache_set(&self, namespace: &str, key: &str, value: &str, ttl_ms: i64) {
+        if let Some(cache) = &self.cache {
+            cache.set(namespace, key, value, ttl_ms);
+        }
+    }
+}
+
+fn paced_lookup<T: OnlineTransport>(
+    client: &OnlineClient<T>,
+    last_segment_at: &mut i64,
+    segment: OnlineQuery,
+) -> TicketLookupResult {
+    let wait = *last_segment_at + client.options.min_interval_ms - client.now();
+    if wait > 0 {
+        std::thread::sleep(Duration::from_millis(wait as u64));
+    }
+    *last_segment_at = client.now();
+    client.lookup_availability(&segment)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,15 @@
+[package]
+name = "train-core"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "train_core"
+path = "src/lib.rs"
+
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+

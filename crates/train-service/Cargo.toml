@@ -1,0 +1,27 @@
+[package]
+name = "train-service"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "train_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "train-transfer-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+jiff.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+train-core = { path = "../train-core" }
+train-host = { path = "../train-host" }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower.workspace = true

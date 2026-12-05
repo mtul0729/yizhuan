@@ -1,0 +1,652 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+use train_core::parse_hm;
+use train_core::search::PRODUCT_ALLOWED_TYPES;
+
+/// 列车中转查询的 Rust 命令行。当前先提供时刻表统计与直达查询。
+#[derive(Debug, Parser)]
+#[command(
+    name = "train-transfer-rs",
+    version,
+    about = "驿转 CLI：列车中转查询 Rust 客户端（迁移中）"
+)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// 查看时刻表载入统计
+    Stats(StatsArgs),
+    /// 只查询直达车次，不展开换乘
+    Direct(DirectArgs),
+    /// 多换乘束搜索
+    Multi(MultiArgs),
+    /// 拆段替换：先算最优方案，再把高铁 / 动车段拆成多段
+    Split(SplitArgs),
+    /// 无解时的中转枢纽推荐
+    Hubs(HubsArgs),
+    /// 查询余票、票价、正晚点或车内换座（直连 12306）
+    Online(OnlineArgs),
+    /// 盘点日期快照与按需同步账本
+    Snapshots(SnapshotsArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct StatsArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD；指定后按日期快照窗口统计
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DirectArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 关闭按查询补全（车站大屏）
+    #[arg(long = "no-discover")]
+    pub(crate) no_discover: bool,
+    /// 按查询补全预算（0–8）；0 等同于关闭
+    #[arg(long = "discover-budget", default_value_t = 4)]
+    pub(crate) discover_budget: usize,
+    /// 出发站；支持「北京南站」这类后缀
+    #[arg(long)]
+    pub(crate) from: String,
+    /// 目的站
+    #[arg(long)]
+    pub(crate) to: String,
+    /// 最早出发 HH:MM
+    #[arg(long, value_parser = parse_clock_value)]
+    pub(crate) depart: Option<i32>,
+    /// 最晚出发 HH:MM
+    #[arg(long = "before", value_parser = parse_clock_value)]
+    pub(crate) before: Option<i32>,
+    /// 最早到达 HH:MM
+    #[arg(long = "arrive-after", value_parser = parse_clock_value)]
+    pub(crate) arrive_after: Option<i32>,
+    /// 最晚到达 HH:MM
+    #[arg(long = "arrive-before", value_parser = parse_clock_value)]
+    pub(crate) arrive_before: Option<i32>,
+    /// 只保留次日到达
+    #[arg(long = "next-day")]
+    pub(crate) next_day: bool,
+    /// 只保留出发当天到达
+    #[arg(long = "same-day")]
+    pub(crate) same_day: bool,
+    /// 最晚到达日；0 表示出发当天
+    #[arg(long = "max-arrival-days", default_value_t = 4)]
+    pub(crate) max_arrival_days: i32,
+    /// 车型字母，如 G,D；all 表示不限
+    #[arg(long, value_parser = parse_types_value)]
+    pub(crate) types: Option<HashSet<char>>,
+    /// 排除全卧铺车次
+    #[arg(long = "exclude-no-hard-seat")]
+    pub(crate) exclude_no_hard_seat: bool,
+    /// 排除全软卧车次
+    #[arg(long = "exclude-soft-sleeper")]
+    pub(crate) exclude_all_soft_sleeper: bool,
+    /// 最多返回方案数
+    #[arg(long, default_value_t = 50)]
+    pub(crate) top: usize,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct HubsArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 出发站；支持「北京南站」这类后缀
+    #[arg(long)]
+    pub(crate) from: String,
+    /// 目的站
+    #[arg(long)]
+    pub(crate) to: String,
+    /// 车型字母，如 G,D；all 表示不限
+    #[arg(long, value_parser = parse_types_value)]
+    pub(crate) types: Option<HashSet<char>>,
+    /// 出发端包含同城站
+    #[arg(long = "same-city")]
+    pub(crate) same_city: bool,
+    /// 最多返回枢纽数
+    #[arg(long, default_value_t = 10)]
+    pub(crate) limit: usize,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct OnlineArgs {
+    /// 车次，如 G531
+    pub(crate) train: String,
+    /// 乘车日期 YYYY-MM-DD；默认今天
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 出发站
+    #[arg(long)]
+    pub(crate) from: String,
+    /// 目的站
+    #[arg(long)]
+    pub(crate) to: String,
+    /// 数据目录；车内换座时用于读取停站
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 查询同车分段（车内换座）
+    #[arg(long = "seat-change")]
+    pub(crate) seat_change: bool,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotsArgs {
+    #[command(subcommand)]
+    pub(crate) command: SnapshotsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SnapshotsCommand {
+    /// 只盘点窗口内每天的新鲜 / 过期 / 退避状态，不入队也不联网
+    Plan(SnapshotPlanArgs),
+    /// 盘点并入队，再用路路通离线包刷新窗口内的服务日
+    Sync(SnapshotSyncArgs),
+    /// 把缺失或过期的服务日写入刷新队列，不联网
+    Enqueue(SnapshotEnqueueArgs),
+    /// 列出日期快照摘要与刷新账本
+    List(SnapshotListArgs),
+    /// 删除保留窗口之外的快照、账本与过期状态
+    Prune(SnapshotPruneArgs),
+    /// 解析路路通离线包并渲染某日时刻表正文，不写数据库
+    Render(SnapshotRenderArgs),
+    /// 单趟局部同步：只补或校正一趟车的停站
+    Train(SnapshotTrainArgs),
+    /// 查询某站在日期区间内的发车
+    Station(SnapshotStationArgs),
+    /// 统计按查询补全的产出与重查效果，不联网
+    DiscoveryStats(SnapshotDiscoveryStatsArgs),
+    /// 用 12306 车站大屏发现并补全查询站对缺失的车次
+    Discover(SnapshotDiscoverArgs),
+    /// 为已核验车次补 12306 `train_no`，并导入站名电报码
+    Identity(SnapshotIdentityArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotPlanArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 最晚到达日；0 表示只覆盖乘车日前后
+    #[arg(long, default_value_t = 1)]
+    pub(crate) days: i32,
+    /// 快照新鲜期（分钟）
+    #[arg(long, default_value_t = 10)]
+    pub(crate) ttl: i64,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotEnqueueArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 最晚到达日；0 表示只覆盖乘车日前后
+    #[arg(long, default_value_t = 1)]
+    pub(crate) days: i32,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotSyncArgs {
+    /// 乘车日期 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 最晚到达日；0 表示只覆盖乘车日前后
+    #[arg(long, default_value_t = 1)]
+    pub(crate) days: i32,
+    /// 本次最多刷新几个服务日
+    #[arg(long, default_value_t = 4)]
+    pub(crate) budget: usize,
+    /// 快照新鲜期（分钟）
+    #[arg(long, default_value_t = 10)]
+    pub(crate) ttl: i64,
+    /// 可写数据目录；默认本机 state，不接受仓库种子
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// 快照数据库；默认数据目录下 snapshots.db
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 路路通缓存目录；默认 update 缓存目录
+    #[arg(long = "cache-dir")]
+    pub(crate) cache_dir: Option<PathBuf>,
+    /// 从 12306 车站大屏补录临客 / 表外缺失车次
+    #[arg(long = "with-temp")]
+    pub(crate) with_temp: bool,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotListArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotPruneArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 参考日期 YYYY-MM-DD；默认本机今天
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 保留今天之前几天
+    #[arg(long = "keep-past", default_value_t = 3)]
+    pub(crate) keep_past: i32,
+    /// 保留今天之后几天；省略则未来日期全保留
+    #[arg(long = "keep-future")]
+    pub(crate) keep_future: Option<i32>,
+    /// 无论如何至少保留最新几份快照
+    #[arg(long = "keep-min", default_value_t = 1)]
+    pub(crate) keep_min: usize,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotRenderArgs {
+    /// 路路通离线数据目录（含 t_i / s_i / t_rule / t*.dat）
+    #[arg(long)]
+    pub(crate) runtime: PathBuf,
+    /// 乘车日期 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 离线数据版本；省略时读取 runtime/ver.txt
+    #[arg(long)]
+    pub(crate) version: Option<String>,
+    /// 输出文件；省略时写到标准输出
+    #[arg(long)]
+    pub(crate) out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotTrainArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 车次，如 G1
+    pub(crate) train: String,
+    /// 12306 内部车次号；省略时从车次身份表读取
+    #[arg(long = "train-no")]
+    pub(crate) train_no: Option<String>,
+    /// 只保留按顺序经过「出发站 → 目的站」的车次
+    #[arg(long)]
+    pub(crate) from: Option<String>,
+    /// 只保留按顺序经过「出发站 → 目的站」的车次
+    #[arg(long)]
+    pub(crate) to: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotStationArgs {
+    /// 站名；支持「北京南站」这类后缀
+    pub(crate) station: String,
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// 起始服务日 YYYY-MM-DD；默认今天往前 2 天
+    #[arg(long)]
+    pub(crate) from: Option<String>,
+    /// 结束服务日 YYYY-MM-DD；默认今天往后 7 天
+    #[arg(long)]
+    pub(crate) to: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotDiscoveryStatsArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// 起始服务日 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) from: Option<String>,
+    /// 结束服务日 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) to: Option<String>,
+    /// 只统计出发站或目的站为指定站名的记录
+    #[arg(long)]
+    pub(crate) station: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotDiscoverArgs {
+    /// 服务日 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 出发站；支持「北京南站」这类后缀
+    #[arg(long)]
+    pub(crate) from: String,
+    /// 目的站
+    #[arg(long)]
+    pub(crate) to: String,
+    /// 本次最多补几趟车
+    #[arg(long, default_value_t = 4)]
+    pub(crate) budget: usize,
+    /// 可写数据目录；默认本机 state，不接受仓库种子
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// 快照数据库；默认数据目录下 snapshots.db
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 路路通缓存目录；默认 update 缓存目录
+    #[arg(long = "cache-dir")]
+    pub(crate) cache_dir: Option<PathBuf>,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SnapshotIdentityArgs {
+    /// 服务日 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 可写数据目录；默认本机 state，不接受仓库种子
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// 路路通缓存目录；默认 update 缓存目录
+    #[arg(long = "cache-dir")]
+    pub(crate) cache_dir: Option<PathBuf>,
+    /// 快照数据库；默认数据目录下 snapshots.db
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 最多请求多少个 12306 车次前缀
+    #[arg(long, default_value_t = 8)]
+    pub(crate) budget: usize,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct MultiArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 关闭按查询补全（车站大屏）
+    #[arg(long = "no-discover")]
+    pub(crate) no_discover: bool,
+    /// 按查询补全预算（0–8）；0 等同于关闭
+    #[arg(long = "discover-budget", default_value_t = 4)]
+    pub(crate) discover_budget: usize,
+    /// 出发站；支持「北京南站」这类后缀
+    #[arg(long)]
+    pub(crate) from: String,
+    /// 目的站
+    #[arg(long)]
+    pub(crate) to: String,
+    /// 最早出发 HH:MM
+    #[arg(long, value_parser = parse_clock_value)]
+    pub(crate) depart: Option<i32>,
+    /// 最晚出发 HH:MM
+    #[arg(long = "before", value_parser = parse_clock_value)]
+    pub(crate) before: Option<i32>,
+    /// 最早到达 HH:MM
+    #[arg(long = "arrive-after", value_parser = parse_clock_value)]
+    pub(crate) arrive_after: Option<i32>,
+    /// 最晚到达 HH:MM
+    #[arg(long = "arrive-before", value_parser = parse_clock_value)]
+    pub(crate) arrive_before: Option<i32>,
+    /// 只保留次日到达
+    #[arg(long = "next-day")]
+    pub(crate) next_day: bool,
+    /// 只保留出发当天到达
+    #[arg(long = "same-day")]
+    pub(crate) same_day: bool,
+    /// 最晚到达日；0 表示出发当天
+    #[arg(long = "max-arrival-days", default_value_t = 4)]
+    pub(crate) max_arrival_days: i32,
+    /// 车型字母，如 G,D；all 表示不限
+    #[arg(long, value_parser = parse_types_value)]
+    pub(crate) types: Option<HashSet<char>>,
+    /// 最多换乘次数（0–3）
+    #[arg(long = "max-transfers", default_value_t = 3)]
+    pub(crate) max_transfers: usize,
+    /// 最小换乘分钟
+    #[arg(long = "min-transfer", default_value_t = 15)]
+    pub(crate) min_transfer: i32,
+    /// 换乘余量：从最小换乘分钟中减去，最低 1 分钟
+    #[arg(long, default_value_t = 0)]
+    pub(crate) slack: i32,
+    /// 只允许在这些站换乘，可逗号分隔
+    #[arg(long = "transfer-station", value_delimiter = ',')]
+    pub(crate) transfer_station: Vec<String>,
+    /// 必须经过这些站，可逗号分隔
+    #[arg(long = "must-pass", value_delimiter = ',')]
+    pub(crate) must_pass: Vec<String>,
+    /// 屏蔽车次，可逗号分隔；支持 G1234A / K1-99
+    #[arg(long = "ban", value_delimiter = ',')]
+    pub(crate) ban: Vec<String>,
+    /// 出发端包含同城站
+    #[arg(long = "same-city")]
+    pub(crate) same_city: bool,
+    /// 允许隔夜衔接：单次等待 12 小时、总时长 48 小时
+    #[arg(long)]
+    pub(crate) overnight: bool,
+    /// 性能档位：desktop 或 mobile
+    #[arg(long, default_value = "desktop")]
+    pub(crate) profile: String,
+    /// 排除全卧铺车次
+    #[arg(long = "exclude-no-hard-seat")]
+    pub(crate) exclude_no_hard_seat: bool,
+    /// 排除全软卧车次
+    #[arg(long = "exclude-soft-sleeper")]
+    pub(crate) exclude_all_soft_sleeper: bool,
+    /// 最多返回方案数
+    #[arg(long, default_value_t = 50)]
+    pub(crate) top: usize,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SplitArgs {
+    /// 数据目录；默认使用仓库内的种子数据
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 关闭按查询补全（车站大屏）
+    #[arg(long = "no-discover")]
+    pub(crate) no_discover: bool,
+    /// 按查询补全预算（0–8）；0 等同于关闭
+    #[arg(long = "discover-budget", default_value_t = 4)]
+    pub(crate) discover_budget: usize,
+    /// 出发站；支持「北京南站」这类后缀
+    #[arg(long)]
+    pub(crate) from: String,
+    /// 目的站
+    #[arg(long)]
+    pub(crate) to: String,
+    /// 最早出发 HH:MM
+    #[arg(long, value_parser = parse_clock_value)]
+    pub(crate) depart: Option<i32>,
+    /// 最晚出发 HH:MM
+    #[arg(long = "before", value_parser = parse_clock_value)]
+    pub(crate) before: Option<i32>,
+    /// 最晚到达日；0 表示出发当天
+    #[arg(long = "max-arrival-days", default_value_t = 4)]
+    pub(crate) max_arrival_days: i32,
+    /// 车型字母，如 G,D；all 表示不限
+    #[arg(long, value_parser = parse_types_value)]
+    pub(crate) types: Option<HashSet<char>>,
+    /// 最多换乘次数（0–3）
+    #[arg(long = "max-transfers", default_value_t = 3)]
+    pub(crate) max_transfers: usize,
+    /// 最小换乘分钟
+    #[arg(long = "min-transfer", default_value_t = 15)]
+    pub(crate) min_transfer: i32,
+    /// 换乘余量：从最小换乘分钟中减去，最低 1 分钟
+    #[arg(long, default_value_t = 0)]
+    pub(crate) slack: i32,
+    /// 只允许在这些站换乘，可逗号分隔
+    #[arg(long = "transfer-station", value_delimiter = ',')]
+    pub(crate) transfer_station: Vec<String>,
+    /// 必须经过这些站，可逗号分隔
+    #[arg(long = "must-pass", value_delimiter = ',')]
+    pub(crate) must_pass: Vec<String>,
+    /// 屏蔽车次，可逗号分隔；支持 G1234A / K1-99
+    #[arg(long = "ban", value_delimiter = ',')]
+    pub(crate) ban: Vec<String>,
+    /// 性能档位：desktop 或 mobile；只影响每站标签上限
+    #[arg(long, default_value = "desktop")]
+    pub(crate) profile: String,
+    /// 排除全卧铺车次
+    #[arg(long = "exclude-no-hard-seat")]
+    pub(crate) exclude_no_hard_seat: bool,
+    /// 排除全软卧车次
+    #[arg(long = "exclude-soft-sleeper")]
+    pub(crate) exclude_all_soft_sleeper: bool,
+    /// 最多返回方案数
+    #[arg(long, default_value_t = 50)]
+    pub(crate) top: usize,
+    /// 输出 JSON，便于与 TypeScript 版本对照
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+pub(crate) fn default_types() -> HashSet<char> {
+    PRODUCT_ALLOWED_TYPES.iter().copied().collect()
+}
+
+fn parse_types_value(raw: &str) -> Result<HashSet<char>, String> {
+    if raw.trim().eq_ignore_ascii_case("all") {
+        return Ok(HashSet::new());
+    }
+    let mut types = HashSet::new();
+    for ch in raw.chars() {
+        if ch == ',' || ch == '，' || ch.is_whitespace() {
+            continue;
+        }
+        let upper = ch.to_ascii_uppercase();
+        if !upper.is_ascii_uppercase() {
+            return Err(format!("--types 需要车型字母，收到 {ch}"));
+        }
+        types.insert(upper);
+    }
+    if types.is_empty() {
+        return Err("--types 需要车型字母，例如 G,D 或 all".to_string());
+    }
+    Ok(types)
+}
+
+fn parse_clock_value(raw: &str) -> Result<i32, String> {
+    let value = raw.trim();
+    let (hour, minute) = value
+        .split_once(':')
+        .ok_or_else(|| format!("时间需要 HH:MM，收到 {raw}"))?;
+    if hour.is_empty()
+        || hour.len() > 2
+        || !hour.chars().all(|c| c.is_ascii_digit())
+        || minute.len() != 2
+        || !minute.chars().all(|c| c.is_ascii_digit())
+    {
+        return Err(format!("时间需要 HH:MM，收到 {raw}"));
+    }
+    let parsed = parse_hm(value).ok_or_else(|| format!("时间不合法：{raw}"))?;
+    if parsed > 1439 {
+        return Err(format!("时间需要在 00:00–23:59 之间，收到 {raw}"));
+    }
+    Ok(parsed)
+}

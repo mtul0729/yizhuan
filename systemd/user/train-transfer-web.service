@@ -1,0 +1,22 @@
+# 按实际克隆路径修改 %h/projects/train-transfer
+[Unit]
+Description=驿转 Web 版（列车中转查询）
+Documentation=file://%h/projects/train-transfer/docs/local-deployment.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/train-transfer
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+Environment=TRAIN_DATA_DIR=%h/.local/state/train-transfer/data
+Environment=TRAIN_WWW_DIR=%h/.local/state/train-transfer/www
+Environment=TRAIN_WEB_HOST=0.0.0.0
+Environment=TRAIN_WEB_PORT=8766
+ExecStartPre=/run/current-system/sw/bin/nix develop %h/projects/train-transfer -c bash -c 'bun scripts/sync-seed-data.mjs --data-dir "$HOME/.local/state/train-transfer/data" && cargo build --release -p train-service'
+ExecStart=%h/projects/train-transfer/target/release/train-transfer-server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

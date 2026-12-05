@@ -1,0 +1,23 @@
+{
+  "header": {
+    "base": "全程 {durationText}{spanDays}，换乘 {transferCount} 次{highSpeed}{cityLegs}，车上约 {rideText}",
+    "spanDays": "（跨 {spanDays} 天）",
+    "highSpeed": "（其中高铁 {highSpeedLegs} 段）",
+    "cityLegs": "，同城接驳 {cityLegCount} 段"
+  },
+  "line": {
+    "wait": "等待 {minutes} 分钟",
+    "city": "同城接驳 {fromStation} → {toStation}  约 {minutes} 分钟{sourceNote}",
+    "cityOfficialNote": "（12306 官方预留值）",
+    "arrive": "到达 {station} {arriveText}",
+    "leg": "{fromStation} {departText}{fromPlatformNote} → {toStation} {arriveText}{toPlatformNote}  {trainCode}（{durationText}）",
+    "platformNote": " 〔{platform}站台〕"
+  },
+  "tight": "⚡ 最短一次换乘 {gapMinutes} 分钟（比最小换乘少 {savedMinutes} 分钟，需抓紧）",
+  "view": {
+    "indexPrefix": "{index}）",
+    "headerLine": "{header}\r\n",
+    "tightLine": "    {tight}\r\n",
+    "line": "    {line}\r\n"
+  }
+}

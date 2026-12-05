@@ -1,0 +1,22 @@
+node_modules/
+.direnv/
+dist/
+*.tsbuildinfo
+.DS_Store
+.vscode/
+coverage/
+scripts/.build/
+packages/ui-web/public/data/
+packages/ui-web/.dev/
+packages/ui-web/.dev-data/
+
+data/base/snapshots.db*
+data/base/设置.ini
+
+# Build output
+result
+/target/
+packages/android/.gradle/
+packages/android/build/
+packages/android/app/build/
+packages/android/app/src/main/jniLibs/

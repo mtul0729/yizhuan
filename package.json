@@ -1,0 +1,40 @@
+{
+  "name": "train-transfer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "驿转（yizhuan）：列车中转查询 Web 版",
+  "workspaces": [
+    "packages/cli",
+    "packages/core",
+    "packages/data-manifest",
+    "packages/ui-web"
+  ],
+  "scripts": {
+    "cli": "bun packages/cli/src/main.ts",
+    "build:cli": "bun build packages/cli/src/main.ts --compile --outfile packages/cli/dist/train-transfer",
+    "dev": "bun packages/ui-web/scripts/dev.ts",
+    "build": "bun packages/ui-web/scripts/build.ts",
+    "serve": "cargo run --release -p train-service",
+    "data:check": "bun packages/cli/src/main.ts data-check",
+    "typecheck": "bun x tsc -p packages/core/tsconfig.json --noEmit && bun x tsc -p packages/data-manifest/tsconfig.json --noEmit && bun x tsc -p packages/cli/tsconfig.json --noEmit && bun x tsc -p packages/ui-web/tsconfig.json --noEmit",
+    "smoke:web": "bun scripts/smoke-web.ts",
+    "smoke:mobile": "bun scripts/smoke-mobile.ts",
+    "accept:web": "bun scripts/acceptance-web.ts",
+    "scenarios": "bun scripts/scenario-check.ts",
+    "update:data": "bun scripts/update-data.mjs",
+    "test": "bun test packages/core/test packages/data-manifest/test packages/cli/test packages/ui-web/test",
+    "test:report": "bun packages/cli/src/testReport.ts",
+    "test:watch": "bun test --watch packages/core/test packages/data-manifest/test packages/cli/test packages/ui-web/test",
+    "check": "bash scripts/check.sh full",
+    "check:staged": "bash scripts/check.sh staged",
+    "check:online-contract": "bun packages/ui-web/scripts/check-online-contract.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "bun": ">=1.4"
+  },
+  "packageManager": "bun@1.4.4"
+}

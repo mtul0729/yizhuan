@@ -1,0 +1,321 @@
+# 数据文件格式与校验
+
+仓库里的 `data/base/` 是冻结种子数据；部署时的可写副本在
+`~/.local/state/train-transfer/data`。网页构建会把数据复制到
+`packages/ui-web/dist/data/`，这个目录是产物，不要手改。
+
+## 结论：`.txt` 可以继续用，但要分清两类文件
+
+**合理的部分**：时刻表本质是逐行、Tab 分隔的表格；纯文本可直接 diff、
+Brotli 压缩率高、无运行时依赖，也方便非程序员维护少量覆盖文件。当前
+3.7 MB 时刻表在 CLI 里一次加载加查询约 1–2 秒，不构成性能问题。
+
+**不合理的部分**：`.txt` 只说明“文本”，没有说明分隔符、列、编码和版本；
+生成数据与手工覆盖文件混在一起；CRLF/BOM 不统一；解析器遇到坏行只跳过。
+所以问题不在扩展名，而在缺少格式契约和校验。
+
+**格式约定**：保留 `.txt` 作为交换格式，配清单、校验和本文档；生成的大文件用
+`.tsv`，手工维护的小文件继续用 `.txt`。不要用缩进 JSON：体积更大、解析更慢，
+也不利于逐行处理。按日期变化的快照写入单个 SQLite，不落 `.txt`。
+
+## 文件清单
+
+| 文件 | 性质 | 格式 |
+| --- | --- | --- |
+| `列车时刻表.txt` | 自动生成，禁止手改 | 头部若干行 + 空行 + 车次行 + 每站 `站名<Tab>到达<Tab>出发` |
+| `snapshots.db` | 自动生成，按需同步 | SQLite；`dated_snapshot` 存服务日快照，`station_departure` 存按站按日索引，`train_service_status` 存逐车开行状态，`service_day` / `refresh_job` 存同步账本，`discovery_*` 存补全观测 |
+| `站台信息.txt` | 自动生成 | `车次<Tab>站名<Tab>站台号` |
+| `车次双编号.txt` | 自动生成 | 说明行 + `车次A<Tab>车次B` |
+| `全国火车站列表.txt` | 自动生成 | 每行一个站名，决定下拉顺序 |
+| `火车站经纬度.txt` | 自动生成 | `站名<Tab>经度,纬度` |
+| `同城车站.txt` | 派生数据，可人工修正 | `车站1<Tab>车站2<Tab>间隔分钟` |
+| `同城换乘时间.txt` | 派生数据，可人工修正 | `#` 注释 + `车站A<Tab>车站B<Tab>分钟<Tab>起效日期<Tab>失效日期` |
+| `假同城车站.txt` | 手工维护 | `车站1<Tab>车站2`，用于排除误判同城 |
+| `普速卧铺规则.txt` | 手工维护 | `#` 注释 + `键=值`，值可用逗号分隔 |
+| `手动停靠站.txt` | 手工维护，更新时保留 | `车次<Tab>站名<Tab>到达<Tab>出发<Tab>天数` |
+| `数据清单.json` | 自动生成 | `schemaVersion`、`dataVersion`、`serviceDate`、`files[]`（含 size 和 SHA-256） |
+
+`同城换乘时间.txt` 由 `scripts/fetch-12306-relay.mjs` 从 12306
+`queryLCtime` 拉取 `relay_time` 生成，日期使用 `yyyyMMdd`。它只保留
+`全国火车站列表.txt` 中存在的车站，跳过同站换乘，双向取较大值。接入时
+`同城车站.txt` 的本地值优先；本地缺失才使用本表；两表都没有时才走站名前缀
+与距离估算。`scripts/gen-samecity-table.mjs` 还会写入人工核实的重点站对；
+这些站对不受“短站名 + 方位后缀”前缀规则限制。`假同城车站.txt` 的人工排除
+始终最高优先级。
+
+日期化快照按“列车始发日”存放，不是旅客上车日。查询某天 `D` 时，
+加载器只读取 SQLite 中 `[D-2, D+maxArrivalDays]` 范围内的快照，并把每份快照
+平移到 `D 00:00 = 0` 的绝对分钟时间轴；因此 `D-1` 深夜始发、`D` 凌晨
+上车的车次仍归到始发日。窗口内没有记录时，搜索回退 `列车时刻表.txt`
+并在结果中标注实际快照日期。
+如果主表为空但数据库里有可用快照，加载器会用离今天最近的快照建立基础站点表，
+保证只同步了日期快照的新目录也能直接搜索。
+窗口外的远期快照不会进入查询：它们既不参与车次合并，也不会拖慢搜索，
+只占用磁盘空间；因此清理策略只需控制行数总量，不必担心窗口外数据影响
+当前日期的结果。
+
+日期快照由 `SqliteSnapshotStore` 维护。`service_date` 是主键，同一天重复同步
+直接覆盖正文、车次数与取数信息，不会产生重复行；没有车次的快照拒绝写入。
+浏览器不会打开 SQLite，也不下载快照文件：搜索请求由本机服务端处理，服务端读
+`SqliteSnapshotStore`，只把方案结果返回页面。`GET /api/snapshots/window` 与
+`GET /api/snapshots/nearest` 保留给盘点和调试。
+
+快照正文保留时刻表格式，但允许在车次行之前写一行 `@cancelled`：
+
+```text
+@cancelled
+G1
+甲站	08:00	08:00
+乙站	10:00	10:00
+```
+
+它表示“路路通明确停运”，不是删除该车。车次仍然留在快照里，离线查询直接
+排除；联网查询会把它交给 12306 复核，只有 12306 明确返回运行时才恢复。
+这样删除不会退化成“新快照缺行”，也不会因为上游临时停运而丢掉整趟车的停站。
+
+日期快照正文同时携带稳定身份：车次行前写 `@train_no`，停靠站行追加第 4 列
+三位电报码。
+
+```text
+@cancelled
+@train_no 24000000G10L
+G1
+甲站	08:00	08:00	JIA
+乙站	10:00	10:00	YIZ
+```
+
+身份来自 `train_identity` / `station_identity`，写入快照时补齐；身份晚到会回写
+已存正文。快照只有一种读取格式。没有 `@train_no` 只表示这趟车尚未查到身份。
+
+快照仓库与刷新账本共用一个数据库（默认 `<数据目录>/snapshots.db`；
+数据目录是仓库种子时改用本机 state，可用 `TRAIN_SNAPSHOT_DB` 覆盖）：
+
+```sql
+dated_snapshot(service_date, text, train_count, data_version, fetched_at, source,
+               revision, content_hash, station_index_revision)
+station_departure(service_date, station_name, station_code, train_code,
+                  dep_min, stop_seq, cancelled)
+train_service_status(train_code, service_date, status, checked_at, source,
+                     source_priority, snapshot_revision, attempts,
+                     last_attempt_at, train_no)
+train_identity(train_code, service_date, train_no, snapshot_revision, checked_at,
+               source, source_priority)
+station_identity(station_name, telecode, source, updated_at, source_priority)
+service_day(service_date, status, source, data_version, train_count, fetched_at, error)
+refresh_job(kind, key, state, priority, attempts, last_error, not_before, ...)
+upstream_cache(namespace, key, value, fetched_at, expires_at)
+train_override(service_date, train_code, train_no, text, source,
+               source_priority, checked_at, revision)
+discovery_audit(service_date, from_station, to_station, source, runs, cached_runs,
+                queried, candidates, missing, attempted, created, updated,
+                unchanged, skipped, skip_no_train_no, skip_not_in_sequence,
+                skip_sparse_stops, skip_other, failed, request_failures,
+                budget_skipped, last_remaining, last_at)
+discovery_plan_effect(service_date, from_station, to_station, runs,
+                      plans_before, plans_after, plans_added,
+                      improved_runs, unchanged_runs, last_at)
+derived_provenance(kind, key, source, source_priority, checked_at, data_version,
+                   detail, run_id)
+derived_provenance_state(key, fingerprint, updated_at)
+```
+
+建库与升级由 `snapshotsDb.ts` 统一负责，用 `PRAGMA user_version` 记录 schema
+版本（当前 v11）。`dated_snapshot.revision` 只在排班正文变化时递增；
+`content_hash` 是去掉身份元数据后的正文 SHA-256。补齐 `@train_no` 或站电报码
+不改变时刻表，因此不升 revision、不让逐车状态失效；重复同步相同内容只刷新
+取数时间。
+
+`train_override` 是单趟补全或校正的落点：`text` 存该车次的块正文（可选
+`@cancelled` / `@train_no`，车次行与逐站行），读取整日快照时按车次替换或追加。
+它不改 `dated_snapshot.revision`，`revision` 只在该块内容变化时递增，因此校正
+一趟车不会让当天其他车次的逐车状态失效。写入走
+`SqliteSnapshotStore.writeTrainOverride`，同一事务内重建该日 `station_departure`
+索引；清理快照时一并删除。覆盖只是 12306 的增量校订，不替代整日正文。
+
+`snapshots train <车次> --date` 执行单趟同步：用 12306 `train_no` 拉停站，与
+合并后的正文逐站对比，缺车次新增、有差异才写覆盖，相同结果只刷新 `checked_at`。
+停站不足两站、缺 `train_no` 或 12306 返回停站明显少于本地时一律跳过，保留本地
+数据；站名只差“站 / 车站 / 火车站”后缀时沿用本地写法。
+
+Web 搜索还会按查询站对补全：首次查 A→B 的某天时，用 12306 车站大屏分别查 A、
+B 两站，取两站都出现的车次与快照对比；缺失车次逐趟拉停站，确认 A 在 B 之前后
+写入覆盖。大屏结果放 `upstream_cache` 的 `station-board` 命名空间（默认 10 分钟，
+按 `日期|发站|到站` 分键），单次最多补 4 趟。补全失败只记日志，不影响搜索；
+`TRAIN_DISCOVERY=0` 可关闭。
+
+`discovery_audit` 是按查询补全的观测表，不是搜索结果缓存。它按服务日、站对与
+来源聚合运行次数、缓存命中和覆盖写入结果，回答“补全是否真的写入了、哪些车
+未变 / 跳过 / 失败、预算是否卡住”。跳过原因分为缺 `train_no`、不经查询区间、
+12306 停站明显偏少与其他四类。缺少原始原因的记录不做猜测回填，统计时以
+`skipped` 与四项之和的差额单列。
+`discovery_plan_effect` 只在换乘段补全后
+确实重跑规划时记录方案数前后；直达补全发生在首次规划之前，不能为了观测额外
+跑一遍搜索。两张表都不参与快照合并、搜索或 revision 判断，写入失败不影响查询。
+用 `snapshots discovery-stats` 查看。
+
+同步与手动更新都经过 `StagedSnapshotCommit`：解析完成后先暂存正文、逐车状态与
+车次身份，成功时在同一个 SQLite 事务里按“正文 → 身份回填 → 状态 → 账本”提交。
+暂存阶段拿不到真实 revision，状态行在提交时统一清空 `snapshot_revision` /
+`train_no`，由 SQL 按当前快照与身份表回填。账本写入失败会连同正文、状态与身份
+一起回滚；不存在“快照已换、账本仍指向过期车次”的中间状态。
+
+`station_departure` 是快照正文的派生索引，不是第二份完整时刻表。它按规范化站名
+（统一去掉“火车站 / 车站 / 站”后缀）记录各站发车，`dep_min` 是相对服务日
+`00:00` 的绝对分钟，跨日车会大于 1440；终点站没有发车，因此不入索引。停运车
+仍然保留，用 `cancelled` 标记。写快照时同步重建该服务日的索引；缺少索引的快照
+在第一次按站查询时按 `dated_snapshot.station_index_revision` 惰性回填。索引可按
+日期重建，`snapshots prune` 删除快照时会同步删除对应服务日的索引行。
+
+`upstream_cache` 只存余票 / 票价这类短生命周期在线结果，按 `namespace + key`
+隔离：整条在线结果默认 5 分钟，票价默认 6 小时。读取时过期即删除；它不参与
+快照 revision、逐车状态或账本判断，也不能当成时刻表事实。
+
+规划候选池不放进 `snapshots.db`。它由 CLI 和 Web 共用，落在用户缓存目录的
+`~/.cache/train-transfer/planner/planner-cache.db`（可用
+`TRAIN_PLANNER_CACHE_DB` 覆盖）。缓存作用域包含时刻表内容指纹、日期窗口、
+搜索参数、卧铺规则和算法版本；默认 TTL 7 天、最多 4000 行。轮次前沿单独存
+`planner_frontier_cache` 表，明文 TEXT 保存，默认 TTL 7 天、最多 24 份；键不含终点，
+恢复后仍按当前终点重新组装候选。删除该缓存文件只会让下一次查询重新规划，
+不影响时刻表、快照或逐车状态。
+
+`train_service_status` 不是搜索结果缓存，而是按服务日变化的开行状态数据：
+`status` 为 12306 的 `running / stopped / unknown`，`checked_at` 记录核验时间，
+`snapshot_revision` 记录核验时的快照版本。快照正文变化后，revision 不一致的
+状态在读取时自动失效。`running / stopped` 默认 10 分钟过期；`unknown` 表示网络
+失败或未收录，作为 2 分钟负缓存落库，并累加 `attempts`。超过 7 天的状态随
+`snapshots prune` 一起清理。查询由服务端直接读库，浏览器不接触状态层。
+
+`source_priority` 解决多来源冲突：12306 为 100，路路通为 20。写入时只有
+“来源优先级不低于现有行”才允许覆盖；`unknown` 负缓存不能覆盖已有的确定状态。
+因此路路通可以写入低优先级停运 tombstone，但 12306 的 `running` 能把它恢复，
+12306 的 `unknown` 不会把停运误洗成未知。读取状态层时也只有 12306 来源算权威，
+路路通状态不会阻止下一次在线复核。搜索期屏蔽使用
+`service_date:base_train_code`，同一显示车次在不同服务日不会互相误杀。
+
+`train_identity` / `station_identity` 同样带 `source_priority`：人工 400、
+12306 100、路路通 20；写入时按来源赋值，来源未知为 0。
+
+`derived_provenance` 记录派生数据“谁写的、何时核验、基于哪版数据”，不是搜索
+缓存。`kind` 为 `city-link`（本地或 12306 接驳，按站对）、`city-link-source`
+（按来源汇总）、`manual-stop`（`手动停靠站.txt` 每行一条）、`platform` 或
+`station`。优先级为人工 400、本地接驳 300、12306 官方接驳 80、路路通 20、
+自动估算 10、未知 0。`city-link-source` 与自动估算只按来源聚合，避免为规则
+推导出的几千条边逐条落库；`detail` 保存分钟数、补站行号 / 到发时刻、接驳
+站对数或站台条数 / SHA-256 / 文件大小。
+
+`derived_provenance_state` 只保存整批内容指纹。指纹不变时重复载入不写库，也
+不刷新 `checked_at`；变化时 upsert 本次记录，并按 `run_id` 删除本次未出现的行。
+审计写入失败只记日志，不影响查询或补站保存。
+
+`train_identity` / `station_identity` 保存稳定身份：前者按“显示车次号 + 服务日”
+记录 12306 内部 `train_no`，并绑定快照 revision；后者按站名记录 3 位电报码。
+`snapshots identity --date YYYY-MM-DD --budget N` 只对已经核验过的车次按前缀补
+`train_no`，不枚举全国车次；站码从路路通 `station_name.js` 导入。两张表是采集
+与版本判断的索引，写入后会同步落到快照正文；站码变化会重写全部已存快照。
+
+Web 搜索在服务端完成 12306 核验后直接写同一份逐车状态；浏览器只读，没有状态
+回写接口。服务端按当前快照与身份表填 `snapshotRevision` / `trainNo`，状态始终
+关联到写入时的快照版本。
+
+```bash
+# 只盘点本地快照，不联网
+bun run cli snapshots list --data-dir data/base
+
+# 按乘车日窗口有限刷新；预算与 TTL 防止放大成全量抓取
+bun run cli snapshots sync --date 2026-12-05 --days 4 --budget 4
+
+# 查询前显式同步同一窗口，再按刷新后的快照搜索
+bun run cli search 北京 上海 --date 2026-12-05 --sync
+
+# 一次比较多个乘车日；结果按日期分组，不合并不同日期的同号车
+bun run cli search 深圳 乌鲁木齐 --dates 2026-12-07,2026-12-08,2026-12-09
+
+# 只同步一趟车的停站，写入按车次覆盖
+bun run cli snapshots train G1 --date 2026-12-07
+
+# 查询某站在服务日区间内的发车（默认今天前 2 天到后 7 天）
+bun run cli snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
+
+# 空闲预建：未来 7 天（窗口另含回看 2 天），单次最多 2 个；失败只记账
+bun run cli snapshots prewarm --days 6 --budget 2
+
+# 手动清理：删掉 3 天前的过去快照，未来日期全部保留，且至少留最新 1 份
+bun run cli snapshots prune --keep-past 3
+
+# 查看按查询补全的产出、失败与换乘重查效果；只读，不联网
+bun run cli snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
+
+# 盘点派生数据来源；--all 显示全部，--kind manual-stop 只看人工补站
+bun run cli provenance --kind manual-stop --all
+```
+
+数据库不会被网页构建复制。构建产物只有页面、样式和基础数据；快照、逐车状态
+与账本留在服务端 `snapshots.db`，不生成按日 txt，也不生成虚拟路径。
+
+没有后台预建开关；需要预建时调用
+`POST /api/snapshots/sync`，或手动执行 `snapshots sync` / `snapshots prewarm`。
+清理用 `snapshots prune` 的 `--keep-past`、`--keep-future`、`--keep-min` 控制。
+按需查询仍会在快照缺失或超过 TTL 时同步当前窗口。
+
+## 数据来源与可信度层级
+
+数据分三类来源，冲突按固定顺序合并；短时缓存不是来源，不能当时刻表事实。
+
+| 来源 | 覆盖内容 | 进入方式 | 层级 |
+| --- | --- | --- | --- |
+| 路路通离线包（`an.db` + `android.ver`） | 时刻表正文、站名、站台、经纬度、双编号 | `update` 全量或 `snapshots sync` 按日物化；版本比对 → 临时目录验包 → 解析 → 车次数骤降拒写 → 备份 → 覆盖 | 基线正文 |
+| 12306 只读接口 | 开行 / 停运 / 临客、站名电报码、余票 / 票价 / 折扣 / 积分 / 正晚点 | 服务端按需请求，不登录；浏览器与 CLI 不直连 | 开行状态 100 |
+| 人工维护文件 | `手动停靠站.txt`、`假同城车站.txt`、`同城车站.txt`、`普速卧铺规则.txt` | 随仓库发布；`editable` 文件升级时保留 | 本地最高 |
+
+合并规则：
+
+- 逐车开行状态按 `source_priority` 比较，12306 为 100、路路通为 20。低优先级
+  不能覆盖高优先级，`unknown` 不能覆盖确定结论。读取时只有 12306 算权威，
+  路路通停运只是低优先级 tombstone，会放行下一次在线复核。
+- 同城接驳四级：`假同城车站.txt` 人工排除 > `同城车站.txt` 本地表 >
+  `同城换乘时间.txt`（12306 `relay_time`，只补缺不覆盖）> 站名前缀 + 35 km
+  距离估算。
+- 日期快照优先于 `列车时刻表.txt`：命中服务日窗口就用快照；窗口缺失才回退
+  主表，并在结果里标注实际快照日期。12306 只改开行状态，不改写正文。
+- `upstream_cache`、进程内 TTL 与 `train_service_status` 的过期判断都不是来源：
+  它们只决定何时重新取数，过期即失效，不能写回 `列车时刻表.txt` 或快照正文。
+
+**已知缺口**：同城接驳、手动补站、站台这些派生数据只有文件级覆盖顺序，没有统一
+的 `source / checked_at` 审计字段；时刻表正文实际只有一个来源，12306
+`queryByTrainNo` 尚未作为通用正文校正来源。
+
+## 共同约定
+
+- 编码：UTF-8；读取器容忍 UTF-8 BOM、UTF-16 和 GBK，但新写入统一用 UTF-8。
+- 换行：现有文件多为 CRLF；读取器同时接受 CRLF、LF、CR。
+- 分隔：列一律用 Tab，不用逗号或连续空格。
+- 注释：以 `#` 开头的行忽略；空行忽略。
+- 时间：`HH:mm`；跨天由车次内时刻回绕推断，必要时在 `手动停靠站.txt`
+  用天数列或 `次日 00:30` 显式标注。
+- 坐标：`经度,纬度`；已知占位值 `97.3911088501482,37.3211276774614`
+  和越界值按“无坐标”处理。
+- 生成文件不要手改；要补数据时改 `手动停靠站.txt` 等覆盖文件，避免下次
+  更新被冲掉。
+
+## 校验与发布
+
+```bash
+# 只读检查：解析全部数据，报告清单缺失、哈希不一致和坏行
+bun run cli data-check --data-dir data/base
+
+# 首次给现有数据目录生成清单
+bun run cli data-check --data-dir data/base --write-manifest
+
+# 发布前严格模式：清单缺失或解析告警都返回非零
+bun run cli data-check --data-dir ~/.local/state/train-transfer/data --strict
+
+# 更新流程会自动生成清单；apply 失败会回滚
+bun run cli update --apply
+```
+
+`数据清单.json` 只覆盖 5 个随版本更新的生成文件：时刻表、站台、双编号、
+站名列表、经纬度。手工覆盖文件不绑定数据版本，更新时不会被清单拦住。
+
+网页构建会把清单一起复制到 `dist/data/`；页面加载时校验版本和文件存在性，
+CLI 的 `data-check` 另外校验大小和 SHA-256。`snapshots.db` 不进入
+`数据清单.json`：数据库可缺省，缺省时构建仍成功，查询回退主表并显式提示。

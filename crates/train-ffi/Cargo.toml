@@ -1,0 +1,27 @@
+[package]
+name = "train-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "train_ffi"
+path = "src/lib.rs"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+default = []
+cli = ["uniffi/cli"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+train-core = { path = "../train-core" }
+train-host = { path = "../train-host" }
+uniffi = "0.33"

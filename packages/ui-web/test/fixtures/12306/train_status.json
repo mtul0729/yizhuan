@@ -1,0 +1,9 @@
+{
+  "status": true,
+  "httpstatus": 200,
+  "data": {
+    "result": "Y",
+    "flag": false,
+    "message": "预计G531次列车，北京南站出发时间为06:08"
+  }
+}

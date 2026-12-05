@@ -1,0 +1,421 @@
+//! 12306 车站大屏请求：网络访问留在 CLI 外壳，核心只接收候选车次。
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+use train_core::service_calendar::base_code;
+use train_core::{
+    DiscoveredTrain, StationBoardResult, normalize_station_name, parse_station_name_index,
+};
+
+const STATION_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
+const REQUEST_TIMEOUT_MS: u64 = 12_000;
+const REQUEST_ATTEMPTS: usize = 3;
+const STATION_SPACING_MS: u64 = 70;
+const MAX_STATIONS: usize = 160;
+
+/// 按站名查 12306 车站大屏，返回去重排序后的候选车次。
+///
+/// 站名电报码来自路路通 `runtime/station_name.js`；文件缺失时返回空结果。
+pub fn fetch_station_board(
+    runtime_dir: &Path,
+    service_date: &str,
+    station_names: &[String],
+    log: &mut dyn FnMut(&str),
+) -> Result<StationBoardResult, String> {
+    let mut fetch = |url: &str, body: &str| request_text(url, body);
+    let mut sleep = |ms: u64| thread::sleep(Duration::from_millis(ms));
+    fetch_station_board_with(
+        runtime_dir,
+        service_date,
+        station_names,
+        log,
+        &mut fetch,
+        &mut sleep,
+    )
+}
+
+fn fetch_station_board_with(
+    runtime_dir: &Path,
+    service_date: &str,
+    station_names: &[String],
+    log: &mut dyn FnMut(&str),
+    fetch: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    sleep: &mut dyn FnMut(u64),
+) -> Result<StationBoardResult, String> {
+    let telecodes = read_telecodes(runtime_dir);
+    let day = service_date.trim().replace('-', "");
+    let mut found: HashMap<String, DiscoveredTrain> = HashMap::new();
+    let mut by_station: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut used = HashSet::new();
+    let mut queried = 0usize;
+
+    for name in station_names {
+        if used.len() >= MAX_STATIONS {
+            break;
+        }
+        let Some(telecode) = station_telecode(&telecodes, name) else {
+            continue;
+        };
+        if !used.insert(telecode.clone()) {
+            continue;
+        }
+        let body = format!("train_start_date={day}&train_station_code={telecode}");
+        let response = post_with_retry(STATION_URL, &body, fetch, sleep);
+        queried += 1;
+        if let Some(data) = extract_data_array(&response) {
+            let station_codes = by_station.entry(telecode.clone()).or_default();
+            for object in data {
+                let code = json_string(object.get("station_train_code"));
+                let code = base_code(&code);
+                if code.is_empty() {
+                    continue;
+                }
+                station_codes.insert(code.clone());
+                let train = found
+                    .entry(code.clone())
+                    .or_insert_with(|| DiscoveredTrain {
+                        code,
+                        ..DiscoveredTrain::default()
+                    });
+                if train.train_no.is_empty() {
+                    train.train_no = json_string(object.get("train_no"));
+                }
+                if train.from.is_empty() {
+                    train.from = clean_station(json_string(object.get("start_station_name")));
+                }
+                if train.to.is_empty() {
+                    train.to = clean_station(json_string(object.get("end_station_name")));
+                }
+            }
+        }
+        if queried.is_multiple_of(30) {
+            log(&format!(
+                "车站大屏已查 {queried} 站，发现 {} 趟车 ...",
+                found.len()
+            ));
+        }
+        sleep(STATION_SPACING_MS);
+    }
+
+    let mut by_station_name = HashMap::new();
+    for name in station_names {
+        let codes = station_telecode(&telecodes, name)
+            .and_then(|telecode| by_station.get(telecode))
+            .cloned();
+        if let Some(codes) = codes {
+            by_station_name.insert(name.clone(), codes);
+        }
+    }
+
+    let mut trains: Vec<DiscoveredTrain> = found.into_values().collect();
+    trains.sort_by(|left, right| left.code.cmp(&right.code));
+    if !trains.is_empty() {
+        log(&format!(
+            "12306 车站大屏共发现 {} 趟车（查询 {queried} 站）",
+            trains.len()
+        ));
+    }
+    Ok(StationBoardResult {
+        trains,
+        queried,
+        by_station_name,
+    })
+}
+
+fn read_telecodes(runtime_dir: &Path) -> HashMap<String, String> {
+    let path = runtime_dir.join("station_name.js");
+    fs::read_to_string(path)
+        .map(|text| parse_station_name_index(&text))
+        .unwrap_or_default()
+}
+
+fn station_telecode<'a>(telecodes: &'a HashMap<String, String>, name: &str) -> Option<&'a String> {
+    let trimmed = name.trim();
+    if let Some(code) = telecodes.get(trimmed) {
+        return Some(code);
+    }
+    for suffix in ["火车站", "车站", "站"] {
+        if trimmed.len() <= suffix.len() || !trimmed.ends_with(suffix) {
+            continue;
+        }
+        let base = trimmed[..trimmed.len() - suffix.len()].trim();
+        if let Some(code) = telecodes.get(base) {
+            return Some(code);
+        }
+    }
+    None
+}
+
+fn post_with_retry(
+    url: &str,
+    body: &str,
+    fetch: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    sleep: &mut dyn FnMut(u64),
+) -> String {
+    for attempt in 0..REQUEST_ATTEMPTS {
+        match fetch(url, body) {
+            Ok(text) => {
+                if text.contains("\"data\":") {
+                    return text;
+                }
+                if text.contains("M0003") && attempt + 1 < REQUEST_ATTEMPTS {
+                    sleep(400);
+                    continue;
+                }
+                return text;
+            }
+            Err(_) => {
+                if attempt + 1 < REQUEST_ATTEMPTS {
+                    sleep(400 * (attempt as u64 + 1));
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn extract_data_array(text: &str) -> Option<Vec<Value>> {
+    let marker = text.find("\"data\"")?;
+    let colon = text[marker + 6..].find(':')? + marker + 6;
+    let start = text[colon + 1..].find('[')? + colon + 1;
+    let end = text[start + 1..].find(']')? + start + 1;
+    let mut objects = Vec::new();
+    for raw in json_objects(&text[start + 1..end]) {
+        if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+            objects.push(value);
+        }
+    }
+    Some(objects)
+}
+
+fn json_objects(text: &str) -> Vec<String> {
+    let mut objects = Vec::new();
+    let mut start = None;
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => quoted = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(index);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(start) = start.take()
+                {
+                    objects.push(text[start..=index].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    objects
+}
+
+fn json_string(value: Option<&Value>) -> String {
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn clean_station(raw: String) -> String {
+    normalize_station_name(&raw)
+}
+
+fn request_text(url: &str, body: &str) -> Result<String, String> {
+    let response = match ureq::post(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        .set(
+            "Content-Type",
+            "application/x-www-form-urlencoded; charset=UTF-8",
+        )
+        .set(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
+        )
+        .set("Referer", "https://www.12306.cn/")
+        .set("Accept", "application/json, text/plain, */*")
+        .send_string(body)
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(_, response)) => response,
+        Err(error) => return Err(format!("请求失败：{error}")),
+    };
+    response
+        .into_string()
+        .map(|text| text.trim_start_matches('\u{feff}').to_string())
+        .map_err(|error| format!("读取响应失败：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn runtime_with_stations() -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "train-transfer-station-board-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("station_name.js"),
+            "var station_names = '@bjn|北京南|VNP|...@aoh|上海虹桥|AOH|...@shh|上海|SHH|...';",
+        )
+        .unwrap();
+        (dir.clone(), dir)
+    }
+
+    fn response(rows: &[(&str, &str, &str, &str)]) -> String {
+        let data: Vec<Value> = rows
+            .iter()
+            .map(|(code, train_no, from, to)| {
+                serde_json::json!({
+                    "station_train_code": code,
+                    "train_no": train_no,
+                    "start_station_name": from,
+                    "end_station_name": to,
+                })
+            })
+            .collect();
+        serde_json::json!({ "data": data }).to_string()
+    }
+
+    #[test]
+    fn parses_station_board_and_deduplicates_by_base_code() {
+        let (runtime, _) = runtime_with_stations();
+        let mut fetch = |_url: &str, body: &str| {
+            assert!(body.starts_with("train_start_date=20261201&train_station_code="));
+            Ok(response(&[
+                ("G1", "240000G1", "北京南", "上海虹桥"),
+                ("G1", "240000G1", "北京南", "上海虹桥"),
+                ("G3", "", "", "上海虹桥"),
+            ]))
+        };
+        let mut sleep = |_ms: u64| {};
+        let mut log = |_line: &str| {};
+        let result = fetch_station_board_with(
+            &runtime,
+            "2026-12-01",
+            &[
+                "北京南".to_string(),
+                "上海虹桥".to_string(),
+                "北京南".to_string(),
+            ],
+            &mut log,
+            &mut fetch,
+            &mut sleep,
+        )
+        .unwrap();
+        assert_eq!(result.queried, 2);
+        assert_eq!(result.trains.len(), 2);
+        assert_eq!(result.trains[0].code, "G1");
+        assert_eq!(result.trains[0].train_no, "240000G1");
+        assert_eq!(result.trains[0].from, "北京南");
+        assert_eq!(result.trains[1].code, "G3");
+        assert_eq!(result.trains[1].to, "上海虹桥");
+        assert_eq!(
+            result.by_station_name["北京南"],
+            ["G1".to_string(), "G3".to_string()].into_iter().collect()
+        );
+        fs::remove_dir_all(runtime).ok();
+    }
+
+    #[test]
+    fn retries_m0003_and_recovers() {
+        let (runtime, _) = runtime_with_stations();
+        let mut attempts = 0;
+        let mut fetch = |_url: &str, _body: &str| {
+            attempts += 1;
+            if attempts == 1 {
+                Ok("{\"messages\":[{\"code\":\"M0003\"}]}".to_string())
+            } else {
+                Ok(response(&[("G9", "240000G9", "北京南", "上海虹桥")]))
+            }
+        };
+        let mut sleeps = Vec::new();
+        let mut sleep = |ms: u64| sleeps.push(ms);
+        let mut log = |_line: &str| {};
+        let result = fetch_station_board_with(
+            &runtime,
+            "2026-12-01",
+            &["北京南".to_string()],
+            &mut log,
+            &mut fetch,
+            &mut sleep,
+        )
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert_eq!(sleeps, vec![400, 70]);
+        assert_eq!(result.trains[0].code, "G9");
+        fs::remove_dir_all(runtime).ok();
+    }
+
+    #[test]
+    fn resolves_station_suffixes() {
+        let (runtime, _) = runtime_with_stations();
+        let mut fetch = |_url: &str, body: &str| {
+            assert!(body.ends_with("train_station_code=VNP"));
+            Ok(response(&[("G1", "240000G1", "北京南", "上海虹桥")]))
+        };
+        let mut sleep = |_ms: u64| {};
+        let mut log = |_line: &str| {};
+        let result = fetch_station_board_with(
+            &runtime,
+            "2026-12-01",
+            &["北京南站".to_string()],
+            &mut log,
+            &mut fetch,
+            &mut sleep,
+        )
+        .unwrap();
+        assert_eq!(result.queried, 1);
+        assert_eq!(
+            result.by_station_name["北京南站"],
+            ["G1".to_string()].into_iter().collect()
+        );
+        fs::remove_dir_all(runtime).ok();
+    }
+
+    #[test]
+    fn missing_runtime_returns_empty_without_requests() {
+        let mut fetch =
+            |_url: &str, _body: &str| -> Result<String, String> { panic!("不应请求") };
+        let mut sleep = |_ms: u64| {};
+        let mut log = |_line: &str| {};
+        let result = fetch_station_board_with(
+            Path::new("/definitely/missing"),
+            "2026-12-01",
+            &["北京南".to_string()],
+            &mut log,
+            &mut fetch,
+            &mut sleep,
+        )
+        .unwrap();
+        assert_eq!(result.queried, 0);
+        assert!(result.trains.is_empty());
+    }
+}

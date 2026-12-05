@@ -1,0 +1,18 @@
+[package]
+name = "train-host"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "train_host"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow.workspace = true
+jiff.workspace = true
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+train-core = { path = "../train-core" }
+ureq = "2"
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }

@@ -1,0 +1,175 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+use train_ffi::{SearchInput, SearchMode, TrainFfi};
+use train_host::snapshots::open_snapshots_db;
+
+struct TempTree(PathBuf);
+
+impl Drop for TempTree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn seed_dir(label: &str) -> (String, TempTree) {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("train-ffi-{label}-{}-{nonce}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let dir = root.to_string_lossy().into_owned();
+    (dir, TempTree(root))
+}
+
+fn seed_snapshot(dir: &str, date: &str, text: &str, trains: usize, revision: i64) {
+    let conn = open_snapshots_db(&Path::new(dir).join("snapshots.db")).unwrap();
+    conn.execute(
+        "INSERT INTO dated_snapshot
+           (service_date, text, train_count, data_version, fetched_at, source, revision, content_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        (
+            date,
+            text,
+            trains as i64,
+            "v1",
+            "2026-11-30T12:00:00.000Z",
+            "test",
+            revision,
+            format!("hash-{date}"),
+        ),
+    )
+    .unwrap();
+}
+
+fn parse(json: &str) -> Value {
+    serde_json::from_str(json).unwrap()
+}
+
+fn search_input(
+    from: &str,
+    to: &str,
+    options_json: &str,
+    travel_date: &str,
+    mode: SearchMode,
+) -> SearchInput {
+    SearchInput {
+        from: from.to_string(),
+        to: to.to_string(),
+        options_json: options_json.to_string(),
+        travel_date: travel_date.to_string(),
+        mode,
+        slack: 0,
+        mobile: true,
+    }
+}
+
+#[test]
+fn search_matches_the_offline_http_contract() {
+    let data_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/base")
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let ffi = TrainFfi::new(data_dir);
+    let json = ffi
+        .search(SearchInput {
+            mobile: false,
+            ..search_input(
+                "北京南",
+                "上海虹桥",
+                r#"{"resultLimit":5,"minTransferMinutes":15}"#,
+                "",
+                SearchMode::Normal,
+            )
+        })
+        .unwrap();
+    let body = parse(&json);
+    assert_eq!(body["stats"], "候选 97 条");
+    assert_eq!(body["modeTitle"], "普通（最快）");
+    assert_eq!(body["journeys"].as_array().unwrap().len(), 5);
+    assert_eq!(body["views"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        body["networkNotice"],
+        "当前环境未联网核验，结果基于内置数据"
+    );
+    assert_eq!(body["dataAsOf"], "2026-11-26");
+    assert_eq!(body["travelDate"], "");
+    assert_eq!(body["truncated"], false);
+    assert!(
+        body["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("【北京南 → 上海虹桥】")
+    );
+}
+
+#[test]
+fn search_rejects_invalid_arguments() {
+    let (data_dir, _temp) = seed_dir("invalid");
+    let ffi = TrainFfi::new(data_dir);
+    let error = ffi
+        .search(search_input("", "上海虹桥", "", "", SearchMode::Normal))
+        .unwrap_err();
+    assert_eq!(error.to_string(), "出发站与目的站不能为空");
+
+    let error = ffi
+        .search(search_input(
+            "北京南",
+            "上海虹桥",
+            "",
+            "2026-13-01",
+            SearchMode::Normal,
+        ))
+        .unwrap_err();
+    assert_eq!(error.to_string(), "travelDate 需要 YYYY-MM-DD");
+}
+
+#[test]
+fn snapshot_window_and_nearest_keep_http_field_names() {
+    let (data_dir, _temp) = seed_dir("snapshots");
+    seed_snapshot(&data_dir, "2026-12-03", "正文三", 3, 5);
+    seed_snapshot(&data_dir, "2026-12-01", "正文一", 1, 1);
+    seed_snapshot(&data_dir, "2026-12-02", "正文二", 2, 2);
+    seed_snapshot(&data_dir, "2026-12-04", "正文四", 4, 4);
+    let ffi = TrainFfi::new(data_dir);
+
+    let body = parse(
+        &ffi.snapshot_window("2026-12-01".to_string(), "2026-12-03".to_string())
+            .unwrap(),
+    );
+    assert_eq!(body["start"], "2026-12-01");
+    assert_eq!(body["end"], "2026-12-03");
+    assert_eq!(
+        body["dates"],
+        serde_json::json!(["2026-12-01", "2026-12-02", "2026-12-03"])
+    );
+    assert_eq!(body["records"].as_array().unwrap().len(), 3);
+    assert_eq!(body["records"][0]["serviceDate"], "2026-12-01");
+    assert_eq!(body["records"][0]["trainCount"], 1);
+    assert_eq!(body["records"][0]["dataVersion"], "v1");
+    assert_eq!(body["records"][0]["fetchedAt"], "2026-11-30T12:00:00.000Z");
+    assert_eq!(body["records"][0]["source"], "test");
+    assert_eq!(body["records"][0]["revision"], 1);
+    assert_eq!(body["records"][0]["contentHash"], "hash-2026-12-01");
+    assert_eq!(body["records"][0]["text"], "正文一");
+
+    let body = parse(&ffi.nearest_snapshot("2026-12-05".to_string()).unwrap());
+    assert_eq!(body["date"], "2026-12-05");
+    assert_eq!(body["record"]["serviceDate"], "2026-12-04");
+
+    let error = ffi
+        .snapshot_window("2026-12-03".to_string(), "2026-12-01".to_string())
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "from / to 需要合法的 YYYY-MM-DD，且 from ≤ to"
+    );
+    let error = ffi.nearest_snapshot("2026-12-05x".to_string()).unwrap_err();
+    assert_eq!(error.to_string(), "date 需要 YYYY-MM-DD");
+}

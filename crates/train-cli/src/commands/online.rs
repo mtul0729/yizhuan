@@ -1,0 +1,57 @@
+use anyhow::{Result, bail};
+use train_core::{
+    is_iso_date, normalize_online_train_code, online_stops_from_train, pick_online_train,
+};
+use train_host::data::{current_local_date, load_search_data};
+use train_host::{online, snapshots};
+
+use crate::args::OnlineArgs;
+
+pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
+    let train = normalize_online_train_code(&args.train);
+    if train.is_empty() {
+        bail!("车次需要形如 G1，收到：{}", args.train);
+    }
+    let date = args.date.unwrap_or_else(current_local_date);
+    if !is_iso_date(&date) {
+        bail!("date 需要 YYYY-MM-DD，收到：{date}");
+    }
+    let from = args.from.trim();
+    let to = args.to.trim();
+    if from.is_empty() || to.is_empty() {
+        bail!("online 需要 --from 与 --to");
+    }
+    let stops = args.seat_change.then(|| {
+        match load_search_data(&args.data_dir, Some(&date), args.db.as_deref(), 1) {
+            Ok(data) => {
+                let stops = pick_online_train(&data.timetable, &train, &date, from, to)
+                    .map(|candidate| online_stops_from_train(&data.timetable, candidate))
+                    .unwrap_or_default();
+                online::SeatStops::Loaded(stops)
+            }
+            Err(error) => online::SeatStops::Failed(error.to_string()),
+        }
+    });
+    let db_path = snapshots::resolve_snapshot_db(&args.data_dir, args.db.as_deref());
+    let cache = if db_path.is_file() {
+        match online::SqliteOnlineCache::open(&db_path, jiff::Timestamp::now().as_millisecond()) {
+            Ok(cache) => Some(Box::new(cache) as Box<dyn online::OnlineCache>),
+            Err(error) => {
+                eprintln!("在线缓存不可用（不影响查询）：{error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    online::run(online::OnlineRunOptions {
+        train: &train,
+        date: &date,
+        from,
+        to,
+        seat_change: args.seat_change,
+        stops,
+        cache,
+        json: args.json,
+    })
+}
