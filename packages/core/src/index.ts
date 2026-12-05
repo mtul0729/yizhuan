@@ -112,13 +112,6 @@ export { CityLinkBuilder } from './cityLink';
 export { ManualStopStore } from './manualStops';
 export { PlatformStore } from './platform';
 
-export {
-  buildJourneyView,
-  journeyHeaderText,
-  journeyTightTransferText,
-  journeyViewLineText,
-  journeyViewText,
-} from './journeyView';
 export type {
   JourneyArriveLine,
   JourneyCityLine,
@@ -127,7 +120,6 @@ export type {
   JourneyView,
   JourneyViewHeader,
   JourneyViewLine,
-  JourneyViewOptions,
   JourneyWaitLine,
 } from './journeyView';
 export { ServiceCalendar } from './serviceCalendar';
