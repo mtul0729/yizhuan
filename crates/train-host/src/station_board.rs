@@ -18,7 +18,6 @@ use crate::upstream_signal::HttpResponse;
 const STATION_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
-const STATION_SPACING_MS: u64 = 70;
 const MAX_STATIONS: usize = 160;
 
 /// 按站名查 12306 车站大屏，返回去重排序后的候选车次。
@@ -30,7 +29,10 @@ pub fn fetch_station_board(
     station_names: &[String],
     log: &mut dyn FnMut(&str),
 ) -> Result<StationBoardResult, String> {
-    let mut fetch = |url: &str, body: &str| request_text(url, body);
+    let mut fetch = |url: &str, body: &str| {
+        crate::pacing::wait_blocking(crate::pacing::Lane::StationBoard);
+        request_text(url, body)
+    };
     let mut sleep = |ms: u64| thread::sleep(Duration::from_millis(ms));
     fetch_station_board_with(
         runtime_dir,
@@ -73,7 +75,6 @@ fn fetch_station_board_with(
         let response = post_with_retry(STATION_URL, &body, fetch, sleep);
         builder.ingest(&telecode, &response);
         builder.log_progress(log);
-        sleep(STATION_SPACING_MS);
     }
     Ok(builder.finish(station_names, log))
 }
@@ -250,7 +251,6 @@ fn post_with_retry(
 
 async fn post_with_retry_async(url: &str, body: &str) -> String {
     for attempt in 0..REQUEST_ATTEMPTS {
-        crate::pacing::wait(crate::pacing::Lane::StationBoard).await;
         match retry_step(&request_text_async(url, body).await, attempt) {
             RetryStep::Return(text) => return text,
             RetryStep::Retry(delay_ms) => tokio::time::sleep(Duration::from_millis(delay_ms)).await,
@@ -360,10 +360,13 @@ fn request_text(url: &str, body: &str) -> Result<HttpResponse, String> {
         .body(body.to_string())
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
-    http_client::text_response(response)
+    let response = http_client::text_response(response)?;
+    crate::pacing::observe(crate::pacing::Lane::StationBoard, response.signal());
+    Ok(response)
 }
 
 async fn request_text_async(url: &str, body: &str) -> Result<HttpResponse, String> {
+    crate::pacing::wait(crate::pacing::Lane::StationBoard).await;
     let response = http_client::shared_async()
         .post(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -381,7 +384,9 @@ async fn request_text_async(url: &str, body: &str) -> Result<HttpResponse, Strin
         .send()
         .await
         .map_err(|error| format!("请求失败：{error}"))?;
-    http_client::text_response_async(response).await
+    let response = http_client::text_response_async(response).await?;
+    crate::pacing::observe(crate::pacing::Lane::StationBoard, response.signal());
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -497,7 +502,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(attempts, 2);
-        assert_eq!(sleeps, vec![400, 70]);
+        assert_eq!(sleeps, vec![400]);
         assert_eq!(result.trains[0].code, "G9");
         fs::remove_dir_all(runtime).ok();
     }

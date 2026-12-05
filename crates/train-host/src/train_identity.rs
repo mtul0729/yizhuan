@@ -14,7 +14,6 @@ use crate::urlencode::component as encode_query;
 const SEARCH_URL: &str = "https://search.12306.cn/search/v1/train/search";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
-const PREFIX_SPACING_MS: u64 = 140;
 const PREFIX_LENGTHS: [usize; 3] = [2, 3, 4];
 
 /// 一次身份补全的结果，`queries` 是实际发出的前缀请求数。
@@ -41,7 +40,10 @@ pub fn fetch_train_numbers_with_usage(
     budget: usize,
     log: &mut dyn FnMut(&str),
 ) -> TrainNumberFetch {
-    let mut fetch = |url: &str| request_text(url);
+    let mut fetch = |url: &str| {
+        crate::pacing::wait_blocking(crate::pacing::Lane::TrainIdentity);
+        request_text(url)
+    };
     let mut sleep = |ms: u64| thread::sleep(Duration::from_millis(ms));
     fetch_train_numbers_with_usage_with(codes, travel_date, budget, log, &mut fetch, &mut sleep)
 }
@@ -103,7 +105,6 @@ fn fetch_train_numbers_with_usage_with(
                 query.found.len()
             ));
         }
-        sleep(PREFIX_SPACING_MS);
     }
     query.finish()
 }
@@ -232,7 +233,6 @@ fn get_text_with_retry(
 async fn get_text_with_retry_async(url: &str, log: &mut (dyn FnMut(&str) + Send)) -> String {
     let mut last_error = String::new();
     for attempt in 0..REQUEST_ATTEMPTS {
-        crate::pacing::wait(crate::pacing::Lane::TrainIdentity).await;
         match request_text_async(url).await {
             Ok(response) if !response.body.is_empty() => return response.body,
             Ok(_) => last_error.clear(),
@@ -255,17 +255,22 @@ fn request_text(url: &str) -> Result<HttpResponse, String> {
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
-    http_client::text_response(response)
+    let response = http_client::text_response(response)?;
+    crate::pacing::observe(crate::pacing::Lane::TrainIdentity, response.signal());
+    Ok(response)
 }
 
 async fn request_text_async(url: &str) -> Result<HttpResponse, String> {
+    crate::pacing::wait(crate::pacing::Lane::TrainIdentity).await;
     let response = http_client::shared_async()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .await
         .map_err(|error| format!("请求失败：{error}"))?;
-    http_client::text_response_async(response).await
+    let response = http_client::text_response_async(response).await?;
+    crate::pacing::observe(crate::pacing::Lane::TrainIdentity, response.signal());
+    Ok(response)
 }
 
 fn search_objects(text: &str) -> Vec<serde_json::Map<String, Value>> {

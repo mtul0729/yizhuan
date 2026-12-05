@@ -94,11 +94,13 @@ impl OnlineTransport for HttpTransport {
             .text()
             .await
             .map_err(|error| format!("读取 12306 响应失败：{error}"))?;
-        Ok(HttpResponse {
+        let response = HttpResponse {
             status,
             headers,
             body,
-        })
+        };
+        crate::pacing::observe(crate::pacing::Lane::Online, response.signal());
+        Ok(response)
     }
 }
 
