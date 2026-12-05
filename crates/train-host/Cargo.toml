@@ -19,6 +19,7 @@ sha2.workspace = true
 tokio.workspace = true
 train-core = { path = "../train-core" }
 form_urlencoded.workspace = true
+futures-util.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

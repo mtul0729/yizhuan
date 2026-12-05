@@ -16,6 +16,7 @@ use train_core::{
     SnapshotSyncReport, SnapshotWindow, StoppedVerifier, TransferTarget,
 };
 use train_host::search_discovery::{AsyncQueryDiscoveryPort, QueryDiscoveryPort};
+use train_host::search_run::{AsyncPendingVerifier, AsyncVerifierPort, VerificationProgress};
 use train_host::snapshots::open_snapshots_db;
 use train_service::{
     AppState, AsyncSnapshotSyncRunner, SearchPorts, SearchSettings, ServerOptions,
@@ -260,10 +261,60 @@ impl StoppedVerifier for FakeVerifier {
     }
 }
 
+struct FakeAsyncVerifier {
+    active: Arc<Mutex<HashSet<String>>>,
+}
+
+impl StoppedVerifier for FakeAsyncVerifier {
+    fn find_stopped(&mut self, codes: &[String], _service_date: &str) -> HashSet<String> {
+        let active = self.active.lock().unwrap();
+        codes
+            .iter()
+            .filter(|code| active.contains(*code))
+            .cloned()
+            .collect()
+    }
+
+    fn find_not_running(&mut self, _codes: &[String], _service_date: &str) -> HashSet<String> {
+        HashSet::new()
+    }
+
+    fn take_network_checks(&mut self) -> usize {
+        usize::from(!self.active.lock().unwrap().is_empty())
+    }
+}
+
+struct FakeAsyncPending {
+    stopped: HashSet<String>,
+    active: Arc<Mutex<HashSet<String>>>,
+    calls: Arc<AtomicUsize>,
+    done: bool,
+}
+
+#[async_trait]
+impl AsyncPendingVerifier for FakeAsyncPending {
+    async fn resolve_pending(&mut self) -> VerificationProgress {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.done {
+            return VerificationProgress::default();
+        }
+        self.done = true;
+        *self.active.lock().unwrap() = self.stopped.clone();
+        VerificationProgress {
+            checked: self.stopped.len(),
+            resolved: self.stopped.len(),
+            changed: !self.stopped.is_empty(),
+            stopped_limit_reached: false,
+        }
+    }
+}
+
 struct FakePorts {
     discovery_remaining: usize,
     discovery_calls: Arc<AtomicUsize>,
     stopped: HashSet<String>,
+    async_verify: bool,
+    async_calls: Arc<AtomicUsize>,
 }
 
 impl SearchPorts for FakePorts {
@@ -296,6 +347,24 @@ impl SearchPorts for FakePorts {
             stopped: self.stopped.clone(),
         }))
     }
+
+    fn verifier_async(&self) -> Option<AsyncVerifierPort> {
+        if !self.async_verify {
+            return None;
+        }
+        let active = Arc::new(Mutex::new(HashSet::new()));
+        Some(AsyncVerifierPort {
+            verifier: Box::new(FakeAsyncVerifier {
+                active: Arc::clone(&active),
+            }),
+            pending: Box::new(FakeAsyncPending {
+                stopped: self.stopped.clone(),
+                active,
+                calls: Arc::clone(&self.async_calls),
+                done: false,
+            }),
+        })
+    }
 }
 
 fn settings() -> SearchSettings {
@@ -325,12 +394,26 @@ fn build(
     remaining: usize,
     stopped: &[&str],
 ) -> (Arc<AppState>, TempTree, Arc<AtomicUsize>) {
+    let (state, temp, calls, _) = build_with_async(label, runner, remaining, stopped, false);
+    (state, temp, calls)
+}
+
+fn build_with_async(
+    label: &str,
+    runner: FakeRunner,
+    remaining: usize,
+    stopped: &[&str],
+    async_verify: bool,
+) -> (Arc<AppState>, TempTree, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let (options, temp) = options(label);
     let calls = Arc::new(AtomicUsize::new(0));
+    let async_calls = Arc::new(AtomicUsize::new(0));
     let ports = FakePorts {
         discovery_remaining: remaining,
         discovery_calls: calls.clone(),
         stopped: stopped.iter().map(|code| (*code).to_string()).collect(),
+        async_verify,
+        async_calls: Arc::clone(&async_calls),
     };
     let state = AppState::builder(options)
         .snapshot(Arc::new(runner))
@@ -338,7 +421,7 @@ fn build(
         .search_settings(settings())
         .build()
         .unwrap();
-    (Arc::new(state), temp, calls)
+    (Arc::new(state), temp, calls, async_calls)
 }
 
 async fn search(state: Arc<AppState>, travel_date: &str, result_limit: u32) -> serde_json::Value {
@@ -452,4 +535,30 @@ async fn network_verifier_removes_stopped_train() {
         "{body}"
     );
     assert_eq!(body["networkNotice"], "");
+}
+
+#[tokio::test]
+async fn async_verifier_is_awaited_and_reruns_search() {
+    let (runner, _) = FakeRunner::new(true, true, false);
+    let (state, _temp, _, async_calls) =
+        build_with_async("async-verifier", runner, 0, &["G25"], true);
+    seed_snapshot(&state, "2026-12-01");
+
+    let body = search(state, "2026-12-01", 1).await;
+    assert_eq!(async_calls.load(Ordering::SeqCst), 2);
+    let codes = body["journeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|journey| journey["legs"][0]["code"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(codes.len(), 1);
+    assert!(!codes.contains(&"G25"), "{body}");
+    assert!(
+        body["stats"]
+            .as_str()
+            .unwrap()
+            .contains("已按 12306 开行日历剔除停运/未确认车 1 趟"),
+        "{body}"
+    );
 }

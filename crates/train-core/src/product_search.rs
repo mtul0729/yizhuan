@@ -25,6 +25,9 @@ use crate::segment_split::SegmentSplitSearch;
 use crate::service_calendar::{base_code, schedule_key};
 use crate::types::{Journey, Timetable};
 
+/// 单次搜索累计剔除的停运车次上限；超过后停止继续联网核验，避免结果集异常时失控。
+pub const MAX_STOPPED_SCHEDULES: usize = 120;
+
 /// 搜索模式；默认与产品普通搜索一致。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SearchMode {
@@ -411,7 +414,7 @@ fn search_product_ids(
                 newly_found = true;
             }
         }
-        if !newly_found || stopped_schedules.len() > 120 {
+        if !newly_found || stopped_schedules.len() > MAX_STOPPED_SCHEDULES {
             break;
         }
     }

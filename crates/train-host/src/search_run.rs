@@ -124,6 +124,32 @@ pub trait SearchPorts: Send + Sync {
         None
     }
     fn verifier(&self) -> Option<Box<dyn StoppedVerifier + Send>>;
+    fn verifier_async(&self) -> Option<AsyncVerifierPort> {
+        None
+    }
+}
+
+/// 异步开行核验的进度；搜索轮次据此决定是否重跑。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VerificationProgress {
+    /// 本轮真正发往 12306 的车次数。
+    pub checked: usize,
+    /// 本轮从缓存或网络得到结果的车次数。
+    pub resolved: usize,
+    /// 是否出现了会影响候选集的停运/未确认状态。
+    pub changed: bool,
+    /// 停运车次是否已超过既有 120 条上限。
+    pub stopped_limit_reached: bool,
+}
+
+#[async_trait::async_trait]
+pub trait AsyncPendingVerifier: Send {
+    async fn resolve_pending(&mut self) -> VerificationProgress;
+}
+
+pub struct AsyncVerifierPort {
+    pub verifier: Box<dyn StoppedVerifier + Send>,
+    pub pending: Box<dyn AsyncPendingVerifier>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -572,7 +598,17 @@ where
     } else {
         None
     };
-    let mut verifier = request.ports.as_ref().and_then(|ports| ports.verifier());
+    let (mut verifier, mut pending_verifier) = match request
+        .ports
+        .as_ref()
+        .and_then(|ports| ports.verifier_async())
+    {
+        Some(port) => (Some(port.verifier), Some(port.pending)),
+        None => (
+            request.ports.as_ref().and_then(|ports| ports.verifier()),
+            None,
+        ),
+    };
     let direct_allowed = match (sync.as_ref(), service_date) {
         (Some(sync), Some(date)) if sync.status == SyncStatus::Failed => {
             match request.sync.as_ref() {
@@ -610,12 +646,13 @@ where
     }
 
     let search = Arc::new(Mutex::new(search));
-    let (mut data, mut outcome, prepared, verifier) = search_once(
+    let (mut data, mut outcome, prepared, verifier) = search_verified(
         &request,
         Arc::clone(&search),
         data,
         prepared,
         verifier.take(),
+        &mut pending_verifier,
         &from_name,
         &to_name,
         initial_from,
@@ -652,12 +689,13 @@ where
                     if transfer.changed {
                         match reload_async(&request).await {
                             Ok(next) => {
-                                let (next_data, next_outcome, _, _) = search_once(
+                                let (next_data, next_outcome, _, _) = search_verified(
                                     &request,
                                     Arc::clone(&search),
                                     next,
                                     prepared,
                                     verifier,
+                                    &mut pending_verifier,
                                     &from_name,
                                     &to_name,
                                     initial_from,
@@ -764,6 +802,79 @@ where
     })
     .await
     .map_err(anyhow::Error::msg)?
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn search_verified<D, O, S>(
+    request: &AsyncSearchRunRequest,
+    search: Arc<Mutex<S>>,
+    mut data: LoadedData,
+    mut prepared: O,
+    mut verifier: Option<Box<dyn StoppedVerifier + Send>>,
+    pending_verifier: &mut Option<Box<dyn AsyncPendingVerifier>>,
+    from_name: &str,
+    to_name: &str,
+    initial_from: Option<usize>,
+    initial_to: Option<usize>,
+) -> Result<(LoadedData, D, O, Option<Box<dyn StoppedVerifier + Send>>)>
+where
+    D: Send + 'static,
+    O: Send + 'static,
+    S: for<'a, 'b> FnMut(&'a Timetable, &mut O, &mut SearchRunContext<'a, 'b>) -> Result<D>
+        + Send
+        + 'static,
+{
+    const MAX_ONLINE_ATTEMPTS: usize = 16;
+
+    let mut attempts = 0usize;
+    let mut outcome;
+    loop {
+        let (next_data, next_outcome, next_prepared, next_verifier) = search_once(
+            request,
+            Arc::clone(&search),
+            data,
+            prepared,
+            verifier.take(),
+            from_name,
+            to_name,
+            initial_from,
+            initial_to,
+        )
+        .await?;
+        data = next_data;
+        outcome = next_outcome;
+        prepared = next_prepared;
+        verifier = next_verifier;
+
+        let Some(controller) = pending_verifier.as_deref_mut() else {
+            break;
+        };
+        let progress = controller.resolve_pending().await;
+        if progress.resolved == 0 || !progress.changed {
+            break;
+        }
+        attempts += 1;
+        if attempts >= MAX_ONLINE_ATTEMPTS || progress.stopped_limit_reached {
+            let (next_data, next_outcome, next_prepared, next_verifier) = search_once(
+                request,
+                Arc::clone(&search),
+                data,
+                prepared,
+                verifier.take(),
+                from_name,
+                to_name,
+                initial_from,
+                initial_to,
+            )
+            .await?;
+            data = next_data;
+            outcome = next_outcome;
+            prepared = next_prepared;
+            verifier = next_verifier;
+            break;
+        }
+    }
+    Ok((data, outcome, prepared, verifier))
 }
 
 #[cfg(test)]

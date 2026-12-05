@@ -84,9 +84,9 @@ pub use online::{
 };
 pub use platform::{PLATFORM_HEADER_LINES, parse_platform_dat};
 pub use product_search::{
-    MAX_CANDIDATE_NAMES, SearchExtras, SearchMode, SearchOutcome, StoppedVerifier,
-    apply_offline_cancellations, collect_journey_codes, collect_journey_codes_by_day,
-    filter_stopped, search_product, search_product_set,
+    MAX_CANDIDATE_NAMES, MAX_STOPPED_SCHEDULES, SearchExtras, SearchMode, SearchOutcome,
+    StoppedVerifier, apply_offline_cancellations, collect_journey_codes,
+    collect_journey_codes_by_day, filter_stopped, search_product, search_product_set,
 };
 pub use search::{
     OriginSearchTiming, SearchOptions, SearchResult, SearchSetExecution, SearchSetReport,

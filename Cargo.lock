@@ -2223,6 +2223,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "form_urlencoded",
+ "futures-util",
  "hex",
  "jiff",
  "percent-encoding",

@@ -7,7 +7,8 @@ use train_core::StoppedVerifier;
 use train_host::search_discovery::{
     AsyncQueryDiscovery, AsyncQueryDiscoveryPort, QueryDiscovery, QueryDiscoveryPort,
 };
-use train_host::service_status::{NetworkStoppedVerifier, ServiceStatusStore};
+use train_host::search_run::AsyncVerifierPort;
+use train_host::service_status::{NetworkStoppedVerifier, ServiceStatusStore, deferred_verifier};
 use train_host::snapshots::{SqliteIdentityStore, resolve_snapshot_db};
 
 pub use train_host::search_run::{
@@ -108,5 +109,22 @@ impl SearchPorts for LocalSearchPorts {
             None
         };
         Some(Box::new(NetworkStoppedVerifier::new(store, now_ms)))
+    }
+
+    fn verifier_async(&self) -> Option<AsyncVerifierPort> {
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        let db_path = resolve_snapshot_db(&self.data_dir, None);
+        let store: Option<Box<dyn ServiceStatusStore>> = if db_path.is_file() {
+            match SqliteIdentityStore::open(&db_path) {
+                Ok(store) => Some(Box::new(store)),
+                Err(error) => {
+                    eprintln!("逐车状态缓存不可用（不影响搜索）：{error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Some(deferred_verifier(store, Arc::clone(&self.bridge), now_ms))
     }
 }

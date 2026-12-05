@@ -1,20 +1,143 @@
 //! 12306 开行状态核验：网络访问留在 CLI 外壳，核心只接收 `RunStatus`。
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
+use async_trait::async_trait;
+use futures_util::{StreamExt, stream};
 use serde_json::Value;
 use train_core::service_calendar::base_code;
-use train_core::{RunStatus, ServiceStatusRecord, StoppedVerifier};
+use train_core::{MAX_STOPPED_SCHEDULES, RunStatus, ServiceStatusRecord, StoppedVerifier};
 
+use crate::blocking::{BlockingBridge, run as blocking_run};
 use crate::http_client;
+use crate::search_run::{AsyncPendingVerifier, AsyncVerifierPort, VerificationProgress};
 
 const DIAGRAM_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainDiagram";
 const REQUEST_TIMEOUT_MS: u64 = 3_000;
 const SERVICE_STATUS_TTL_MS: i64 = 10 * 60 * 1000;
 const SERVICE_STATUS_UNKNOWN_TTL_MS: i64 = 2 * 60 * 1000;
 type StatusCheck = dyn Fn(&str, &str) -> RunStatus + Send + Sync;
+type AsyncStatusCheck =
+    dyn Fn(String, String) -> Pin<Box<dyn Future<Output = RunStatus> + Send>> + Send + Sync;
+
+const STATUS_WORKERS: usize = 12;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PendingKind {
+    Stopped,
+    NotRunning,
+}
+
+struct PendingCheck {
+    kind: PendingKind,
+    service_date: String,
+    codes: Vec<String>,
+}
+
+#[derive(Default)]
+struct DeferredState {
+    known: HashMap<(String, String), RunStatus>,
+    pending: Vec<PendingCheck>,
+    pending_keys: HashSet<(String, String, PendingKind)>,
+    stopped_keys: HashSet<(String, String)>,
+    network_checks: usize,
+}
+
+/// 同步搜索使用的轻量核验器：只读内存状态，缺失车次登记给异步控制器。
+pub struct DeferredStoppedVerifier {
+    state: Arc<Mutex<DeferredState>>,
+}
+
+impl DeferredStoppedVerifier {
+    fn statuses(
+        &self,
+        codes: &[String],
+        service_date: &str,
+        kind: PendingKind,
+    ) -> HashMap<String, RunStatus> {
+        let unique = unique_codes(codes);
+        let mut state = self.state.lock().expect("开行核验状态锁已中毒");
+        let mut found = HashMap::new();
+        let mut missing = Vec::new();
+        for code in unique {
+            let key = (service_date.to_string(), code.clone());
+            if let Some(status) = state.known.get(&key).copied() {
+                found.insert(code, status);
+                continue;
+            }
+            let pending_key = (service_date.to_string(), code.clone(), kind);
+            if state.pending_keys.insert(pending_key) {
+                missing.push(code);
+            }
+        }
+        if !missing.is_empty() {
+            state.pending.push(PendingCheck {
+                kind,
+                service_date: service_date.to_string(),
+                codes: missing,
+            });
+        }
+        found
+    }
+
+    fn find(&self, codes: &[String], service_date: &str, kind: PendingKind) -> HashSet<String> {
+        self.statuses(codes, service_date, kind)
+            .into_iter()
+            .filter(|(_, status)| status_affects(kind, *status))
+            .map(|(code, _)| code)
+            .collect()
+    }
+}
+
+/// 把轮次之间发现的待核验车次发往 12306；SQLite 读写整体走阻塞桥。
+pub struct DeferredStatusController {
+    state: Arc<Mutex<DeferredState>>,
+    store: Option<Box<dyn ServiceStatusStore>>,
+    bridge: Arc<dyn BlockingBridge>,
+    now_ms: i64,
+    check: Box<AsyncStatusCheck>,
+}
+
+/// 构造配套的同步核验器与异步控制器；两者共享同一份已知状态。
+pub fn deferred_verifier(
+    store: Option<Box<dyn ServiceStatusStore>>,
+    bridge: Arc<dyn BlockingBridge>,
+    now_ms: i64,
+) -> AsyncVerifierPort {
+    deferred_verifier_with(
+        store,
+        bridge,
+        now_ms,
+        Box::new(|code, service_date| {
+            Box::pin(async move { check_train_running_async(&code, &service_date).await })
+        }),
+    )
+}
+
+fn deferred_verifier_with(
+    store: Option<Box<dyn ServiceStatusStore>>,
+    bridge: Arc<dyn BlockingBridge>,
+    now_ms: i64,
+    check: Box<AsyncStatusCheck>,
+) -> AsyncVerifierPort {
+    let state = Arc::new(Mutex::new(DeferredState::default()));
+    AsyncVerifierPort {
+        verifier: Box::new(DeferredStoppedVerifier {
+            state: Arc::clone(&state),
+        }),
+        pending: Box::new(DeferredStatusController {
+            state,
+            store,
+            bridge,
+            now_ms,
+            check,
+        }),
+    }
+}
 
 /// 逐车状态的持久化能力；SQLite 实现由 `SqliteIdentityStore` 提供。
 pub trait ServiceStatusStore: Send {
@@ -189,6 +312,21 @@ impl StoppedVerifier for NetworkStoppedVerifier {
     }
 }
 
+impl StoppedVerifier for DeferredStoppedVerifier {
+    fn find_stopped(&mut self, codes: &[String], service_date: &str) -> HashSet<String> {
+        self.find(codes, service_date, PendingKind::Stopped)
+    }
+
+    fn find_not_running(&mut self, codes: &[String], service_date: &str) -> HashSet<String> {
+        self.find(codes, service_date, PendingKind::NotRunning)
+    }
+
+    fn take_network_checks(&mut self) -> usize {
+        let mut state = self.state.lock().expect("开行核验状态锁已中毒");
+        std::mem::take(&mut state.network_checks)
+    }
+}
+
 fn unique_codes(codes: &[String]) -> Vec<String> {
     let mut unique = Vec::new();
     let mut seen = HashSet::new();
@@ -199,6 +337,131 @@ fn unique_codes(codes: &[String]) -> Vec<String> {
         }
     }
     unique
+}
+
+fn status_affects(kind: PendingKind, status: RunStatus) -> bool {
+    match kind {
+        PendingKind::Stopped => status == RunStatus::Stopped,
+        PendingKind::NotRunning => status != RunStatus::Running,
+    }
+}
+
+#[async_trait]
+impl AsyncPendingVerifier for DeferredStatusController {
+    async fn resolve_pending(&mut self) -> VerificationProgress {
+        let pending = {
+            let mut state = self.state.lock().expect("开行核验状态锁已中毒");
+            let pending = std::mem::take(&mut state.pending);
+            state.pending_keys.clear();
+            pending
+        };
+        let mut progress = VerificationProgress::default();
+        for check in pending {
+            let mut group_checked = 0usize;
+            let codes = unique_codes(&check.codes);
+            if codes.is_empty() {
+                continue;
+            }
+            let mut store = self.store.take();
+            let query_codes = codes.clone();
+            let query_date = check.service_date.clone();
+            let bridge = Arc::clone(&self.bridge);
+            let read = blocking_run(bridge.as_ref(), move || {
+                let stored = store
+                    .as_mut()
+                    .map(|store| {
+                        store
+                            .read_many(&query_codes, &query_date)
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default();
+                (store, stored)
+            })
+            .await;
+            let (returned, stored) = match read {
+                Ok(result) => result,
+                Err(error) => {
+                    eprintln!("读取开行状态缓存失败（继续搜索）：{error}");
+                    return progress;
+                }
+            };
+            self.store = returned;
+
+            let mut resolved = HashMap::new();
+            let mut to_check = Vec::new();
+            for code in codes {
+                if let Some(record) = stored
+                    .get(&code)
+                    .filter(|record| record.source == "12306" && is_fresh(record, self.now_ms))
+                {
+                    resolved.insert(code, record.status);
+                } else {
+                    to_check.push(code);
+                }
+            }
+            if !to_check.is_empty() {
+                let checked =
+                    check_many_async(&to_check, &check.service_date, self.check.as_ref()).await;
+                group_checked = checked.len();
+                progress.checked += group_checked;
+                let mut writes = Vec::with_capacity(to_check.len());
+                for (code, status) in to_check.into_iter().zip(checked) {
+                    let previous = stored.get(&code);
+                    let attempts = if status == RunStatus::Unknown {
+                        Some(previous.and_then(|record| record.attempts).unwrap_or(0) + 1)
+                    } else {
+                        Some(0)
+                    };
+                    writes.push(ServiceStatusRecord {
+                        train_code: code.clone(),
+                        service_date: check.service_date.clone(),
+                        status,
+                        checked_at: self.now_ms,
+                        source: "12306".to_string(),
+                        source_priority: None,
+                        snapshot_revision: None,
+                        train_no: previous.and_then(|record| record.train_no.clone()),
+                        attempts,
+                        last_attempt_at: Some(self.now_ms),
+                    });
+                    resolved.insert(code, status);
+                }
+                let mut store = self.store.take();
+                let bridge = Arc::clone(&self.bridge);
+                let written = blocking_run(bridge.as_ref(), move || {
+                    if let Some(store) = store.as_mut() {
+                        let _ = store.write_many(&writes);
+                    }
+                    store
+                })
+                .await;
+                match written {
+                    Ok(returned) => self.store = returned,
+                    Err(error) => {
+                        eprintln!("写入开行状态缓存失败（继续搜索）：{error}");
+                        return progress;
+                    }
+                }
+            }
+
+            progress.resolved += resolved.len();
+            let mut state = self.state.lock().expect("开行核验状态锁已中毒");
+            state.network_checks += group_checked;
+            for (code, status) in resolved {
+                if status_affects(check.kind, status) {
+                    progress.changed = true;
+                    state
+                        .stopped_keys
+                        .insert((check.service_date.clone(), code.clone()));
+                }
+                state
+                    .known
+                    .insert((check.service_date.clone(), code), status);
+            }
+            progress.stopped_limit_reached = state.stopped_keys.len() > MAX_STOPPED_SCHEDULES;
+        }
+        progress
+    }
 }
 
 fn is_fresh(record: &ServiceStatusRecord, now_ms: i64) -> bool {
@@ -248,6 +511,28 @@ fn check_many(
     batches.into_iter().flatten().collect()
 }
 
+async fn check_many_async(
+    codes: &[String],
+    service_date: &str,
+    check: &AsyncStatusCheck,
+) -> Vec<RunStatus> {
+    if codes.is_empty() {
+        return Vec::new();
+    }
+    let service_date = service_date.to_string();
+    let mut results = vec![RunStatus::Unknown; codes.len()];
+    let mut checks = stream::iter(codes.iter().cloned().enumerate())
+        .map(|(index, code)| {
+            let future = check(code, service_date.clone());
+            async move { (index, future.await) }
+        })
+        .buffer_unordered(STATUS_WORKERS);
+    while let Some((index, status)) = checks.next().await {
+        results[index] = status;
+    }
+    results
+}
+
 fn check_train_running_with(
     code: &str,
     service_date: &str,
@@ -260,6 +545,19 @@ fn check_train_running_with(
     }
     let body = format!("trainCode={code}&queryDate={day}");
     let Ok(text) = post(DIAGRAM_URL, &body) else {
+        return RunStatus::Unknown;
+    };
+    parse_running_status(&text, &day)
+}
+
+async fn check_train_running_async(code: &str, service_date: &str) -> RunStatus {
+    let code = base_code(code);
+    let day = service_date.trim().replace('-', "");
+    if code.is_empty() || day.len() != 8 || !day.chars().all(|ch| ch.is_ascii_digit()) {
+        return RunStatus::Unknown;
+    }
+    let body = format!("trainCode={code}&queryDate={day}");
+    let Ok(text) = request_text_async(DIAGRAM_URL, &body).await else {
         return RunStatus::Unknown;
     };
     parse_running_status(&text, &day)
@@ -367,6 +665,31 @@ fn request_text(url: &str, body: &str) -> Result<String, String> {
         .map_err(|error| format!("请求失败：{error}"))?;
     response
         .text()
+        .map(|text| text.trim_start_matches('\u{feff}').to_string())
+        .map_err(|error| format!("读取响应失败：{error}"))
+}
+
+async fn request_text_async(url: &str, body: &str) -> Result<String, String> {
+    let response = http_client::shared_async()
+        .post(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded; charset=UTF-8",
+        )
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
+        )
+        .header("Referer", "https://www.12306.cn/")
+        .header("Accept", "application/json, text/plain, */*")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|error| format!("请求失败：{error}"))?;
+    response
+        .text()
+        .await
         .map(|text| text.trim_start_matches('\u{feff}').to_string())
         .map_err(|error| format!("读取响应失败：{error}"))
 }
@@ -683,5 +1006,121 @@ mod tests {
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].attempts, Some(3));
         assert_eq!(writes[0].last_attempt_at, Some(now));
+    }
+
+    #[tokio::test]
+    async fn deferred_verifier_reuses_fresh_cache_without_network() {
+        let now = 1_000_000_000_000;
+        let mut store = FakeStore::default();
+        store.records.insert(
+            "G1".to_string(),
+            status_record("G1", RunStatus::Stopped, now - 60_000, now - 60_000),
+        );
+        let mut port = deferred_verifier_with(
+            Some(Box::new(store)),
+            Arc::new(crate::blocking::TokioBlockingBridge),
+            now,
+            Box::new(|_, _| -> Pin<Box<dyn Future<Output = RunStatus> + Send>> {
+                Box::pin(async { panic!("fresh status must not hit 12306") })
+            }),
+        );
+        assert!(
+            port.verifier
+                .find_stopped(&["G1".to_string()], "2026-12-01")
+                .is_empty()
+        );
+        let progress = port.pending.resolve_pending().await;
+        assert_eq!(progress.resolved, 1);
+        assert_eq!(progress.checked, 0);
+        assert!(progress.changed);
+        assert_eq!(
+            port.verifier
+                .find_stopped(&["G1".to_string()], "2026-12-01"),
+            HashSet::from(["G1".to_string()])
+        );
+        assert_eq!(port.verifier.take_network_checks(), 0);
+    }
+
+    #[tokio::test]
+    async fn deferred_verifier_awaits_network_and_writes_status() {
+        let now = 1_000_000_000_000;
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeStore {
+            writes: writes.clone(),
+            ..FakeStore::default()
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let checked = calls.clone();
+        let mut port = deferred_verifier_with(
+            Some(Box::new(store)),
+            Arc::new(crate::blocking::TokioBlockingBridge),
+            now,
+            Box::new(move |code, service_date| {
+                let checked = checked.clone();
+                Box::pin(async move {
+                    checked.fetch_add(1, Ordering::SeqCst);
+                    scripted_status(&code, &service_date)
+                })
+            }),
+        );
+        port.verifier
+            .find_stopped(&["G1".to_string()], "2026-12-01");
+        let progress = port.pending.resolve_pending().await;
+        assert_eq!(progress.checked, 1);
+        assert!(progress.changed);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            port.verifier
+                .find_stopped(&["G1".to_string()], "2026-12-01"),
+            HashSet::from(["G1".to_string()])
+        );
+        assert_eq!(port.verifier.take_network_checks(), 1);
+        let writes = writes.lock().unwrap();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].train_code, "G1");
+        assert_eq!(writes[0].status, RunStatus::Stopped);
+    }
+
+    #[tokio::test]
+    async fn deferred_verifier_treats_unknown_as_not_running() {
+        let now = 1_000_000_000_000;
+        let mut port = deferred_verifier_with(
+            None,
+            Arc::new(crate::blocking::TokioBlockingBridge),
+            now,
+            Box::new(|_, _| -> Pin<Box<dyn Future<Output = RunStatus> + Send>> {
+                Box::pin(async { RunStatus::Unknown })
+            }),
+        );
+        assert!(
+            port.verifier
+                .find_not_running(&["G1".to_string()], "2026-12-01")
+                .is_empty()
+        );
+        let progress = port.pending.resolve_pending().await;
+        assert_eq!(progress.checked, 1);
+        assert!(progress.changed);
+        assert_eq!(
+            port.verifier
+                .find_not_running(&["G1".to_string()], "2026-12-01"),
+            HashSet::from(["G1".to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn async_status_checks_keep_results_in_input_order() {
+        let codes: Vec<String> = (0..20).map(|index| format!("G{index}")).collect();
+        let results = check_many_async(&codes, "2026-12-01", &|code: String, _| {
+            Box::pin(async move {
+                if code == "G3" {
+                    RunStatus::Stopped
+                } else {
+                    RunStatus::Running
+                }
+            })
+        })
+        .await;
+        assert_eq!(results[3], RunStatus::Stopped);
+        assert_eq!(results[19], RunStatus::Running);
     }
 }
