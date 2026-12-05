@@ -328,7 +328,6 @@ export function resolveSearchOptions(
     true,
   );
   options.transferNote = request.transferStations.join('、');
-  options.bedRules = null;
   options.excludeNoHardSeat = request.excludeNoHardSeat;
   options.excludeAllSoftSleeper = request.excludeAllSoftSleeper;
   options.allowSameCityTransfer = request.allowSameCityTransfer;

@@ -1,4 +1,3 @@
-import type { SeatRules } from './seatRules';
 import type { JourneyView } from './journeyView';
 
 /** 同城接驳边的时间来源：本地核实表、12306 官方兜底、前缀距离估算。 */
@@ -83,7 +82,6 @@ export class SearchOptions {
   mustPassStations: number[] = [];
   transferNote: string = '';
   highSpeedTypes: Set<string> = new Set<string>(['X', 'G', 'D', 'C', 'S']);
-  bedRules: SeatRules | null = null;
   excludeNoHardSeat: boolean = false;
   excludeAllSoftSleeper: boolean = false;
   allowSameCityTransfer: boolean = true;
@@ -164,123 +162,6 @@ export class Journey {
   }
 }
 
-/**
- * 到达上限统一判定：planner、多换乘与 searchEngine 共用，避免各模式绕过。
- * - 未勾选"次日"：按到达钟点（%1440）比较，允许到达日为出发当天或次日（offset≤1）。
- * - 勾选"次日"：钟点须落在上限内，且到达日必须是次日（offset===1）。
- *   即"最晚次日 08:00 前"只保留次日凌晨 08:00 前到达的方案。
- */
-export function passArrivalAt(
-  arrAbs: number,
-  firstDepAbs: number,
-  opt: Pick<
-    SearchOptions,
-    'arriveEarliest' | 'arriveLatest' | 'arriveNextDay' | 'arriveSameDay'
-  >,
-): boolean {
-  const clock = ((arrAbs % 1440) + 1440) % 1440;
-  if (clock < opt.arriveEarliest || clock > opt.arriveLatest) return false;
-  const offset = Math.floor(arrAbs / 1440) - Math.floor(firstDepAbs / 1440);
-  if (opt.arriveNextDay) return offset === 1;
-  if (opt.arriveSameDay) return offset === 0;
-  return offset <= 1;
-}
-
-export function passArrivalLimit(j: Journey, opt: SearchOptions): boolean {
-  return passArrivalAt(j.arrival, j.firstDep, opt);
-}
-
-/** 是否启用了到达上限筛选（含次日勾选）。 */
-export function hasArrivalLimit(
-  opt: Pick<
-    SearchOptions,
-    'arriveNextDay' | 'arriveSameDay' | 'arriveLatest' | 'arriveEarliest'
-  >,
-): boolean {
-  return opt.arriveSameDay || opt.arriveNextDay ||
-    opt.arriveLatest < 1439 || opt.arriveEarliest > 0;
-}
-
-/** 出发时间窗统一判定：按首段出发钟点比较，planner 与 searchEngine 共用。 */
-export function passDepartureLimit(j: Journey, opt: SearchOptions): boolean {
-  const clock = ((j.firstDep % 1440) + 1440) % 1440;
-  return clock >= opt.departEarliest && clock <= opt.departLatest;
-}
-
-/** 与搜索模式无关的行程约束；三种模式的选项都满足这个形状。 */
-export interface JourneyConstraints {
-  restrictTransfers: boolean;
-  transferStations: Set<number>;
-  mustPassStations: number[];
-  bedRules: SeatRules | null;
-  excludeNoHardSeat: boolean;
-  excludeAllSoftSleeper: boolean;
-  maxArrivalDays: number;
-}
-
-/** 单趟车是否违反卧铺排除规则。 */
-export function passBedRuleForCode(
-  code: string,
-  opt: Pick<JourneyConstraints, 'bedRules' | 'excludeNoHardSeat' | 'excludeAllSoftSleeper'>,
-): boolean {
-  if (!opt.bedRules) return true;
-  if (opt.excludeNoHardSeat && opt.bedRules.isAllSleeper(code)) return false;
-  if (opt.excludeAllSoftSleeper && opt.bedRules.isSoftOnly(code)) return false;
-  return true;
-}
-
-/** 必经站：任一段到站或发站经过即可。 */
-export function passMustPassStations(j: Journey, opt: JourneyConstraints): boolean {
-  if (opt.mustPassStations.length === 0) return true;
-  const visited = new Set<number>();
-  for (let i = 0; i < j.sequence.length; i++) {
-    visited.add(j.sequence[i].fromStation);
-    visited.add(j.sequence[i].toStation);
-  }
-  for (let i = 0; i < opt.mustPassStations.length; i++) {
-    if (!visited.has(opt.mustPassStations[i])) return false;
-  }
-  return true;
-}
-
-/** 限定换乘站：首次上车不受限；之后上一段下车站或本站至少一个在集合内。 */
-export function passTransferStations(j: Journey, opt: JourneyConstraints): boolean {
-  if (!opt.restrictTransfers || opt.transferStations.size === 0) return true;
-  let previousAlight = -1;
-  let boarded = 0;
-  for (let i = 0; i < j.sequence.length; i++) {
-    const item = j.sequence[i];
-    if (!isLeg(item)) continue;
-    if (boarded > 0 &&
-      !opt.transferStations.has(previousAlight) &&
-      !opt.transferStations.has(item.fromStation)) return false;
-    boarded++;
-    previousAlight = item.toStation;
-  }
-  return true;
-}
-
-/** 卧铺规则：逐段检查车次。 */
-export function passBedRules(j: Journey, opt: JourneyConstraints): boolean {
-  for (let i = 0; i < j.legs.length; i++) {
-    if (!passBedRuleForCode(j.legs[i].code, opt)) return false;
-  }
-  return true;
-}
-
-/** 到达日上限：与 planner 一致，按绝对到达日索引比较。 */
-export function passMaxArrivalDays(j: Journey, opt: JourneyConstraints): boolean {
-  return Math.floor(j.arrival / 1440) <= opt.maxArrivalDays;
-}
-
-/** 多换乘 / 拆段共用的出口约束。时间窗与换乘次数仍由各入口单独处理。 */
-export function passJourneyConstraints(j: Journey, opt: JourneyConstraints): boolean {
-  return passMustPassStations(j, opt) &&
-    passTransferStations(j, opt) &&
-    passBedRules(j, opt) &&
-    passMaxArrivalDays(j, opt);
-}
-
 /** 屏蔽规则：车次字母 + 数字区间；Tail 仅多换乘搜索使用。 */
 export interface BanRule {
   type: string;
@@ -323,7 +204,6 @@ export class MultiOptions {
   restrictTransfers: boolean = false;
   transferStations: Set<number> = new Set<number>();
   mustPassStations: number[] = [];
-  bedRules: SeatRules | null = null;
   excludeNoHardSeat: boolean = false;
   excludeAllSoftSleeper: boolean = false;
 }
@@ -347,7 +227,6 @@ export class SplitOptions {
   restrictTransfers: boolean = false;
   transferStations: Set<number> = new Set<number>();
   mustPassStations: number[] = [];
-  bedRules: SeatRules | null = null;
   excludeNoHardSeat: boolean = false;
   excludeAllSoftSleeper: boolean = false;
   /** 基础搜索是否接受目的城市任一车站；替换子段不展开。 */

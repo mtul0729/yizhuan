@@ -109,7 +109,6 @@ export type {
   DerivedProvenanceRecord,
 } from './provenance';
 export { CityLinkBuilder } from './cityLink';
-export { SeatRules } from './seatRules';
 export { ManualStopStore } from './manualStops';
 export { PlatformStore } from './platform';
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { NodeBridge } from './nodeBridge';
 import {
   AppSettings, CityLinkBuilder, ManualStopStore, PlatformStore,
-  SeatRules, TimetableLoader,
+  TimetableLoader,
   formatDuration, formatHm, formatHmWithDay, parseHm, splitLines,
   isoDate, todayLocalIso,
 } from '../src/index';
@@ -51,21 +51,6 @@ describe('时间与文本工具（TextUtil 1:1）', () => {
     expect(Math.floor((ready - dep + 1439) / 1440)).toBe(1);
     expect(Math.floor((dep - dep + 1439) / 1440)).toBe(0);
     expect(Math.floor((2880 + 10 - dep + 1439) / 1440)).toBe(2);
-  });
-});
-
-describe('席别规则：黑名单 > 白名单 > 前缀', () => {
-  it('按文件解析并正确判定', async () => {
-    const bridge = new NodeBridge();
-    const rules = await SeatRules.load(bridge, dataDir);
-    expect(rules.allSleeperPrefixes).toEqual(['Z', 'Y', 'K3', 'K4', 'K5', 'K9']);
-    expect(rules.isAllSleeper('Z1')).toBe(true);      // 前缀
-    expect(rules.isAllSleeper('Z10')).toBe(false);    // 黑名单优先
-    expect(rules.isAllSleeper('K53')).toBe(true);     // 白名单优先
-    expect(rules.isAllSleeper('K2')).toBe(false);
-    expect(rules.isAllSleeper('Z10/G123')).toBe(false); // 去 / 后缀
-    expect(rules.isSoftOnly('Z1')).toBe(false);       // 全软卧名单默认空
-    expect(rules.loadError).toBe('');
   });
 });
 
@@ -182,7 +167,7 @@ describe('设置与历史上限', () => {
 describe('核心零平台依赖', () => {
   it('算法与数据层不直接引用 window/wx/electron/fs', () => {
     const algorithmFiles = [
-      'types.ts', 'text.ts', 'timetable.ts', 'cityLink.ts', 'seatRules.ts',
+      'types.ts', 'text.ts', 'timetable.ts', 'cityLink.ts',
       'manualStops.ts', 'platform.ts',
       'serviceCalendar.ts', 'luLuTong.ts',
     ];
