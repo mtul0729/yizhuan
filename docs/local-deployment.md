@@ -99,6 +99,24 @@ scripts\windows\start.ps1 -NoBrowser  # 不自动打开浏览器
 重新运行会复用 `data\`，不会覆盖手动修改。需要重置时先备份
 `%LOCALAPPDATA%\yizhuan\data`，再删除该目录并重新运行脚本。
 
+### Windows 安装包
+
+面向普通用户的 `yizhuan-<版本>-x64-setup.exe` 由 GitHub Actions 的
+`Windows Installer` workflow 构建，不要求本地安装编译工具。手动触发：
+
+```bash
+gh workflow run windows-installer.yml -f version=0.0.1
+```
+
+产物包含安装包、SHA-256 校验文件和安装说明。安装器使用 Inno Setup，
+`PrivilegesRequired=lowest`，默认装到
+`%LOCALAPPDATA%\Programs\Yizhuan`，不需要管理员权限，也不会修改 `PATH`。
+程序数据仍在 `%LOCALAPPDATA%\yizhuan\data`，卸载安装包不会删除该目录。
+
+安装包当前未做代码签名，Windows SmartScreen 会提示未知发布者；用户需点
+“更多信息”→“仍要运行”。如果以后购买代码签名证书，在 CI 里给安装包签名
+即可，不需要改安装脚本。
+
 ## 首次部署
 
 项目稳定前 unit 由项目仓自带，不写进 `sysadmin` 的 NixOS 配置；系统仓只在

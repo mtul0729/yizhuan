@@ -34,6 +34,14 @@ Pull Request、Wiki 或 Release。问题与合并请求请优先提交到 GitHub
 
 ## Windows 快速开始
 
+不想安装 Bun、Rust 和编译工具的话，直接到
+[GitHub Releases](https://github.com/mtul0729/yizhuan/releases) 下载
+`yizhuan-0.0.1-x64-setup.exe`。安装包按当前用户安装，不需要管理员权限；
+安装包没有代码签名，SmartScreen 提示“未知发布者”时点“更多信息”→“仍要运行”。
+安装完成后会启动驿转并打开 `http://127.0.0.1:8766/`。
+
+想从源码运行，或需要使用 `-Lan`、自定义端口等参数：
+
 面向不熟悉命令行的 Windows 用户：先安装 [PowerShell 7](https://aka.ms/powershell)
 （`winget install --id Microsoft.PowerShell -e`）、[Bun](https://bun.sh/docs/installation)、
 [Rust](https://rustup.rs/) 和 Visual Studio Build Tools（勾选“使用 C++ 的桌面开发”），

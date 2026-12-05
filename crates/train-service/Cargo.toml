@@ -11,6 +11,10 @@ path = "src/lib.rs"
 name = "yizhuan-server"
 path = "src/main.rs"
 
+[[bin]]
+name = "yizhuan-launcher"
+path = "src/bin/yizhuan-launcher.rs"
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true

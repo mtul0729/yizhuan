@@ -16,6 +16,7 @@ data/base/设置.ini
 # Build output
 result
 /target/
+artifacts/
 packages/android/.gradle/
 packages/android/build/
 packages/android/app/build/
