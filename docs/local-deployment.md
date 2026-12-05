@@ -38,8 +38,10 @@
 
 ## 目录布局
 
-Linux 默认状态目录是 `~/.local/state/train-transfer`；Windows 是
-`%LOCALAPPDATA%\train-transfer`，两者结构相同。需要整体挪动时设置
+Linux 默认状态目录是 `~/.local/state/yizhuan`；Windows 是
+`%LOCALAPPDATA%\yizhuan`，两者结构相同。服务启动时若发现旧版
+`train-transfer` 目录存在而新目录不存在，会在同一父目录内自动改名迁移；
+两个目录同时存在时以 `yizhuan` 为准，旧目录原样保留。需要整体挪动时设置
 `TRAIN_STATE_HOME`（状态根）或分别覆盖 `TRAIN_DATA_DIR` / `TRAIN_WWW_DIR`。
 
 | 路径 | 内容 |
@@ -73,7 +75,8 @@ PowerShell 7 时按提示安装后重试。
 
 脚本会依次：
 
-1. 在 `%LOCALAPPDATA%\train-transfer` 下创建 `data\`、`www\`、`cache\`；
+1. 在 `%LOCALAPPDATA%\yizhuan` 下创建 `data\`、`www\`、`cache\`，并把
+   旧的 `%LOCALAPPDATA%\train-transfer` 改名迁移过来；
 2. 首次运行时从 `data\base\` 复制种子文件，跳过 `snapshots.db*`；
 3. 缺少 `node_modules` 时执行 `bun install`；
 4. 用 `TRAIN_OUT_DIR` 把前端构建到 `www\`；
@@ -94,7 +97,7 @@ scripts\windows\start.ps1 -NoBrowser  # 不自动打开浏览器
 继承当前用户 ACL；不像 Unix 那样额外设置 `0600`。
 
 重新运行会复用 `data\`，不会覆盖手动修改。需要重置时先备份
-`%LOCALAPPDATA%\train-transfer\data`，再删除该目录并重新运行脚本。
+`%LOCALAPPDATA%\yizhuan\data`，再删除该目录并重新运行脚本。
 
 ## 首次部署
 
@@ -113,9 +116,9 @@ systemctl --user daemon-reload
 ```bash
 cd /path/to/train-transfer
 nix develop . -c bun install
-TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
-rsync -a --delete packages/ui-web/dist/ ~/.local/state/train-transfer/www/
+rsync -a --delete packages/ui-web/dist/ ~/.local/state/yizhuan/www/
 systemctl --user enable --now train-transfer-web.service
 ```
 
@@ -135,9 +138,9 @@ systemctl --user enable --now train-transfer-web.service
 
 ```bash
 cd /path/to/train-transfer
-TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
-rsync -a --delete packages/ui-web/dist/ ~/.local/state/train-transfer/www/
+rsync -a --delete packages/ui-web/dist/ ~/.local/state/yizhuan/www/
 ```
 
 临时验证新构建、不碰线上 `www/` 时，可以直接让 Rust 服务读 `dist/` 并换端口：
@@ -145,7 +148,7 @@ rsync -a --delete packages/ui-web/dist/ ~/.local/state/train-transfer/www/
 ```bash
 nix develop . -c cargo build --release -p train-service
 TRAIN_WWW_DIR=packages/ui-web/dist \
-TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
 TRAIN_WEB_PORT=8767 \
   target/release/train-transfer-server
 ```
@@ -232,7 +235,7 @@ bun run check:online-contract
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8766/
 curl -sS http://127.0.0.1:8766/api/meta | head
-ls -1 ~/.local/state/train-transfer/www | head
+ls -1 ~/.local/state/yizhuan/www | head
 systemctl --user status train-transfer-web.service
 ```
 
@@ -241,10 +244,15 @@ systemctl --user status train-transfer-web.service
 
 ## 回滚
 
+目录改名迁移只做同父目录 `rename`，不复制也不删除数据。需要退回旧目录时
+先停止服务，再执行 `mv ~/.local/state/yizhuan ~/.local/state/train-transfer`
+（Windows 对应 `%LOCALAPPDATA%` 下的同名目录）；下次启动会再次自动迁移到
+`yizhuan`。若两个目录同时存在，以 `yizhuan` 为准，旧目录不会自动删除。
+
 数据回滚（恢复快照，再手动重建发布）：
 
 ```bash
-state=~/.local/state/train-transfer
+state=~/.local/state/yizhuan
 ls -1 "$state/snapshots"
 rm -rf "$state/data"
 cp -a "$state/snapshots/<时间戳>" "$state/data"

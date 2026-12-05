@@ -1,7 +1,7 @@
 # 数据文件格式与校验
 
 仓库里的 `data/base/` 是冻结种子数据；部署时的可写副本在
-`~/.local/state/train-transfer/data`。网页构建会把数据复制到
+`~/.local/state/yizhuan/data`。网页构建会把数据复制到
 `packages/ui-web/dist/data/`，这个目录是产物，不要手改。
 
 ## 结论：`.txt` 可以继续用，但要分清两类文件
@@ -171,7 +171,7 @@ B 两站，取两站都出现的车次与快照对比；缺失车次逐趟拉停
 快照 revision、逐车状态或账本判断，也不能当成时刻表事实。
 
 规划候选池不放进 `snapshots.db`。它由 CLI 和 Web 共用，落在用户缓存目录的
-`~/.cache/train-transfer/planner/planner-cache.db`（可用
+`~/.cache/yizhuan/planner/planner-cache.db`（可用
 `TRAIN_PLANNER_CACHE_DB` 覆盖）。缓存作用域包含时刻表内容指纹、日期窗口、
 搜索参数、卧铺规则和算法版本；默认 TTL 7 天、最多 4000 行。轮次前沿单独存
 `planner_frontier_cache` 表，明文 TEXT 保存，默认 TTL 7 天、最多 24 份；键不含终点，
@@ -307,7 +307,7 @@ bun run cli data-check --data-dir data/base
 bun run cli data-check --data-dir data/base --write-manifest
 
 # 发布前严格模式：清单缺失或解析告警都返回非零
-bun run cli data-check --data-dir ~/.local/state/train-transfer/data --strict
+bun run cli data-check --data-dir ~/.local/state/yizhuan/data --strict
 
 # 更新流程会自动生成清单；apply 失败会回滚
 bun run cli update --apply

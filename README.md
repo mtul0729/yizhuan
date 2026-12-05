@@ -48,8 +48,9 @@ Windows PowerShell 5.1。
 
 首次运行会自动安装依赖、构建前端与 Rust 服务，并打开
 `http://127.0.0.1:8766/`。数据、站点和缓存放在
-`%LOCALAPPDATA%\train-transfer`（`data\`、`www\`、`cache\`）；再次运行会复用
-`data\`，不覆盖手动修改。要重置就先备份再删除该目录。手机访问用
+`%LOCALAPPDATA%\yizhuan`（`data\`、`www\`、`cache\`）；再次运行会复用
+`data\`，不覆盖手动修改。旧版本的 `%LOCALAPPDATA%\train-transfer` 会在
+首次启动时自动改名迁移到新目录。要重置就先备份再删除该目录。手机访问用
 `scripts\windows\start.ps1 -Lan`，并只在 Windows 防火墙中放行可信局域网。
 
 ## 功能
@@ -80,8 +81,8 @@ Windows PowerShell 5.1。
   Unix 下会话文件权限为 `0600`；Windows 下放在当前用户目录，继承用户 ACL。
 
 仓库内置数据是冻结种子，部署时的可写数据在
-`~/.local/state/train-transfer/data`（Windows 为
-`%LOCALAPPDATA%\train-transfer\data`）；需要时通过页面按钮或
+`~/.local/state/yizhuan/data`（Windows 为
+`%LOCALAPPDATA%\yizhuan\data`）；需要时通过页面按钮或
 `POST /api/update` 手动推进到路路通最新离线包。
 
 ## 结构
@@ -244,8 +245,8 @@ bun run cli update --apply  # 写入；自动快照，校验失败回滚
 
 1. `--data-dir <目录>`
 2. 环境变量 `TRAIN_DATA_DIR`
-3. 本机部署数据 `~/.local/state/train-transfer/data`（Windows 为
-   `%LOCALAPPDATA%\train-transfer\data`）
+3. 本机部署数据 `~/.local/state/yizhuan/data`（Windows 为
+   `%LOCALAPPDATA%\yizhuan\data`）
 4. 仓库冻结种子 `data/base`（可能不是最新）
 
 完整的 `search` 筛选、模式和输出选项见 `bun run cli help search`。
@@ -317,9 +318,9 @@ ln -sf "$PWD/systemd/user/train-transfer-web.service" ~/.config/systemd/user/
 systemctl --user daemon-reload
 
 nix develop . -c bun install
-TRAIN_DATA_DIR=~/.local/state/train-transfer/data \
+TRAIN_DATA_DIR=~/.local/state/yizhuan/data \
   nix develop . -c bun run build
-rsync -a --delete packages/ui-web/dist/ ~/.local/state/train-transfer/www/
+rsync -a --delete packages/ui-web/dist/ ~/.local/state/yizhuan/www/
 systemctl --user enable --now train-transfer-web.service
 ```
 
