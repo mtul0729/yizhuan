@@ -543,4 +543,23 @@ mod tests {
         assert!(!is_train_code("（G1）"));
         assert!(!is_train_code("车次：G1"));
     }
+
+    #[test]
+    fn rejects_placeholder_and_out_of_range_coordinates() {
+        assert!(!is_valid_coordinate(97.391_108_850_148_2, 37.321_127_677_461_4));
+        assert!(!is_valid_coordinate(0.0, 0.0));
+        assert!(!is_valid_coordinate(140.0, 40.0));
+        assert!(is_valid_coordinate(116.4, 39.9));
+
+        let mut data = Timetable::default();
+        data.parse_station_list("北京西\n合肥南\n上海虹桥\n");
+        data.parse_coordinates(
+            "北京西\t97.3911088501482,37.3211276774614\n\
+             合肥南\t0,0\n\
+             上海虹桥\t121.32,31.19\n",
+        );
+        assert!(!data.stations[data.index["北京西"]].has_coord);
+        assert!(!data.stations[data.index["合肥南"]].has_coord);
+        assert!(data.stations[data.index["上海虹桥"]].has_coord);
+    }
 }
