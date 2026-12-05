@@ -62,7 +62,11 @@ pub struct JourneyCityLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
 pub enum JourneyViewLine {
     Wait {
         minutes: i32,
@@ -71,9 +75,7 @@ pub enum JourneyViewLine {
     City(JourneyCityLine),
     Arrive {
         station: String,
-        #[serde(rename = "arriveMinutes")]
         arrive_minutes: i32,
-        #[serde(rename = "arriveText")]
         arrive_text: String,
     },
 }

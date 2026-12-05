@@ -284,10 +284,11 @@ fn count(value: i64) -> i64 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CachedCandidate {
     #[serde(default)]
     code: String,
-    #[serde(default, rename = "trainNo")]
+    #[serde(default)]
     train_no: String,
     #[serde(default)]
     from: String,
