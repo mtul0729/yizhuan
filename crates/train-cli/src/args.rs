@@ -5,13 +5,17 @@ use clap::{Args, Parser, Subcommand};
 use train_core::search::PRODUCT_ALLOWED_TYPES;
 use train_core::{is_iso_date, parse_hm};
 
-/// 列车中转查询的 Rust 命令行。当前先提供时刻表统计与直达查询。
+#[path = "args_query.rs"]
+mod query;
+#[path = "args_search.rs"]
+mod search_args;
+
+pub(crate) use query::{InfoArgs, StationsArgs, StopsArgs};
+pub(crate) use search_args::{ProfileArg, SearchArgs, SeparatedList};
+
+/// 列车中转查询的 Rust 命令行。
 #[derive(Debug, Parser)]
-#[command(
-    name = "yizhuan-rs",
-    version,
-    about = "驿转 CLI：列车中转查询 Rust 客户端（迁移中）"
-)]
+#[command(name = "yizhuan", version, about = "驿转 CLI：列车中转查询")]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Command,
@@ -19,6 +23,15 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// 按出发站和目的站查询中转方案
+    #[command(override_usage = "yizhuan search <出发站> <目的站> [选项]")]
+    Search(SearchArgs),
+    /// 按关键字搜索车站
+    Stations(StationsArgs),
+    /// 显示数据目录、版本与数据规模
+    Info(InfoArgs),
+    /// 显示某车次的停靠站
+    Stops(StopsArgs),
     /// 查看时刻表载入统计
     Stats(StatsArgs),
     /// 只查询直达车次，不展开换乘

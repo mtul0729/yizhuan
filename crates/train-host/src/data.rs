@@ -212,37 +212,58 @@ pub fn repo_seed_data_dir() -> PathBuf {
 
 /// 只读命令的数据目录：显式参数 → 环境变量 → 本机部署数据 → 仓库种子数据。
 pub fn resolve_read_data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
+    resolve_read_data_dir_with_source(explicit).map(|(dir, _)| dir)
+}
+
+/// 只读命令的数据目录与来源标签；JSON 输出需要同时展示两者。
+pub fn resolve_read_data_dir_with_source(
+    explicit: Option<&Path>,
+) -> Result<(PathBuf, &'static str)> {
     if let Some(dir) = explicit {
-        let dir = dir.to_path_buf();
+        let dir = absolute_path(dir);
         if !data_dir_usable(&dir) {
             bail!("数据目录 {} 缺少 {}", dir.display(), TIMETABLE_FILE);
         }
-        return Ok(dir);
+        return Ok((dir, "--data-dir"));
     }
 
     if let Some(env) = std::env::var_os("TRAIN_DATA_DIR") {
         let text = env.to_string_lossy();
         let text = text.trim();
         if !text.is_empty() {
-            let dir = PathBuf::from(text);
+            let dir = absolute_path(Path::new(text));
             if !data_dir_usable(&dir) {
                 bail!("TRAIN_DATA_DIR={} 缺少 {}", dir.display(), TIMETABLE_FILE);
             }
-            return Ok(dir);
+            return Ok((dir, "TRAIN_DATA_DIR"));
         }
     }
 
     let state_dir = state_data_dir();
     if data_dir_usable(&state_dir) {
-        return Ok(state_dir);
+        return Ok((state_dir, "本机部署数据"));
     }
 
     let repo_dir = repo_seed_data_dir();
     if data_dir_usable(&repo_dir) {
-        return Ok(repo_dir);
+        return Ok((
+            repo_dir,
+            "仓库种子数据（可能不是最新；运行 bun run update:data 更新）",
+        ));
     }
 
     bail!("找不到时刻表数据。用 --data-dir 指定目录，或先在仓库根目录运行 bun run update:data。")
+}
+
+/// 把相对路径按当前工作目录展开，保证 JSON 里的 `dataDir` 与本机一致。
+pub fn absolute_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    match std::env::current_dir() {
+        Ok(cwd) => cwd.join(path),
+        Err(_) => path.to_path_buf(),
+    }
 }
 
 /// 可写数据目录：显式参数 → 环境变量 → 本机 state；不回退到仓库种子。

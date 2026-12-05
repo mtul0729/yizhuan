@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** 列车中转查询命令行：一次调用完成一次查询，适合脚本与定时任务。 */
+/** 列车中转查询命令行：查询命令交给 Rust 二进制，TS 负责数据管理命令。 */
 import {
   UsageError,
   has,
@@ -13,21 +13,21 @@ import {
 } from './dataCommands';
 import { printHelp } from './help';
 import { runOnline } from './onlineCommand';
-import {
-  runHubs,
-  runInfo,
-  runStations,
-  runStops,
-} from './queryCommands';
-import { runSearch } from './searchCommand';
+import { runHubs } from './queryCommands';
+import { RUST_COMMANDS, runRust } from './rustProxy';
 import { runSnapshots } from './snapshots';
 
 async function run(argv: string[]): Promise<void> {
-  const args = parseArgv(argv);
-  if (has(args, 'version')) {
+  if (versionRequested(argv)) {
     process.stdout.write(VERSION + '\n');
     return;
   }
+  const command = firstPositional(argv);
+  if (command && RUST_COMMANDS.has(command)) {
+    process.exitCode = runRust(argv);
+    return;
+  }
+  const args = parseArgv(argv);
   if (args.command === 'help') {
     printHelp(args.positionals[0]);
     return;
@@ -42,18 +42,6 @@ async function run(argv: string[]): Promise<void> {
   }
 
   switch (args.command) {
-    case 'search':
-      await runSearch(args);
-      return;
-    case 'stations':
-      await runStations(args);
-      return;
-    case 'info':
-      await runInfo(args);
-      return;
-    case 'stops':
-      await runStops(args);
-      return;
     case 'hubs':
       await runHubs(args);
       return;
@@ -75,6 +63,18 @@ async function run(argv: string[]): Promise<void> {
     default:
       throw new UsageError('未知命令：' + args.command + '。运行 yizhuan --help 查看用法。');
   }
+}
+
+function firstPositional(argv: string[]): string | undefined {
+  return argv.find((arg) => !arg.startsWith('-'));
+}
+
+function versionRequested(argv: string[]): boolean {
+  for (const arg of argv) {
+    if (arg === '--') return false;
+    if (arg === '--version' || arg === '-V') return true;
+  }
+  return false;
 }
 
 const wantsJson = process.argv.includes('--json');

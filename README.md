@@ -95,7 +95,7 @@ Windows PowerShell 5.1。
 
 ## 结构
 
-- `packages/core/`：TypeScript 共享搜索 / 数据层，供 TS CLI 与测试使用。
+- `packages/core/`：TypeScript 共享数据层与兼容搜索实现，供数据管理命令和测试使用。
 - `crates/train-core/`：Rust 领域核心，搜索、快照窗口与在线数据解析。
 - `crates/train-host/`：平台适配：本地数据、SQLite 快照、12306 与路路通。
 - `crates/train-service/`：Axum HTTP 服务与静态站点，生产入口。
@@ -105,7 +105,7 @@ Windows PowerShell 5.1。
   Tailwind。
 - `packages/ui-web/web/`：页面入口、视图、对话和状态；只通过 `web/api/client.ts`
   访问 `/api/*`。
-- `packages/core/src/server/searchRun.ts`：TS CLI 使用的查询级执行器。
+- `packages/core/src/server/searchRun.ts`：TypeScript 侧的查询级执行器，保留给兼容测试。
 - `packages/ui-web/server/online/`：12306 只读在线增强；接口常量、样本契约、
   超时 / 缓存 / 限流集中维护。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
@@ -167,8 +167,11 @@ nix develop .#android     # Android SDK/JDK 开发环境
 
 ## 命令行
 
-CLI 直接复用 `packages/core` 的搜索引擎，不经过 Web 服务，适合脚本和手动调用。
-入口是 `packages/cli/src/main.ts`，通过 `bun run cli` 调用：
+CLI 的查询命令（`search`、`stations`、`info`、`stops`）由 Rust 二进制
+`yizhuan-rs` 执行，不经过 Web 服务，适合脚本和手动调用。`bun run cli` 是薄包装：
+参数会原样转交给 Rust，数据管理命令仍由 TypeScript 实现。包装器按
+`YIZHUAN_RS_BIN` → `target/release` → `target/debug` → `PATH` 查找二进制，
+找不到时自动运行 `cargo build -p train-cli`。
 
 ```bash
 bun run cli info
@@ -199,7 +202,7 @@ bun run cli data-check --data-dir data/base
 bun run cli online G531 --date 2026-12-05 \
   --from 北京南 --to 上海虹桥
 
-bun run build:cli   # 打成单文件可执行程序 packages/cli/dist/yizhuan
+bun run build:cli   # 构建 Rust CLI：target/release/yizhuan-rs
 ```
 
 `search` 默认联网核验 12306 停运车次；不可用或离线场景用 `--no-verify` 跳过核验。

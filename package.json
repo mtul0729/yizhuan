@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "cli": "bun packages/cli/src/main.ts",
-    "build:cli": "bun build packages/cli/src/main.ts --compile --outfile packages/cli/dist/yizhuan",
+    "build:cli": "cargo build --release -p train-cli",
     "dev": "bun packages/ui-web/scripts/dev.ts",
     "build": "bun packages/ui-web/scripts/build.ts",
     "serve": "cargo run --release -p train-service",

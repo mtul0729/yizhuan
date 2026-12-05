@@ -79,6 +79,7 @@ pub enum SyncStatus {
 pub struct SyncOutcome {
     pub status: SyncStatus,
     pub notice: String,
+    pub report: Option<SnapshotSyncReport>,
 }
 
 impl SyncOutcome {
@@ -86,6 +87,7 @@ impl SyncOutcome {
         Self {
             status: SyncStatus::Noop,
             notice: String::new(),
+            report: None,
         }
     }
 }
@@ -142,6 +144,7 @@ pub struct SearchRunResult<D> {
     pub from_name: String,
     pub to_name: String,
     pub discovery_notice: String,
+    pub sync: SyncOutcome,
 }
 
 /// 执行一次完整搜索。`prepare` 在首次补全前基于初始数据构造引擎参数；
@@ -252,7 +255,7 @@ where
     )?;
 
     let mut outcome = run.outcome;
-    if let Some(sync) = sync_outcome {
+    if let Some(sync) = &sync_outcome {
         outcome.merge_stale_notice(&sync.notice);
     }
     Ok(SearchRunResult {
@@ -261,6 +264,7 @@ where
         from_name,
         to_name,
         discovery_notice: discovery_notice(run.pending as i64),
+        sync: sync_outcome.unwrap_or_else(SyncOutcome::noop),
     })
 }
 
@@ -281,6 +285,7 @@ pub fn prepare_snapshot(
         return SyncOutcome {
             status: SyncStatus::Fresh,
             notice: String::new(),
+            report: None,
         };
     }
     if let Some(failed_at) = failures.lock().unwrap().get(service_date).copied()
@@ -295,11 +300,12 @@ pub fn prepare_snapshot(
         now_ms,
     };
     match runner.sync(&request) {
-        Ok(_) if runner.has(service_date) => {
+        Ok(report) if runner.has(service_date) => {
             failures.lock().unwrap().remove(service_date);
             SyncOutcome {
                 status: SyncStatus::Synced,
                 notice: String::new(),
+                report: Some(report),
             }
         }
         Ok(_) => {
@@ -324,6 +330,7 @@ fn failed_outcome(service_date: &str) -> SyncOutcome {
     SyncOutcome {
         status: SyncStatus::Failed,
         notice: format!("自动补全 {service_date} 的时刻表未成功。"),
+        report: None,
     }
 }
 
