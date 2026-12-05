@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { addDaysIso } from '../shared/dates';
 import { parseManualClock } from '../shared/manualStops';
+import { AppSettings } from '../shared/settings';
 import {
   formatDuration,
   isoDate,
@@ -39,5 +40,22 @@ describe('UI 共享文本工具', () => {
     expect(parseManualClock('+1 23:59')).toEqual({ ok: true, clock: 1439, day: 1 });
     expect(parseManualClock('24:00')).toEqual({ ok: false, clock: -1, day: -1 });
     expect(parseManualClock('bad')).toEqual({ ok: false, clock: -1, day: -1 });
+  });
+
+  it('设置 INI 往返保留布尔、数字与历史', () => {
+    const settings = new AppSettings();
+    settings.fromStation = '北京南';
+    settings.maxTransfers = 2;
+    settings.arriveNextDay = true;
+    settings.anyTime = true;
+    settings.banned = 'G1\nG2';
+    settings.fromHistory = ['北京南', '上海虹桥'];
+    const parsed = AppSettings.fromText(settings.toText());
+    expect(parsed.fromStation).toBe('北京南');
+    expect(parsed.maxTransfers).toBe(2);
+    expect(parsed.arriveNextDay).toBe(true);
+    expect(parsed.anyTime).toBe(true);
+    expect(parsed.banned).toBe('G1\nG2');
+    expect(parsed.fromHistory).toEqual(['北京南', '上海虹桥']);
   });
 });

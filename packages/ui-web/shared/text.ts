@@ -1,5 +1,29 @@
 /** UI 与在线增强共用的纯文本工具；不依赖 DOM、文件或网络。 */
 
+/** 把文本按行切开，兼容 UTF-8 BOM / CRLF / LF / CR。 */
+export function splitLines(text: string): string[] {
+  if (!text) return [];
+  let s = text;
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
+  s = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  return s.split('\n');
+}
+
+/** 把若干行写成 CRLF 结尾的文本。 */
+export function joinLines(lines: string[]): string {
+  let out = '';
+  for (let i = 0; i < lines.length; i++) out += lines[i] + '\r\n';
+  return out;
+}
+
+/** 拼接数据目录与文件名；不引用 node:path。 */
+export function joinPath(dir: string, name: string): string {
+  const d = (dir || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const n = (name || '').replace(/\\/g, '/');
+  if (/^[A-Za-z]:\//.test(n) || n.charAt(0) === '/') return n;
+  return d ? d + '/' + n : n;
+}
+
 /** "HH:mm" → 当日分钟数；非法返回 -1。 */
 export function parseHm(value: string): number {
   if (!value) return -1;
