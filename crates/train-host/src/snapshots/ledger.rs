@@ -18,7 +18,7 @@ use super::identity::{reenrich_stored_snapshot_on, write_identities_on, write_st
 use super::shared::{
     JOB_KIND, fail_job_on, finish_job_on, get_job_on, iso_at, list_days_on, list_jobs_on,
     load_station_codes_on, load_train_nos_on, map_day, map_job, merge_overrides_on,
-    rebuild_station_index_on, save_day_on, snapshot_meta_on,
+    rebuild_schedules_on, rebuild_station_index_on, save_day_on, snapshot_meta_on,
 };
 
 /// 逐车开行状态的保留期：只清理 7 天前核验过的行。
@@ -504,13 +504,16 @@ impl SqliteSnapshotLedger {
                 )?;
                 meta = snapshot_meta_on(&transaction, &service_date)?;
                 let revision = meta.as_ref().map_or(0, |meta| meta.revision);
-                rebuild_station_index_on(
+                rebuild_schedules_on(
                     &transaction,
                     &service_date,
-                    revision,
                     &text,
                     &station_codes,
+                    &draft.data_version,
+                    &draft.source,
+                    revision,
                 )?;
+                rebuild_station_index_on(&transaction, &service_date, revision, &station_codes)?;
             }
             meta = snapshot_meta_on(&transaction, &service_date)?;
         }
@@ -756,23 +759,40 @@ impl TrainStopStore for SqliteSnapshotLedger {
                 .map_err(|error| format!("更新车次覆盖失败：{error}"))?;
         }
 
-        if record.rebuild_index {
-            let snapshot = transaction
-                .query_row(
-                    "SELECT revision, text FROM dated_snapshot WHERE service_date = ?1",
-                    params![record.service_date],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )
-                .optional()
-                .map_err(|error| format!("读取快照元数据失败：{error}"))?;
-            if let Some((snapshot_revision, snapshot_text)) = snapshot {
-                let station_codes =
-                    load_station_codes_on(&transaction).map_err(|error| error.to_string())?;
+        let snapshot = transaction
+            .query_row(
+                "SELECT revision, text, data_version, source FROM dated_snapshot
+                 WHERE service_date = ?1",
+                params![record.service_date],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| format!("读取快照元数据失败：{error}"))?;
+        if let Some((snapshot_revision, snapshot_text, data_version, snapshot_source)) = snapshot {
+            let station_codes =
+                load_station_codes_on(&transaction).map_err(|error| error.to_string())?;
+            rebuild_schedules_on(
+                &transaction,
+                record.service_date,
+                &snapshot_text,
+                &station_codes,
+                &data_version,
+                &snapshot_source,
+                snapshot_revision,
+            )
+            .map_err(|error| error.to_string())?;
+            if record.rebuild_index {
                 rebuild_station_index_on(
                     &transaction,
                     record.service_date,
                     snapshot_revision,
-                    &snapshot_text,
                     &station_codes,
                 )
                 .map_err(|error| error.to_string())?;
@@ -794,16 +814,34 @@ impl TrainStopStore for SqliteSnapshotLedger {
             .map_err(|error| format!("开始索引事务失败：{error}"))?;
         let snapshot = transaction
             .query_row(
-                "SELECT revision, text FROM dated_snapshot WHERE service_date = ?1",
+                "SELECT revision, text, data_version, source FROM dated_snapshot
+                 WHERE service_date = ?1",
                 params![service_date],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|error| format!("读取快照元数据失败：{error}"))?;
-        if let Some((revision, text)) = snapshot {
+        if let Some((revision, text, data_version, source)) = snapshot {
             let station_codes =
                 load_station_codes_on(&transaction).map_err(|error| error.to_string())?;
-            rebuild_station_index_on(&transaction, service_date, revision, &text, &station_codes)
+            rebuild_schedules_on(
+                &transaction,
+                service_date,
+                &text,
+                &station_codes,
+                &data_version,
+                &source,
+                revision,
+            )
+            .map_err(|error| error.to_string())?;
+            rebuild_station_index_on(&transaction, service_date, revision, &station_codes)
                 .map_err(|error| error.to_string())?;
         }
         transaction

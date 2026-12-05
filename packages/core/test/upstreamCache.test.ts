@@ -55,7 +55,7 @@ describe('上游增强持久缓存', () => {
     const db = openSnapshotsDb(file);
     const row = db.query('PRAGMA user_version').get() as { user_version: number };
     expect(Number(row.user_version)).toBe(SNAPSHOTS_SCHEMA_VERSION);
-    expect(SNAPSHOTS_SCHEMA_VERSION).toBe(11);
+    expect(SNAPSHOTS_SCHEMA_VERSION).toBe(12);
     db.close();
   });
 });

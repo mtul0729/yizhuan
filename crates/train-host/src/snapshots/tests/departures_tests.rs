@@ -1,7 +1,7 @@
 use rusqlite::params;
 
 use super::super::{SqliteStationDepartureStore, StationDepartureQuery};
-use super::support::{NOW, memory_ledger, timetable};
+use super::support::{NOW, memory_ledger, store_schedules, timetable};
 
 #[test]
 fn station_query_rebuilds_index_and_joins_identity() {
@@ -18,6 +18,7 @@ fn station_query_rebuilds_index_and_joins_identity() {
             params![date, timetable(date)],
         )
         .unwrap();
+    store_schedules(&ledger, date, &timetable(date));
     ledger
         .conn
         .execute(

@@ -24,7 +24,28 @@ fn remove_db(path: &Path) {
 fn create_v10_identity_db(path: &Path) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(
-        "CREATE TABLE train_identity (
+        "CREATE TABLE dated_snapshot (
+           service_date TEXT PRIMARY KEY,
+           text TEXT NOT NULL,
+           train_count INTEGER NOT NULL DEFAULT 0,
+           data_version TEXT NOT NULL DEFAULT '',
+           fetched_at TEXT NOT NULL DEFAULT '',
+           source TEXT NOT NULL DEFAULT '',
+           revision INTEGER NOT NULL DEFAULT 1,
+           station_index_revision INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE train_override (
+           service_date TEXT NOT NULL,
+           train_code TEXT NOT NULL,
+           train_no TEXT NOT NULL DEFAULT '',
+           text TEXT NOT NULL,
+           source TEXT NOT NULL DEFAULT '',
+           source_priority INTEGER NOT NULL DEFAULT 0,
+           checked_at TEXT NOT NULL DEFAULT '',
+           revision INTEGER NOT NULL DEFAULT 1,
+           PRIMARY KEY (service_date, train_code)
+         );
+         CREATE TABLE train_identity (
            train_code TEXT NOT NULL,
            service_date TEXT NOT NULL,
            train_no TEXT NOT NULL,
@@ -44,7 +65,7 @@ fn create_v10_identity_db(path: &Path) {
     .unwrap();
 }
 
-fn assert_v11_identity_columns(path: &Path) {
+fn assert_v12_schema(path: &Path) {
     let conn = Connection::open(path).unwrap();
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -60,6 +81,16 @@ fn assert_v11_identity_columns(path: &Path) {
             .unwrap();
         assert_eq!(count, 1, "{table} 缺少 source_priority");
     }
+    for table in ["train_schedule", "train_stop"] {
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "缺少表 {table}");
+    }
 }
 
 #[test]
@@ -72,13 +103,13 @@ fn snapshot_stores_migrate_v10_before_writing_identities() {
         } else {
             drop(SqliteIdentityStore::open(&path).unwrap());
         }
-        assert_v11_identity_columns(&path);
+        assert_v12_schema(&path);
         remove_db(&path);
     }
 }
 
 #[test]
-fn open_snapshots_db_creates_v11_schema() {
+fn open_snapshots_db_creates_v12_schema() {
     let path = temp_db_path("schema");
     let conn = open_snapshots_db(&path).unwrap();
     let version: i64 = conn

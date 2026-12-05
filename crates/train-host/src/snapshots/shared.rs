@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
+use train_core::service_calendar::base_code;
 use train_core::{
-    RefreshJobRow, RefreshJobState, ServiceDayRow, ServiceDayStatus, SnapshotMeta, TrainOverride,
-    apply_train_overrides, index_station_name, parse_station_departures,
+    RefreshJobRow, RefreshJobState, ServiceDayRow, ServiceDayStatus, SnapshotMeta,
+    SnapshotSchedule, TrainOverride, apply_overrides_to_schedules, apply_train_overrides,
+    index_station_name, parse_snapshot_schedules,
 };
 
 pub(super) const JOB_KIND: &str = "service-day";
@@ -255,21 +257,108 @@ pub(super) fn load_overrides_on(
     Ok(overrides)
 }
 
-/// 用“整日正文 + 覆盖”重建按站索引，并记录索引对应的快照版本。
+fn source_priority(source: &str) -> i64 {
+    if source.starts_with("12306") {
+        100
+    } else if source == "lulutong" {
+        20
+    } else if source == "manual" {
+        400
+    } else {
+        0
+    }
+}
+
+/// 用结构化车次整体替换某服务日的 `train_schedule` / `train_stop`。
+pub(super) fn replace_schedules_on(
+    conn: &Connection,
+    service_date: &str,
+    schedules: &[SnapshotSchedule],
+    data_version: &str,
+    source: &str,
+    revision: i64,
+) -> Result<()> {
+    conn.execute(
+        "DELETE FROM train_stop WHERE service_date = ?1",
+        params![service_date],
+    )?;
+    conn.execute(
+        "DELETE FROM train_schedule WHERE service_date = ?1",
+        params![service_date],
+    )?;
+    let priority = source_priority(source);
+    {
+        let mut schedule_insert = conn.prepare(
+            "INSERT INTO train_schedule (
+               service_date, train_code, train_no, cancelled, data_version,
+               source, source_priority, revision
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        let mut stop_insert = conn.prepare(
+            "INSERT INTO train_stop (
+               service_date, train_code, stop_sequence, station_name,
+               station_code, arrival_minutes, departure_minutes
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for schedule in schedules {
+            schedule_insert.execute(params![
+                service_date,
+                schedule.train_code,
+                schedule.train_no,
+                if schedule.cancelled { 1 } else { 0 },
+                data_version,
+                source,
+                priority,
+                revision
+            ])?;
+            for (index, stop) in schedule.stops.iter().enumerate() {
+                stop_insert.execute(params![
+                    service_date,
+                    schedule.train_code,
+                    index as i64,
+                    stop.station_name,
+                    stop.station_code,
+                    stop.arrival_min,
+                    stop.departure_min
+                ])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 从整日正文解析、合并覆盖块，再整体替换结构化表行。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rebuild_schedules_on(
+    conn: &Connection,
+    service_date: &str,
+    text: &str,
+    station_codes: &HashMap<String, String>,
+    data_version: &str,
+    source: &str,
+    revision: i64,
+) -> Result<()> {
+    let overrides = load_overrides_on(conn, service_date)?;
+    let mut schedules = parse_snapshot_schedules(service_date, text, station_codes);
+    apply_overrides_to_schedules(&mut schedules, service_date, &overrides, station_codes);
+    replace_schedules_on(
+        conn,
+        service_date,
+        &schedules,
+        data_version,
+        source,
+        revision,
+    )
+}
+
+/// 从结构化表行重建按站索引，并记录索引对应的快照版本。
 pub(super) fn rebuild_station_index_on(
     conn: &Connection,
     service_date: &str,
     revision: i64,
-    text: &str,
     station_codes: &HashMap<String, String>,
 ) -> Result<()> {
-    let overrides = load_overrides_on(conn, service_date)?;
-    let merged = if overrides.is_empty() {
-        text.to_string()
-    } else {
-        apply_train_overrides(text, &overrides)
-    };
-    let rows = parse_station_departures(service_date, &merged, station_codes);
+    let rows = load_station_departures_on(conn, service_date, station_codes)?;
     conn.execute(
         "DELETE FROM station_departure WHERE service_date = ?1",
         params![service_date],
@@ -283,7 +372,7 @@ pub(super) fn rebuild_station_index_on(
         )?;
         for row in &rows {
             insert.execute(params![
-                row.service_date,
+                service_date,
                 row.station_name,
                 row.station_code,
                 row.train_code,
@@ -298,4 +387,84 @@ pub(super) fn rebuild_station_index_on(
         params![revision, service_date],
     )?;
     Ok(())
+}
+
+struct DepartureRow {
+    station_name: String,
+    station_code: String,
+    train_code: String,
+    dep_min: i32,
+    stop_seq: usize,
+    cancelled: bool,
+}
+
+type RawStop = (String, String, i32, usize);
+type RawTrain = (String, bool, Vec<RawStop>);
+
+fn load_station_departures_on(
+    conn: &Connection,
+    service_date: &str,
+    station_codes: &HashMap<String, String>,
+) -> Result<Vec<DepartureRow>> {
+    let mut statement = conn.prepare(
+        "SELECT ts.train_code, ts.cancelled, st.station_name, st.station_code,
+                st.stop_sequence, st.departure_minutes
+         FROM train_schedule ts
+         JOIN train_stop st
+           ON st.service_date = ts.service_date AND st.train_code = ts.train_code
+         WHERE ts.service_date = ?1
+         ORDER BY ts.train_code, st.stop_sequence",
+    )?;
+    let rows = statement.query_map(params![service_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)? != 0,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+        ))
+    })?;
+    let mut trains: Vec<RawTrain> = Vec::new();
+    for row in rows {
+        let (train_code, cancelled, station_name, station_code, stop_sequence, dep_min) = row?;
+        if trains.last().map(|(code, _, _)| code) != Some(&train_code) {
+            trains.push((train_code.clone(), cancelled, Vec::new()));
+        }
+        if let Some((_, _, stops)) = trains.last_mut() {
+            stops.push((
+                station_name,
+                station_code,
+                dep_min as i32,
+                stop_sequence.max(0) as usize,
+            ));
+        }
+    }
+    let mut result = Vec::new();
+    for (train_code, cancelled, stops) in trains {
+        if stops.len() < 2 {
+            continue;
+        }
+        let code = base_code(&train_code);
+        for (station_name, station_code, dep_min, stop_seq) in stops.iter().take(stops.len() - 1) {
+            let name = index_station_name(station_name);
+            if name.is_empty() {
+                continue;
+            }
+            let code_value = if station_code.trim().is_empty() {
+                station_codes.get(&name).cloned().unwrap_or_default()
+            } else {
+                station_code.trim().to_uppercase()
+            };
+            result.push(DepartureRow {
+                station_name: name,
+                station_code: code_value,
+                train_code: code.clone(),
+                dep_min: *dep_min,
+                stop_seq: *stop_seq,
+                cancelled,
+            });
+        }
+    }
+    Ok(result)
 }

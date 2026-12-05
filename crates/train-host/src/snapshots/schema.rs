@@ -8,10 +8,10 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use train_core::{enrich_snapshot_identity, snapshot_content_hash};
 
-use super::shared::{load_station_codes_on, load_train_nos_on};
+use super::shared::{load_station_codes_on, load_train_nos_on, rebuild_schedules_on};
 
 /// 与 TypeScript `SNAPSHOTS_SCHEMA_VERSION` 保持一致。
-pub const SNAPSHOTS_SCHEMA_VERSION: i64 = 11;
+pub const SNAPSHOTS_SCHEMA_VERSION: i64 = 12;
 
 fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
     let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
@@ -412,6 +412,73 @@ fn migrate_to_v11(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn migrate_to_v12(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS train_schedule (
+           service_date TEXT NOT NULL,
+           train_code TEXT NOT NULL,
+           train_no TEXT NOT NULL DEFAULT '',
+           cancelled INTEGER NOT NULL DEFAULT 0,
+           data_version TEXT NOT NULL DEFAULT '',
+           source TEXT NOT NULL DEFAULT '',
+           source_priority INTEGER NOT NULL DEFAULT 0,
+           revision INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY (service_date, train_code)
+         );
+         CREATE INDEX IF NOT EXISTS train_schedule_date
+           ON train_schedule (service_date);
+         CREATE TABLE IF NOT EXISTS train_stop (
+           service_date TEXT NOT NULL,
+           train_code TEXT NOT NULL,
+           stop_sequence INTEGER NOT NULL,
+           station_name TEXT NOT NULL,
+           station_code TEXT NOT NULL DEFAULT '',
+           arrival_minutes INTEGER NOT NULL,
+           departure_minutes INTEGER NOT NULL,
+           PRIMARY KEY (service_date, train_code, stop_sequence)
+         );
+         CREATE INDEX IF NOT EXISTS train_stop_station
+           ON train_stop (station_name, service_date, departure_minutes);
+         CREATE INDEX IF NOT EXISTS train_stop_train
+           ON train_stop (service_date, train_code);",
+    )?;
+
+    let snapshots: Vec<(String, String, String, String, i64)> = {
+        let mut statement = conn.prepare(
+            "SELECT service_date, text, data_version, source, revision
+             FROM dated_snapshot ORDER BY service_date",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut snapshots = Vec::new();
+        for row in rows {
+            snapshots.push(row?);
+        }
+        snapshots
+    };
+    let station_codes = load_station_codes_on(conn)?;
+    for (service_date, text, data_version, source, revision) in snapshots {
+        rebuild_schedules_on(
+            conn,
+            &service_date,
+            &text,
+            &station_codes,
+            &data_version,
+            &source,
+            revision,
+        )?;
+    }
+    conn.execute_batch("UPDATE dated_snapshot SET station_index_revision = 0;")?;
+    Ok(())
+}
+
 const SNAPSHOT_MIGRATIONS: [fn(&Connection) -> Result<()>; SNAPSHOTS_SCHEMA_VERSION as usize] = [
     migrate_to_v1,
     migrate_to_v2,
@@ -424,6 +491,7 @@ const SNAPSHOT_MIGRATIONS: [fn(&Connection) -> Result<()>; SNAPSHOTS_SCHEMA_VERS
     migrate_to_v9,
     migrate_to_v10,
     migrate_to_v11,
+    migrate_to_v12,
 ];
 
 /// 打开并升级 `snapshots.db`；数据库不存在时自动建库。

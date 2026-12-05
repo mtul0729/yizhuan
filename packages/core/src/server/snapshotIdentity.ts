@@ -6,6 +6,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import { enrichSnapshotIdentity, stationKeyOf } from '../snapshotIdentity';
+import { replaceSchedulesFromText } from './scheduleStore';
 
 interface SnapshotIdentityMaps {
   trainNos: Map<string, string>;
@@ -52,14 +53,29 @@ export function enrichSnapshotFromDb(
 /** 身份晚到后就地重写已存正文，返回正文是否变化。 */
 export function reenrichStoredSnapshot(db: Database, serviceDate: string): boolean {
   const row = db
-    .query('SELECT text FROM dated_snapshot WHERE service_date = ?')
-    .get(serviceDate) as { text?: string } | null;
+    .query(`
+      SELECT text, data_version, source, revision
+      FROM dated_snapshot WHERE service_date = ?
+    `)
+    .get(serviceDate) as {
+    text?: string;
+    data_version?: string;
+    source?: string;
+    revision?: number;
+  } | null;
   if (!row) return false;
   const text = String(row.text || '');
   const enriched = enrichSnapshotFromDb(db, serviceDate, text);
   if (enriched === text) return false;
   db.query('UPDATE dated_snapshot SET text = ? WHERE service_date = ?')
     .run(enriched, serviceDate);
+  replaceSchedulesFromText(db, serviceDate, enriched, {
+    dataVersion: String(row.data_version || ''),
+    source: String(row.source || ''),
+    revision: Number(row.revision || 0),
+  });
+  db.query('UPDATE dated_snapshot SET station_index_revision = 0 WHERE service_date = ?')
+    .run(serviceDate);
   return true;
 }
 

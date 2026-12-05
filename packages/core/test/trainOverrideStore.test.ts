@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Database } from 'bun:sqlite';
 import { SqliteSnapshotStore } from '../src/server/snapshotStore';
 import { SqliteStationDepartureStore } from '../src/server/stationDepartureStore';
 import { SqliteTrainOverrideStore } from '../src/server/trainOverrideStore';
@@ -73,6 +74,25 @@ describe('SqliteTrainOverrideStore', () => {
     closers.push(() => station.close());
     const rows = station.query('丁', '2026-12-07', '2026-12-07').rows;
     expect(rows.map((row) => row.trainCode)).toEqual(['G9']);
+  });
+
+  it('覆盖写入后结构化表包含覆盖后的车次与停站', async () => {
+    const dbPath = tempDb();
+    const store = open(dbPath);
+    await store.write('2026-12-07', timetable('2026-12-07'));
+    store.writeTrainOverride(override('2026-12-07', BLOCK));
+
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      const stops = db.query(`
+        SELECT station_name FROM train_stop
+        WHERE service_date = ? AND train_code = ?
+        ORDER BY stop_sequence
+      `).all('2026-12-07', 'G9') as Array<{ station_name: string }>;
+      expect(stops.map((stop) => stop.station_name)).toEqual(['甲站', '丁站', '乙站']);
+    } finally {
+      db.close();
+    }
   });
 
   it('相同内容不升 revision，只刷新核验时间', async () => {

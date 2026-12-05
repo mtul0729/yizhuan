@@ -2,23 +2,247 @@
 //!
 //! 核心不打开 SQLite；正文由外壳实现 [`SnapshotSource`] 后注入。
 
+use std::collections::HashMap;
+
 use jiff::civil::Date;
 
 use crate::manual_stops::{ManualStop, apply_manual_stops};
-use crate::timetable::normalize_service_date;
-use crate::types::Timetable;
+use crate::service_calendar::base_code;
+use crate::snapshot_identity::{is_train_code_line, station_key_of, train_no_of};
+use crate::text::{format_hm, parse_hm, split_lines};
+use crate::timetable::{normalize_service_date, train_number};
+use crate::train_override::TrainOverride;
+use crate::types::{Stop, Timetable, Train};
+
+/// 一行停站。分钟数从服务日 00:00 起算，允许 ≥1440 表示跨日。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotStop {
+    pub station_name: String,
+    pub station_code: String,
+    pub arrival_min: i32,
+    pub departure_min: i32,
+}
+
+/// 一趟车的结构化时刻表，对应一行 `train_schedule` 与其停站行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotSchedule {
+    pub service_date: String,
+    pub train_code: String,
+    pub train_no: String,
+    pub cancelled: bool,
+    pub stops: Vec<SnapshotStop>,
+}
 
 /// 一份服务日的时刻表正文。字段与 TypeScript `SnapshotRecord` 对齐。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRecord {
     pub service_date: String,
     pub text: String,
+    pub schedules: Vec<SnapshotSchedule>,
     pub train_count: usize,
     pub data_version: String,
     pub fetched_at: String,
     pub source: String,
     pub revision: i64,
     pub content_hash: String,
+}
+
+/// 解析快照正文为结构化车次。
+///
+/// 跨日分钟数与 [`Timetable::parse_text`] 使用同一套顺序推算规则：首站停留
+/// 与相邻站旅行时间都按 1440 取模，得到从服务日 00:00 起算的累计分钟。
+/// 第 4 列电报码优先取正文，缺失时回退到 `station_codes`。
+pub fn parse_snapshot_schedules(
+    service_date: &str,
+    text: &str,
+    station_codes: &HashMap<String, String>,
+) -> Vec<SnapshotSchedule> {
+    let lines = split_lines(text);
+    let mut schedules = Vec::new();
+    let mut current: Option<SnapshotSchedule> = None;
+    let mut next_cancelled = false;
+    let mut next_train_no = String::new();
+
+    for line in &lines {
+        if line.is_empty() {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed == "@cancelled" {
+            next_cancelled = true;
+            continue;
+        }
+        if trimmed.starts_with("@train_no") {
+            let train_no = train_no_of(trimmed);
+            if !train_no.is_empty() {
+                next_train_no = train_no;
+            }
+            continue;
+        }
+        if line.contains('\t') {
+            let Some(schedule) = current.as_mut() else {
+                continue;
+            };
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() < 3 {
+                continue;
+            }
+            let station_name = parts[0].trim();
+            let (Some(arrival), Some(departure)) = (parse_hm(parts[1]), parse_hm(parts[2])) else {
+                continue;
+            };
+            if station_name.is_empty() {
+                continue;
+            }
+            let station_code = parts
+                .get(3)
+                .map(|value| value.trim().to_uppercase())
+                .filter(|value| is_telecode(value))
+                .or_else(|| station_codes.get(&station_key_of(station_name)).cloned())
+                .unwrap_or_default();
+            schedule.stops.push(SnapshotStop {
+                station_name: station_name.to_string(),
+                station_code,
+                arrival_min: arrival,
+                departure_min: departure,
+            });
+            continue;
+        }
+        if !is_train_code_line(trimmed) {
+            continue;
+        }
+        if let Some(previous) = current.take() {
+            push_schedule_if_complete(&mut schedules, previous);
+        }
+        current = Some(SnapshotSchedule {
+            service_date: service_date.to_string(),
+            train_code: trimmed.to_uppercase(),
+            train_no: std::mem::take(&mut next_train_no),
+            cancelled: std::mem::take(&mut next_cancelled),
+            stops: Vec::new(),
+        });
+    }
+    if let Some(previous) = current {
+        push_schedule_if_complete(&mut schedules, previous);
+    }
+    schedules
+}
+
+fn is_telecode(value: &str) -> bool {
+    value.chars().count() == 3
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() && ch.is_ascii_alphabetic())
+}
+
+fn push_schedule_if_complete(schedules: &mut Vec<SnapshotSchedule>, schedule: SnapshotSchedule) {
+    if schedule.stops.len() < 2 {
+        return;
+    }
+    let mut absolute = Vec::with_capacity(schedule.stops.len());
+    let mut dep_abs = 0i32;
+    for (index, stop) in schedule.stops.iter().enumerate() {
+        let arr_abs = if index == 0 {
+            let dwell = (stop.departure_min - stop.arrival_min).rem_euclid(1440);
+            dep_abs = stop.arrival_min + dwell;
+            stop.arrival_min
+        } else {
+            let travel =
+                (stop.arrival_min - schedule.stops[index - 1].departure_min).rem_euclid(1440);
+            let dwell = (stop.departure_min - stop.arrival_min).rem_euclid(1440);
+            let arr_abs = dep_abs + travel;
+            dep_abs = arr_abs + dwell;
+            arr_abs
+        };
+        absolute.push(SnapshotStop {
+            station_name: stop.station_name.clone(),
+            station_code: stop.station_code.clone(),
+            arrival_min: arr_abs,
+            departure_min: dep_abs,
+        });
+    }
+    let mut deduped: Vec<SnapshotStop> = Vec::with_capacity(absolute.len());
+    for stop in absolute {
+        if deduped
+            .last()
+            .is_some_and(|previous| previous.station_name == stop.station_name)
+        {
+            continue;
+        }
+        deduped.push(stop);
+    }
+    if deduped.len() < 2 {
+        return;
+    }
+    schedules.push(SnapshotSchedule {
+        stops: deduped,
+        ..schedule
+    });
+}
+
+/// 把结构化车次物化成可读文本缓存。时间按 `HH:mm` 输出，跨日偏移由停站
+/// 顺序在重新解析时恢复；本函数只用于导出视图和回填校验。
+pub fn materialize_snapshot_text(
+    service_date: &str,
+    data_version: &str,
+    schedules: &[SnapshotSchedule],
+) -> String {
+    let mut lines = Vec::new();
+    if !service_date.is_empty() {
+        lines.push(format!("开行日期：{service_date}"));
+    }
+    if !data_version.is_empty() {
+        lines.push(format!("离线数据版本：{data_version}"));
+    }
+    lines.push(format!("共计{}趟", schedules.len()));
+    lines.push(String::new());
+    for schedule in schedules {
+        if schedule.cancelled {
+            lines.push("@cancelled".to_string());
+        }
+        if !schedule.train_no.is_empty() {
+            lines.push(format!("@train_no {}", schedule.train_no));
+        }
+        lines.push(schedule.train_code.clone());
+        for stop in &schedule.stops {
+            lines.push(format!(
+                "{}\t{}\t{}\t{}",
+                stop.station_name,
+                format_hm(stop.arrival_min),
+                format_hm(stop.departure_min),
+                stop.station_code
+            ));
+        }
+        lines.push(String::new());
+    }
+    lines.join("\n")
+}
+
+/// 把单趟覆盖块展开进结构化车次。同基本车次替换，缺失车次追加。
+pub fn apply_overrides_to_schedules(
+    schedules: &mut Vec<SnapshotSchedule>,
+    service_date: &str,
+    overrides: &[TrainOverride],
+    station_codes: &HashMap<String, String>,
+) {
+    for entry in overrides {
+        let code = base_code(&entry.train_code);
+        if code.is_empty() {
+            continue;
+        }
+        let mut blocks = parse_snapshot_schedules(service_date, &entry.text, station_codes);
+        let Some(block) = blocks.drain(..).next() else {
+            continue;
+        };
+        if let Some(position) = schedules
+            .iter()
+            .position(|schedule| base_code(&schedule.train_code) == code)
+        {
+            schedules[position] = block;
+        } else {
+            schedules.push(block);
+        }
+    }
 }
 
 /// 不含正文的快照元数据；同步编排只关心车次数、版本与修订号。
@@ -215,7 +439,16 @@ pub fn load_window_with_manual_stops(
     let mut used = Vec::with_capacity(selected.len());
     for record in selected {
         let offset = days_between_iso(&travel_date, &record.service_date) * 1440;
-        data.parse_text(&record.text, &record.service_date, offset);
+        if record.schedules.is_empty() {
+            data.parse_text(&record.text, &record.service_date, offset);
+        } else {
+            if data.data_version.is_empty() {
+                data.data_version = record.data_version.clone();
+            }
+            for schedule in &record.schedules {
+                push_schedule(&mut data, schedule, offset);
+            }
+        }
         used.push(record.service_date.clone());
     }
     if data.trains.is_empty() {
@@ -235,6 +468,52 @@ pub fn load_window_with_manual_stops(
     Some(data)
 }
 
+fn push_schedule(data: &mut Timetable, schedule: &SnapshotSchedule, offset_minutes: i32) {
+    let mut stops: Vec<Stop> = Vec::with_capacity(schedule.stops.len());
+    for raw in &schedule.stops {
+        let station = data.new_station(&raw.station_name);
+        if stops.last().map(|stop| stop.station) == Some(station) {
+            continue;
+        }
+        stops.push(Stop {
+            station,
+            arr: raw.arrival_min + offset_minutes,
+            dep: raw.departure_min + offset_minutes,
+        });
+    }
+    if stops.len() < 2 {
+        return;
+    }
+    for stop in &stops {
+        data.served.insert(stop.station);
+    }
+    let code = schedule.train_code.to_uppercase();
+    let type_char = code
+        .chars()
+        .next()
+        .filter(|value| value.is_ascii_alphabetic())
+        .map(|value| value.to_ascii_uppercase())
+        .unwrap_or('N');
+    let (number_value, tail) = train_number(&code);
+    let schedule_key = if schedule.service_date.is_empty() {
+        String::new()
+    } else {
+        format!("{}:{code}", schedule.service_date)
+    };
+    data.trains.push(Train {
+        code,
+        type_char,
+        stops,
+        number_value,
+        tail,
+        service_date: schedule.service_date.clone(),
+        schedule_key,
+        train_no: schedule.train_no.clone(),
+        cancelled: schedule.cancelled,
+        group_id: 0,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +522,7 @@ mod tests {
         SnapshotRecord {
             service_date: service_date.to_string(),
             text: text.to_string(),
+            schedules: Vec::new(),
             train_count: 0,
             data_version: String::new(),
             fetched_at: String::new(),
@@ -405,5 +685,76 @@ mod tests {
         let journeys = direct_search(&data, from, to, &SearchOptions::default());
         assert_eq!(journeys.len(), 1, "次日零点的车只能作为换乘，不能当首段");
         assert_eq!(journeys[0].legs[0].code, "D1");
+    }
+
+    #[test]
+    fn parses_cross_day_schedules_and_station_codes() {
+        let text = "@cancelled\n@train_no G123456789\nG1\n\
+                    甲站\t23:50\t23:59\tABC\n\
+                    乙站\t00:30\t00:40\tDEF\n";
+        let schedules = parse_snapshot_schedules("2026-12-05", text, &HashMap::new());
+        assert_eq!(schedules.len(), 1);
+        let schedule = &schedules[0];
+        assert_eq!(schedule.train_code, "G1");
+        assert_eq!(schedule.train_no, "G123456789");
+        assert!(schedule.cancelled);
+        assert_eq!(schedule.stops[0].arrival_min, 23 * 60 + 50);
+        assert_eq!(schedule.stops[0].departure_min, 23 * 60 + 59);
+        assert_eq!(schedule.stops[1].arrival_min, 1440 + 30);
+        assert_eq!(schedule.stops[1].departure_min, 1440 + 40);
+        assert_eq!(schedule.stops[0].station_code, "ABC");
+        assert_eq!(schedule.stops[1].station_code, "DEF");
+    }
+
+    #[test]
+    fn materialized_text_round_trips_through_parser() {
+        let text = "G1\n甲站\t23:50\t23:59\tABC\n乙站\t00:30\t00:40\tDEF\n";
+        let schedules = parse_snapshot_schedules("2026-12-05", text, &HashMap::new());
+        let materialized = materialize_snapshot_text("2026-12-05", "test", &schedules);
+        let reparsed = parse_snapshot_schedules("2026-12-05", &materialized, &HashMap::new());
+        assert_eq!(reparsed, schedules);
+    }
+
+    #[test]
+    fn loads_structured_records_without_parsing_text() {
+        let schedules = parse_snapshot_schedules(
+            "2026-12-05",
+            "G1\n甲站\t05:00\t05:10\n乙站\t06:00\t06:10\n",
+            &HashMap::new(),
+        );
+        let records = vec![SnapshotRecord {
+            service_date: "2026-12-05".to_string(),
+            text: "这段正文不应被解析".to_string(),
+            schedules,
+            train_count: 1,
+            data_version: "test".to_string(),
+            fetched_at: String::new(),
+            source: "test".to_string(),
+            revision: 1,
+            content_hash: String::new(),
+        }];
+        let data = load_window(&reference(), None, &records, "2026-12-05", 0).unwrap();
+        assert_eq!(data.trains.len(), 1);
+        assert_eq!(data.trains[0].service_date, "2026-12-05");
+        assert_eq!(data.trains[0].stops[0].dep, 310);
+        assert_eq!(data.trains[0].stops[1].arr, 360);
+    }
+
+    #[test]
+    fn applies_overrides_as_structured_rows() {
+        let mut schedules = parse_snapshot_schedules(
+            "2026-12-05",
+            "G1\n甲站\t05:00\t05:10\n乙站\t06:00\t06:10\n",
+            &HashMap::new(),
+        );
+        let overrides = vec![TrainOverride::new(
+            "G1",
+            "G1\n甲站\t05:00\t05:10\n丙站\t05:40\t05:45\n乙站\t06:30\t06:40\n",
+        )];
+        apply_overrides_to_schedules(&mut schedules, "2026-12-05", &overrides, &HashMap::new());
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].stops.len(), 3);
+        assert_eq!(schedules[0].stops[1].station_name, "丙站");
+        assert_eq!(schedules[0].stops[2].arrival_min, 6 * 60 + 30);
     }
 }

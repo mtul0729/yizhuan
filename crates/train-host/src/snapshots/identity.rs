@@ -12,7 +12,7 @@ use train_core::{
     parse_station_name_index, service_status_source_priority,
 };
 
-use super::shared::{load_station_codes_on, load_train_nos_on};
+use super::shared::{load_station_codes_on, load_train_nos_on, rebuild_schedules_on};
 use crate::service_status::ServiceStatusStore;
 
 /// 从路路通 `runtime/station_name.js` 导入站名 → 电报码；文件缺失时返回 0。
@@ -90,14 +90,22 @@ pub(super) fn reenrich_stored_snapshot_on(conn: &Connection, service_date: &str)
     if train_nos.is_empty() && station_codes.is_empty() {
         return Ok(());
     }
-    let text = conn
+    let snapshot = conn
         .query_row(
-            "SELECT text FROM dated_snapshot WHERE service_date = ?1",
+            "SELECT text, data_version, source, revision FROM dated_snapshot
+             WHERE service_date = ?1",
             params![service_date],
-            |row| row.get::<_, String>(0),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
         )
         .optional()?;
-    let Some(text) = text else {
+    let Some((text, data_version, source, revision)) = snapshot else {
         return Ok(());
     };
     let enriched = enrich_snapshot_identity(&text, &train_nos, &station_codes);
@@ -107,6 +115,15 @@ pub(super) fn reenrich_stored_snapshot_on(conn: &Connection, service_date: &str)
             params![enriched, service_date],
         )?;
     }
+    rebuild_schedules_on(
+        conn,
+        service_date,
+        &enriched,
+        &station_codes,
+        &data_version,
+        &source,
+        revision,
+    )?;
     Ok(())
 }
 

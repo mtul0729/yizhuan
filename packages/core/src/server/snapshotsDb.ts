@@ -10,9 +10,11 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { stripSnapshotIdentityMetadata } from '../snapshotIdentity';
+import { applyTrainOverrides } from '../trainOverride';
+import { parseSnapshotSchedules, readStationCodes, replaceSchedules } from './scheduleStore';
 import { reenrichAllStoredSnapshots } from './snapshotIdentity';
 
-export const SNAPSHOTS_SCHEMA_VERSION = 11;
+export const SNAPSHOTS_SCHEMA_VERSION = 12;
 
 /**
  * 内容哈希只覆盖排班正文。稳定身份（`@train_no`、站电报码）补齐或更正时，
@@ -331,6 +333,73 @@ function migrateToV11(db: Database): void {
   `);
 }
 
+function migrateToV12(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS train_schedule (
+      service_date TEXT NOT NULL,
+      train_code TEXT NOT NULL,
+      train_no TEXT NOT NULL DEFAULT '',
+      cancelled INTEGER NOT NULL DEFAULT 0,
+      data_version TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT '',
+      source_priority INTEGER NOT NULL DEFAULT 0,
+      revision INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (service_date, train_code)
+    );
+    CREATE INDEX IF NOT EXISTS train_schedule_date
+      ON train_schedule (service_date);
+    CREATE TABLE IF NOT EXISTS train_stop (
+      service_date TEXT NOT NULL,
+      train_code TEXT NOT NULL,
+      stop_sequence INTEGER NOT NULL,
+      station_name TEXT NOT NULL,
+      station_code TEXT NOT NULL DEFAULT '',
+      arrival_minutes INTEGER NOT NULL,
+      departure_minutes INTEGER NOT NULL,
+      PRIMARY KEY (service_date, train_code, stop_sequence)
+    );
+    CREATE INDEX IF NOT EXISTS train_stop_station
+      ON train_stop (station_name, service_date, departure_minutes);
+    CREATE INDEX IF NOT EXISTS train_stop_train
+      ON train_stop (service_date, train_code);
+  `);
+
+  const stationCodes = readStationCodes(db);
+
+  const overridesByDate = new Map<string, Array<{ trainCode: string; text: string }>>();
+  const overrideRows = db
+    .query('SELECT service_date, train_code, text FROM train_override')
+    .all() as Array<{ service_date: string; train_code: string; text: string }>;
+  for (const row of overrideRows) {
+    const list = overridesByDate.get(row.service_date) || [];
+    list.push({ trainCode: row.train_code, text: row.text });
+    overridesByDate.set(row.service_date, list);
+  }
+
+  const snapshots = db
+    .query('SELECT service_date, text, data_version, source, revision FROM dated_snapshot')
+    .all() as Array<{
+    service_date: string;
+    text: string;
+    data_version: string;
+    source: string;
+    revision: number;
+  }>;
+  for (const snapshot of snapshots) {
+    const merged = applyTrainOverrides(
+      snapshot.text,
+      overridesByDate.get(snapshot.service_date) || [],
+    );
+    const schedules = parseSnapshotSchedules(snapshot.service_date, merged, stationCodes);
+    replaceSchedules(db, snapshot.service_date, schedules, {
+      dataVersion: snapshot.data_version,
+      source: snapshot.source,
+      revision: snapshot.revision,
+    });
+  }
+  db.exec('UPDATE dated_snapshot SET station_index_revision = 0;');
+}
+
 const MIGRATIONS: Array<(db: Database) => void> = [
   migrateToV1,
   migrateToV2,
@@ -343,6 +412,7 @@ const MIGRATIONS: Array<(db: Database) => void> = [
   migrateToV9,
   migrateToV10,
   migrateToV11,
+  migrateToV12,
 ];
 
 /** 打开并升级数据库；调用方共享同一连接即可参与事务。 */

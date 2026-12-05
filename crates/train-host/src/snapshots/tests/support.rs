@@ -1,11 +1,13 @@
+use std::collections::HashMap;
+
 use rusqlite::{Connection, params};
 use train_core::{
     RunStatus, ServiceDayRow, ServiceDayStatus, ServiceStatusRecord, SnapshotWriteOptions,
-    StagedSnapshotCommit, TrainIdentityRecord,
+    StagedSnapshotCommit, TrainIdentityRecord, parse_snapshot_schedules,
 };
 
 use super::super::SqliteSnapshotLedger;
-use super::super::shared::iso_at;
+use super::super::shared::{iso_at, replace_schedules_on};
 
 pub(super) const NOW: i64 = 1_798_761_600_000; // 2026-12-01T00:00:00Z
 
@@ -55,6 +57,27 @@ pub(super) fn memory_ledger() -> SqliteSnapshotLedger {
                stop_seq INTEGER NOT NULL DEFAULT 0,
                cancelled INTEGER NOT NULL DEFAULT 0,
                PRIMARY KEY (service_date, station_name, train_code, stop_seq)
+             );
+             CREATE TABLE train_schedule (
+               service_date TEXT NOT NULL,
+               train_code TEXT NOT NULL,
+               train_no TEXT NOT NULL DEFAULT '',
+               cancelled INTEGER NOT NULL DEFAULT 0,
+               data_version TEXT NOT NULL DEFAULT '',
+               source TEXT NOT NULL DEFAULT '',
+               source_priority INTEGER NOT NULL DEFAULT 0,
+               revision INTEGER NOT NULL DEFAULT 0,
+               PRIMARY KEY (service_date, train_code)
+             );
+             CREATE TABLE train_stop (
+               service_date TEXT NOT NULL,
+               train_code TEXT NOT NULL,
+               stop_sequence INTEGER NOT NULL,
+               station_name TEXT NOT NULL,
+               station_code TEXT NOT NULL DEFAULT '',
+               arrival_minutes INTEGER NOT NULL,
+               departure_minutes INTEGER NOT NULL,
+               PRIMARY KEY (service_date, train_code, stop_sequence)
              );
              CREATE TABLE train_override (
                service_date TEXT NOT NULL,
@@ -160,6 +183,11 @@ pub(super) fn add_snapshot(ledger: &SqliteSnapshotLedger, service_date: &str, tr
             params![service_date, train_count],
         )
         .unwrap();
+}
+
+pub(super) fn store_schedules(ledger: &SqliteSnapshotLedger, service_date: &str, text: &str) {
+    let schedules = parse_snapshot_schedules(service_date, text, &HashMap::new());
+    replace_schedules_on(&ledger.conn, service_date, &schedules, "v1", "test", 1).unwrap();
 }
 
 pub(super) fn day_row(service_date: &str, status: ServiceDayStatus) -> ServiceDayRow {

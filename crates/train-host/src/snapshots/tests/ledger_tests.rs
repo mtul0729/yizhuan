@@ -358,6 +358,32 @@ fn commit_staged_writes_snapshot_identity_status_and_ledger() {
         .unwrap();
     assert_eq!(revision, 1);
     assert_eq!(index_revision, 1);
+    let (train_no, cancelled, stops): (String, i64, i64) = ledger
+        .conn
+        .query_row(
+            "SELECT s.train_no, s.cancelled,
+                    (SELECT COUNT(*) FROM train_stop t
+                      WHERE t.service_date = s.service_date AND t.train_code = s.train_code)
+             FROM train_schedule s
+             WHERE s.service_date = ?1 AND s.train_code = 'G1'",
+            params![date],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(train_no, "24000000G10L");
+    assert_eq!(cancelled, 0);
+    assert_eq!(stops, 2);
+    let (second_station, second_code): (String, String) = ledger
+        .conn
+        .query_row(
+            "SELECT station_name, station_code FROM train_stop
+             WHERE service_date = ?1 AND train_code = 'G1' AND stop_sequence = 1",
+            params![date],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(second_station, "乙站");
+    assert_eq!(second_code, "");
 
     let (status, status_revision, train_no): (i64, i64, String) = ledger
         .conn

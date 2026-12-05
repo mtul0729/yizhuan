@@ -42,10 +42,11 @@ pub use account::{
     build_trip_reminders, parse_upcoming_orders, trip_check_key,
 };
 pub use dated_snapshots::{
-    SnapshotMeta, SnapshotRecord, SnapshotSource, add_days_iso, count_timetable_trains,
-    days_between_iso, is_iso_date, load_window, load_window_from_source,
-    load_window_from_source_with_manual_stops, load_window_with_manual_stops,
-    nearest_snapshot_date,
+    SnapshotMeta, SnapshotRecord, SnapshotSchedule, SnapshotSource, SnapshotStop, add_days_iso,
+    apply_overrides_to_schedules, count_timetable_trains, days_between_iso, is_iso_date,
+    load_window, load_window_from_source, load_window_from_source_with_manual_stops,
+    load_window_with_manual_stops, materialize_snapshot_text, nearest_snapshot_date,
+    parse_snapshot_schedules,
 };
 pub use hub_recommend::{
     HUB_RECOMMEND_LIMIT, HubRecommendOptions, HubRecommendation, HubRecommender,

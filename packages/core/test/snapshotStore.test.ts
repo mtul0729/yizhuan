@@ -71,6 +71,35 @@ describe('SqliteSnapshotStore', () => {
     expect(store.read('2026-12-05')?.text).toContain('共计3趟');
   });
 
+  it('写入正文时同步写入结构化车次与停站', async () => {
+    const dir = tempDir();
+    const store = openStore(dir);
+    await store.write('2026-12-05', timetable('2026-12-05', ['G5']));
+
+    const db = new Database(path.join(dir, 'snapshots.db'), { readonly: true });
+    try {
+      const schedule = db.query(
+        'SELECT train_code, revision FROM train_schedule WHERE service_date = ?',
+      ).get('2026-12-05') as { train_code: string; revision: number };
+      expect(schedule.train_code).toBe('G5');
+      expect(schedule.revision).toBe(1);
+      const stops = db.query(`
+        SELECT station_name, arrival_minutes, departure_minutes
+        FROM train_stop WHERE service_date = ? ORDER BY stop_sequence
+      `).all('2026-12-05') as Array<{
+        station_name: string;
+        arrival_minutes: number;
+        departure_minutes: number;
+      }>;
+      expect(stops).toEqual([
+        { station_name: '甲站', arrival_minutes: 480, departure_minutes: 480 },
+        { station_name: '乙站', arrival_minutes: 600, departure_minutes: 600 },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('车次数从表头读取；空内容或 0 车次拒绝写入', async () => {
     const dir = tempDir();
     const store = openStore(dir);

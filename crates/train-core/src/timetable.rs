@@ -432,7 +432,7 @@ fn is_train_no_metadata(line: &str) -> bool {
         || rest.chars().next().is_some_and(char::is_whitespace)
 }
 
-fn train_number(code: &str) -> (i64, String) {
+pub(crate) fn train_number(code: &str) -> (i64, String) {
     let mut chars = code.chars();
     let Some(first) = chars.next() else {
         return (i64::MAX, code.to_string());
@@ -546,7 +546,10 @@ mod tests {
 
     #[test]
     fn rejects_placeholder_and_out_of_range_coordinates() {
-        assert!(!is_valid_coordinate(97.391_108_850_148_2, 37.321_127_677_461_4));
+        assert!(!is_valid_coordinate(
+            97.391_108_850_148_2,
+            37.321_127_677_461_4
+        ));
         assert!(!is_valid_coordinate(0.0, 0.0));
         assert!(!is_valid_coordinate(140.0, 40.0));
         assert!(is_valid_coordinate(116.4, 39.9));

@@ -12,6 +12,10 @@ import { parseHm } from '../text';
 import { openSnapshotsDb } from './snapshotsDb';
 import { SqliteTrainOverrideStore } from './trainOverrideStore';
 import { applyTrainOverrides } from '../trainOverride';
+import {
+  replaceSchedulesFromText,
+  scheduleTablesReady,
+} from './scheduleStore';
 
 const TRAIN_CODE_RE = /^[A-Za-z][A-Za-z0-9]*(?:\/[A-Za-z0-9]+)*$/;
 const NUMBER_ONLY_RE = /^\d{1,5}$/;
@@ -242,6 +246,124 @@ export function replaceStationDepartures(
   return rows.length;
 }
 
+/**
+ * 从 `train_schedule` / `train_stop` 重建按站索引。
+ *
+ * 结构化表是事实源；终点站没有发车，不写入索引；车次使用基本车次，
+ * 与正文解析路径保持一致。
+ */
+export function replaceStationDeparturesFromSchedules(
+  db: Database,
+  serviceDate: string,
+  revision: number,
+): number {
+  if (!scheduleTablesReady(db)) return 0;
+  const stationCodes = readStationCodes(db);
+  const rows = db
+    .query(`
+      SELECT ts.train_code, ts.cancelled, st.station_name, st.station_code,
+             st.stop_sequence, st.departure_minutes
+      FROM train_schedule ts
+      JOIN train_stop st
+        ON st.service_date = ts.service_date AND st.train_code = ts.train_code
+      WHERE ts.service_date = ?
+      ORDER BY ts.train_code, st.stop_sequence
+    `)
+    .all(serviceDate) as Array<{
+    train_code: string;
+    cancelled: number;
+    station_name: string;
+    station_code: string;
+    stop_sequence: number;
+    departure_minutes: number;
+  }>;
+
+  const trains: Array<{
+    code: string;
+    cancelled: boolean;
+    stops: Array<{
+      name: string;
+      code: string;
+      depMin: number;
+      stopSeq: number;
+    }>;
+  }> = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (trains.length === 0 || trains[trains.length - 1].code !== row.train_code) {
+      trains.push({
+        code: row.train_code,
+        cancelled: Number(row.cancelled || 0) !== 0,
+        stops: [],
+      });
+    }
+    trains[trains.length - 1].stops.push({
+      name: row.station_name,
+      code: row.station_code,
+      depMin: Number(row.departure_minutes || 0),
+      stopSeq: Number(row.stop_sequence || 0),
+    });
+  }
+
+  const departures: Omit<StationDepartureRecord, 'trainNo'>[] = [];
+  for (let i = 0; i < trains.length; i++) {
+    const train = trains[i];
+    if (train.stops.length < 2) continue;
+    const code = ServiceCalendar.baseCode(train.code);
+    for (let stopIndex = 0; stopIndex < train.stops.length - 1; stopIndex++) {
+      const stop = train.stops[stopIndex];
+      const name = indexStationName(stop.name);
+      if (!name) continue;
+      const stationCode = String(stop.code || '').trim().toUpperCase()
+        || stationCodes.get(name)
+        || '';
+      departures.push({
+        serviceDate,
+        stationName: name,
+        stationCode,
+        trainCode: code,
+        depMin: stop.depMin,
+        stopSeq: stop.stopSeq,
+        cancelled: train.cancelled,
+      });
+    }
+  }
+
+  const remove = db.query('DELETE FROM station_departure WHERE service_date = ?');
+  const insert = db.query(`
+    INSERT OR REPLACE INTO station_departure (
+      service_date, station_name, station_code, train_code,
+      dep_min, stop_seq, cancelled
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const mark = db.query(`
+    UPDATE dated_snapshot SET station_index_revision = ?
+    WHERE service_date = ?
+  `);
+  remove.run(serviceDate);
+  for (let i = 0; i < departures.length; i++) {
+    const row = departures[i];
+    insert.run(
+      row.serviceDate,
+      row.stationName,
+      row.stationCode,
+      row.trainCode,
+      row.depMin,
+      row.stopSeq,
+      row.cancelled ? 1 : 0,
+    );
+  }
+  mark.run(revision, serviceDate);
+  return departures.length;
+}
+
+function hasSchedules(db: Database, serviceDate: string): boolean {
+  if (!scheduleTablesReady(db)) return false;
+  return db
+    .query('SELECT 1 FROM train_schedule WHERE service_date = ? LIMIT 1')
+    .get(serviceDate) !== null;
+}
+
 export class SqliteStationDepartureStore {
   private readonly db: Database;
   private readonly ownsDb: boolean;
@@ -271,7 +393,8 @@ export class SqliteStationDepartureStore {
     }
     const snapshots = this.db
       .query(`
-        SELECT service_date, revision, station_index_revision, text
+        SELECT service_date, revision, station_index_revision, text,
+               data_version, source
         FROM dated_snapshot
         WHERE service_date BETWEEN ? AND ?
         ORDER BY service_date
@@ -281,21 +404,30 @@ export class SqliteStationDepartureStore {
         revision: number;
         station_index_revision: number;
         text: string;
+        data_version: string;
+        source: string;
       }>;
     for (let i = 0; i < snapshots.length; i++) {
       const snapshot = snapshots[i];
       if (Number(snapshot.station_index_revision || 0) === Number(snapshot.revision || 0)) {
         continue;
       }
-      replaceStationDepartures(
-        this.db,
-        snapshot.service_date,
-        Number(snapshot.revision || 0),
-        applyTrainOverrides(
-          String(snapshot.text || ''),
-          this.overrides.list(snapshot.service_date),
-        ),
-      );
+      const revision = Number(snapshot.revision || 0);
+      const tx = this.db.transaction(() => {
+        if (!hasSchedules(this.db, snapshot.service_date)) {
+          const merged = applyTrainOverrides(
+            String(snapshot.text || ''),
+            this.overrides.list(snapshot.service_date),
+          );
+          replaceSchedulesFromText(this.db, snapshot.service_date, merged, {
+            dataVersion: String(snapshot.data_version || ''),
+            source: String(snapshot.source || ''),
+            revision,
+          });
+        }
+        replaceStationDeparturesFromSchedules(this.db, snapshot.service_date, revision);
+      });
+      tx();
     }
 
     const rows = this.db

@@ -95,6 +95,10 @@ G1
 ```sql
 dated_snapshot(service_date, text, train_count, data_version, fetched_at, source,
                revision, content_hash, station_index_revision)
+train_schedule(service_date, train_code, train_no, cancelled, data_version,
+               source, source_priority, revision)
+train_stop(service_date, train_code, stop_sequence, station_name, station_code,
+           arrival_minutes, departure_minutes)
 station_departure(service_date, station_name, station_code, train_code,
                   dep_min, stop_seq, cancelled)
 train_service_status(train_code, service_date, status, checked_at, source,
@@ -121,18 +125,28 @@ derived_provenance(kind, key, source, source_priority, checked_at, data_version,
 derived_provenance_state(key, fingerprint, updated_at)
 ```
 
-建库与升级由 `snapshotsDb.ts` 统一负责，用 `PRAGMA user_version` 记录 schema
-版本（当前 v11）。`dated_snapshot.revision` 只在排班正文变化时递增；
-`content_hash` 是去掉身份元数据后的正文 SHA-256。补齐 `@train_no` 或站电报码
-不改变时刻表，因此不升 revision、不让逐车状态失效；重复同步相同内容只刷新
-取数时间。
+建库与升级由 `crates/train-host/src/snapshots/schema.rs` 统一负责，用
+`PRAGMA user_version` 记录 schema 版本（当前 v12）；
+`packages/core/src/server/snapshotsDb.ts` 保持同一版本，供仍使用 TypeScript
+数据层的测试与契约代码打开同一数据库。
+
+`train_schedule` / `train_stop` 是整日时刻表的权威结构：一行车次加逐站行，
+分钟数从服务日 `00:00` 起算，跨日停站保留 `>= 1440` 的累计值。
+`dated_snapshot.text` 只是可重建的物化缓存，用于导出、人工查看和旧工具回退；
+搜索与按站索引都直接读表，不再解析正文。
+
+`dated_snapshot.revision` 只在排班正文变化时递增；`content_hash` 是去掉身份
+元数据后的正文 SHA-256。补齐 `@train_no` 或站电报码不改变时刻表，因此不升
+revision、不让逐车状态失效；重复同步相同内容只刷新取数时间。
 
 `train_override` 是单趟补全或校正的落点：`text` 存该车次的块正文（可选
-`@cancelled` / `@train_no`，车次行与逐站行），读取整日快照时按车次替换或追加。
+`@cancelled` / `@train_no`，车次行与逐站行），写入时展开进
+`train_schedule` / `train_stop`，读取表行即可得到合并结果。
 它不改 `dated_snapshot.revision`，`revision` 只在该块内容变化时递增，因此校正
 一趟车不会让当天其他车次的逐车状态失效。写入走
-`SqliteSnapshotStore.writeTrainOverride`，同一事务内重建该日 `station_departure`
-索引；清理快照时一并删除。覆盖只是 12306 的增量校订，不替代整日正文。
+`SqliteSnapshotStore.writeTrainOverride`，同一事务内重写该日结构化车次与
+`station_departure` 索引；清理快照时一并删除。覆盖只是 12306 的增量校订，
+不替代整日表行。
 
 `snapshots train <车次> --date` 执行单趟同步：用 12306 `train_no` 拉停站，与
 合并后的正文逐站对比，缺车次新增、有差异才写覆盖，相同结果只刷新 `checked_at`。
@@ -167,7 +181,7 @@ B 两站，取两站都出现的车次与快照对比；缺失车次逐趟拉停
 `train_no`，由 SQL 按当前快照与身份表回填。账本写入失败会连同正文、状态与身份
 一起回滚；不存在“快照已换、账本仍指向过期车次”的中间状态。
 
-`station_departure` 是快照正文的派生索引，不是第二份完整时刻表。它按规范化站名
+`station_departure` 是 `train_stop` 的派生索引，不是第二份完整时刻表。它按规范化站名
 （统一去掉“火车站 / 车站 / 站”后缀）记录各站发车，`dep_min` 是相对服务日
 `00:00` 的绝对分钟，跨日车会大于 1440；终点站没有发车，因此不入索引。停运车
 仍然保留，用 `cancelled` 标记。写快照时同步重建该服务日的索引；缺少索引的快照

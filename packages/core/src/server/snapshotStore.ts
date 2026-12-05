@@ -18,7 +18,8 @@ import type {
 } from '../snapshotSource';
 import { hashSnapshotText, openSnapshotsDb } from './snapshotsDb';
 import { enrichSnapshotFromDb } from './snapshotIdentity';
-import { replaceStationDepartures } from './stationDepartureStore';
+import { replaceStationDeparturesFromSchedules } from './stationDepartureStore';
+import { deleteSchedules, replaceSchedulesFromText } from './scheduleStore';
 import {
   SqliteTrainOverrideStore,
   type TrainOverrideRecord,
@@ -145,7 +146,13 @@ export class SqliteSnapshotStore implements SnapshotSource, SnapshotWriter {
       .get(serviceDate) as Record<string, unknown>;
     const meta = mapMeta(stored);
     const mergedText = this.merge(serviceDate, storedText);
-    replaceStationDepartures(this.db, serviceDate, Number(meta.revision || 0), mergedText);
+    const revision = Number(meta.revision || 0);
+    replaceSchedulesFromText(this.db, serviceDate, mergedText, {
+      dataVersion: meta.dataVersion,
+      source: meta.source,
+      revision,
+    });
+    replaceStationDeparturesFromSchedules(this.db, serviceDate, revision);
     return meta;
   }
 
@@ -154,6 +161,7 @@ export class SqliteSnapshotStore implements SnapshotSource, SnapshotWriter {
     const tx = this.db.transaction(() => {
       this.db.query('DELETE FROM station_departure WHERE service_date = ?').run(serviceDate);
       this.overrides.removeDate(serviceDate);
+      deleteSchedules(this.db, serviceDate);
       this.db.query('DELETE FROM dated_snapshot WHERE service_date = ?').run(serviceDate);
     });
     tx();
@@ -192,16 +200,25 @@ export class SqliteSnapshotStore implements SnapshotSource, SnapshotWriter {
   /** 用“整日正文 + 覆盖”重建索引；没有快照时留待写入时处理。 */
   private rebuildIndex(serviceDate: string): void {
     const row = this.db
-      .query('SELECT revision, text FROM dated_snapshot WHERE service_date = ?')
-      .get(serviceDate) as { revision?: number; text?: string } | null;
+      .query(`
+        SELECT revision, text, data_version, source
+        FROM dated_snapshot WHERE service_date = ?
+      `)
+      .get(serviceDate) as {
+      revision?: number;
+      text?: string;
+      data_version?: string;
+      source?: string;
+    } | null;
     if (!row) return;
     const merged = this.merge(serviceDate, String(row.text || ''));
-    replaceStationDepartures(
-      this.db,
-      serviceDate,
-      Number(row.revision || 0),
-      merged,
-    );
+    const revision = Number(row.revision || 0);
+    replaceSchedulesFromText(this.db, serviceDate, merged, {
+      dataVersion: String(row.data_version || ''),
+      source: String(row.source || ''),
+      revision,
+    });
+    replaceStationDeparturesFromSchedules(this.db, serviceDate, revision);
   }
 
   /** 只保留最新的 keep 份快照，返回被删除的日期。 */
@@ -218,6 +235,7 @@ export class SqliteSnapshotStore implements SnapshotSource, SnapshotWriter {
       for (const date of dates) {
         removeIndex.run(date);
         this.overrides.removeDate(date);
+        deleteSchedules(this.db, date);
         remove.run(date);
       }
     });

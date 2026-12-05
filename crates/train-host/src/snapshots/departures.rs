@@ -48,9 +48,9 @@ impl SqliteStationDepartureStore {
             return Ok(StationDepartureQuery::default());
         }
 
-        let snapshots: Vec<(String, i64, i64, String)> = {
+        let snapshots: Vec<(String, i64, i64)> = {
             let mut statement = self.conn.prepare(
-                "SELECT service_date, revision, station_index_revision, text
+                "SELECT service_date, revision, station_index_revision
                  FROM dated_snapshot
                  WHERE service_date BETWEEN ?1 AND ?2
                  ORDER BY service_date",
@@ -60,7 +60,6 @@ impl SqliteStationDepartureStore {
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
                 ))
             })?;
             let mut snapshots = Vec::new();
@@ -71,21 +70,15 @@ impl SqliteStationDepartureStore {
         };
 
         // 旧快照只在首次查询时补索引，之后直接读派生表。
-        let stale: Vec<&(String, i64, i64, String)> = snapshots
+        let stale: Vec<&(String, i64, i64)> = snapshots
             .iter()
-            .filter(|(_, revision, index_revision, _)| *revision != *index_revision)
+            .filter(|(_, revision, index_revision)| *revision != *index_revision)
             .collect();
         if !stale.is_empty() {
             let transaction = self.conn.transaction()?;
             let station_codes = load_station_codes_on(&transaction)?;
-            for (service_date, revision, _, text) in stale {
-                rebuild_station_index_on(
-                    &transaction,
-                    service_date,
-                    *revision,
-                    text,
-                    &station_codes,
-                )?;
+            for (service_date, revision, _) in stale {
+                rebuild_station_index_on(&transaction, service_date, *revision, &station_codes)?;
             }
             transaction.commit()?;
         }
