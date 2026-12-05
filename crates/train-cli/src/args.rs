@@ -54,6 +54,27 @@ pub(crate) enum Command {
     Provenance(ProvenanceArgs),
 }
 
+impl Command {
+    pub(crate) fn json(&self) -> bool {
+        match self {
+            Self::Search(args) => args.json,
+            Self::Stations(args) => args.json,
+            Self::Info(args) => args.json,
+            Self::Stops(args) => args.json,
+            Self::Stats(args) => args.json,
+            Self::Direct(args) => args.json,
+            Self::Multi(args) => args.json,
+            Self::Split(args) => args.json,
+            Self::Hubs(args) => args.json,
+            Self::Online(args) => args.json,
+            Self::Snapshots(args) => args.command.json(),
+            Self::Update(args) => args.json,
+            Self::DataCheck(args) => args.json,
+            Self::Provenance(args) => args.json,
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 pub(crate) struct StatsArgs {
     /// 数据目录；默认使用仓库内的种子数据
@@ -302,6 +323,25 @@ pub(crate) enum SnapshotsCommand {
     Discover(SnapshotDiscoverArgs),
     /// 为已核验车次补 12306 `train_no`，并导入站名电报码
     Identity(SnapshotIdentityArgs),
+}
+
+impl SnapshotsCommand {
+    pub(crate) fn json(&self) -> bool {
+        match self {
+            Self::Plan(args) => args.json,
+            Self::Sync(args) => args.json,
+            Self::Enqueue(args) => args.json,
+            Self::List(args) => args.json,
+            Self::Prune(args) => args.json,
+            Self::Render(_) => false,
+            Self::Train(args) => args.json,
+            Self::Station(args) => args.json,
+            Self::Status(args) => args.json,
+            Self::DiscoveryStats(args) => args.json,
+            Self::Discover(args) => args.json,
+            Self::Identity(args) => args.json,
+        }
+    }
 }
 
 #[derive(Debug, Args)]

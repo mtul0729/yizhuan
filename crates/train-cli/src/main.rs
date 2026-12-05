@@ -1,8 +1,10 @@
+use std::error::Error as _;
 use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{
     CommandFactory, FromArgMatches,
+    builder::BoolishValueParser,
     error::{ContextKind, ErrorKind},
 };
 
@@ -11,16 +13,16 @@ use commands::{
     run_data_check, run_direct, run_hubs, run_info, run_multi, run_online, run_provenance,
     run_search, run_snapshots, run_split, run_stations, run_stats, run_stops, run_update,
 };
+use error::{ErrorCode, report};
 
 mod args;
 mod commands;
+mod error;
 mod output;
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
-    let wants_json = argv.iter().any(|arg| arg == "--json");
-    let cli = match Cli::command()
-        .bin_name("yizhuan")
+    let cli = match command()
         .try_get_matches_from(&argv)
         .and_then(|matches| Cli::from_arg_matches(&matches))
     {
@@ -34,15 +36,16 @@ fn main() -> ExitCode {
                 println!("{}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
-            let message = parse_error_message(&error);
-            if wants_json {
-                print_error_json(&message);
-            } else {
-                eprintln!("错误：{message}");
-            }
-            return ExitCode::from(2);
+            let (message, usage) = parse_error(&error);
+            return report(
+                ErrorCode::InvalidArgs,
+                &message,
+                usage.as_deref(),
+                error::env_json_enabled(),
+            );
         }
     };
+    let json = cli.command.json();
     let result: Result<ExitCode> = match cli.command {
         Command::Search(args) => run_search(args).map(|_| ExitCode::SUCCESS),
         Command::Stations(args) => run_stations(args).map(|_| ExitCode::SUCCESS),
@@ -61,44 +64,80 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(code) => code,
-        Err(message) => {
-            if wants_json {
-                print_error_json(&message.to_string());
-            } else {
-                eprintln!("错误：{message}");
-            }
-            ExitCode::FAILURE
-        }
+        Err(message) => report(ErrorCode::CommandFailed, &message.to_string(), None, json),
     }
+}
+
+fn command() -> clap::Command {
+    attach_json_env(Cli::command().bin_name("yizhuan"))
+}
+
+fn attach_json_env(mut command: clap::Command) -> clap::Command {
+    if command.get_arguments().any(|arg| arg.get_id() == "json") {
+        command = command.mut_arg("json", |arg| {
+            arg.env("YIZHUAN_JSON")
+                .value_parser(BoolishValueParser::new())
+        });
+    }
+    command.mut_subcommands(attach_json_env)
+}
+
+fn parse_error(error: &clap::Error) -> (String, Option<String>) {
+    let usage = error.get(ContextKind::Usage).map(ToString::to_string);
+    (parse_error_message(error), usage)
 }
 
 fn parse_error_message(error: &clap::Error) -> String {
+    let context = |kind| error.get(kind).map(ToString::to_string);
     match error.kind() {
-        ErrorKind::MissingRequiredArgument => error
-            .get(ContextKind::Usage)
-            .map(|usage| {
-                format!(
-                    "参数个数不对。{}",
-                    usage.to_string().replacen("Usage: ", "用法：", 1)
-                )
-            })
-            .unwrap_or_else(|| error.to_string().trim().to_string()),
-        ErrorKind::ArgumentConflict => match (
-            error.get(ContextKind::PriorArg),
-            error.get(ContextKind::InvalidArg),
-        ) {
-            (Some(prior), Some(invalid)) => format!("{prior} 与 {invalid} 只能指定一个"),
-            _ => error.to_string().trim().to_string(),
+        ErrorKind::MissingRequiredArgument => "缺少必需参数".to_string(),
+        ErrorKind::ArgumentConflict => {
+            match (
+                context(ContextKind::PriorArg),
+                context(ContextKind::InvalidArg)
+                    .or_else(|| context(ContextKind::InvalidSubcommand)),
+            ) {
+                (Some(prior), Some(invalid)) => format!("{prior} 与 {invalid} 只能指定一个"),
+                _ => "参数冲突".to_string(),
+            }
+        }
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
+            match (
+                context(ContextKind::InvalidArg),
+                context(ContextKind::InvalidValue),
+            ) {
+                (Some(arg), Some(value)) => match error.source() {
+                    Some(source) => format!("参数 {arg} 的值 {value} 不合法：{source}"),
+                    None => format!("参数 {arg} 的值 {value} 不合法"),
+                },
+                _ => "参数值不合法".to_string(),
+            }
+        }
+        ErrorKind::UnknownArgument => context(ContextKind::InvalidArg)
+            .map(|arg| format!("未知参数：{arg}"))
+            .unwrap_or_else(|| "未知参数".to_string()),
+        ErrorKind::InvalidSubcommand => context(ContextKind::InvalidSubcommand)
+            .map(|sub| format!("未知子命令：{sub}"))
+            .unwrap_or_else(|| "未知子命令".to_string()),
+        ErrorKind::MissingSubcommand => context(ContextKind::InvalidSubcommand)
+            .map(|parent| format!("{parent} 后缺少子命令"))
+            .unwrap_or_else(|| "缺少子命令".to_string()),
+        ErrorKind::TooManyValues => match context(ContextKind::InvalidArg) {
+            Some(arg) => format!("参数 {arg} 的值过多"),
+            None => "参数值过多".to_string(),
         },
-        _ => error.to_string().trim().to_string(),
-    }
-}
-
-fn print_error_json(message: &str) {
-    let value = serde_json::json!({ "ok": false, "error": message });
-    match serde_json::to_string_pretty(&value) {
-        Ok(text) => println!("{text}"),
-        Err(_) => println!("{{\"ok\":false,\"error\":\"未知错误\"}}"),
+        ErrorKind::TooFewValues => match context(ContextKind::InvalidArg) {
+            Some(arg) => format!("参数 {arg} 的值过少"),
+            None => "参数值过少".to_string(),
+        },
+        ErrorKind::WrongNumberOfValues => match context(ContextKind::InvalidArg) {
+            Some(arg) => format!("参数 {arg} 的值个数不对"),
+            None => "参数值个数不对".to_string(),
+        },
+        ErrorKind::NoEquals => context(ContextKind::InvalidArg)
+            .map(|arg| format!("参数 {arg} 需要用等号传值"))
+            .unwrap_or_else(|| "参数需要用等号传值".to_string()),
+        _ => "参数不合法".to_string(),
     }
 }
 

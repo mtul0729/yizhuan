@@ -78,6 +78,104 @@ fn version_and_help_use_the_package_version() {
 }
 
 #[test]
+fn parse_errors_report_invalid_args_and_raw_usage() {
+    let output = Command::new(binary())
+        .env("YIZHUAN_JSON", "1")
+        .arg("search")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["ok"], false);
+    assert_eq!(payload["code"], "invalid_args");
+    let message = payload["message"].as_str().unwrap();
+    assert!(message.contains("缺少必需参数"), "{message}");
+    let usage = payload["usage"].as_str().unwrap();
+    assert!(usage.starts_with("Usage:"), "{usage}");
+    assert!(usage.contains("yizhuan search"), "{usage}");
+}
+
+#[test]
+fn argument_conflicts_report_invalid_args() {
+    let output = Command::new(binary())
+        .env("YIZHUAN_JSON", "1")
+        .args([
+            "search",
+            "北京南",
+            "上海虹桥",
+            "--date",
+            "2026-01-01",
+            "--dates",
+            "2026-01-02",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["code"], "invalid_args");
+    let message = payload["message"].as_str().unwrap();
+    assert!(message.contains("只能指定一个"), "{message}");
+    assert!(payload["usage"].as_str().unwrap().starts_with("Usage:"));
+}
+
+#[test]
+fn runtime_errors_report_command_failed() {
+    let dir = TempDir::new("missing-data");
+    let output = Command::new(binary())
+        .args(["data-check", "--json", "--data-dir"])
+        .arg(dir.0.join("missing"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["ok"], false);
+    assert_eq!(payload["code"], "command_failed");
+    assert!(payload["message"].as_str().unwrap().contains("数据目录"));
+    assert!(payload.get("usage").is_none());
+}
+
+#[test]
+fn json_env_switch_works_without_the_flag() {
+    let output = Command::new(binary())
+        .env("YIZHUAN_JSON", "1")
+        .args(["data-check", "--data-dir"])
+        .arg(repo_root().join("data/base"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["ok"], true);
+
+    let parse_error = Command::new(binary())
+        .env("YIZHUAN_JSON", "1")
+        .arg("search")
+        .output()
+        .unwrap();
+    assert_eq!(parse_error.status.code(), Some(2));
+    let payload: serde_json::Value = serde_json::from_slice(&parse_error.stdout).unwrap();
+    assert_eq!(payload["code"], "invalid_args");
+}
+
+#[test]
+fn json_as_a_value_does_not_switch_output_mode() {
+    let output = Command::new(binary())
+        .env_remove("YIZHUAN_JSON")
+        .args(["stations", "--", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_err());
+}
+
+#[test]
 fn data_check_reads_tracked_seed_data() {
     let output = Command::new(binary())
         .args(["data-check", "--json", "--data-dir"])
