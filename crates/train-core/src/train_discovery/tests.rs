@@ -701,3 +701,98 @@ fn notice_is_empty_without_remaining_trains() {
     assert_eq!(discovery_notice(0), "");
     assert!(discovery_notice(3).contains("还有 3 趟"));
 }
+
+#[test]
+fn pure_plan_filters_reverse_candidates_and_truncates_budget() {
+    let snapshot = timetable(
+        "2026-12-07",
+        &["G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00"],
+    );
+    let coverage = DiscoveryCoverage::from_snapshot("2026-12-07", &snapshot, "甲站", "乙站");
+    let found = board(
+        vec![
+            train("G1", "240000G1", "甲站", "乙站"),
+            train("G6", "240000G6", "乙站", "甲站"),
+            train("G8", "240000G8", "丙站", "乙站"),
+            train("G9", "240000G9", "甲站", "乙站"),
+        ],
+        &["G1", "G6", "G9"],
+        &["G1", "G6", "G8", "G9"],
+    );
+    let plan = plan_board_candidates(&found, "甲站", "乙站", &coverage);
+    assert!(!plan.fallback_tried);
+    assert_eq!(
+        plan.candidates
+            .iter()
+            .map(|entry| entry.code.as_str())
+            .collect::<Vec<_>>(),
+        ["G1", "G9"]
+    );
+
+    let budget = plan_discovery_budget(&plan.candidates, &coverage, 0);
+    assert_eq!(budget.candidates, 2);
+    assert_eq!(budget.missing, 1);
+    assert_eq!(budget.remaining, 1);
+    assert_eq!(budget.budget_skipped, 1);
+    assert!(budget.selected.is_empty());
+    assert_eq!(
+        discovery_selection_reason(2, &budget, false),
+        "超出本次补全预算"
+    );
+}
+
+#[test]
+fn pure_plan_falls_back_when_intersection_is_already_covered() {
+    let snapshot = timetable(
+        "2026-12-07",
+        &["G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00"],
+    );
+    let coverage = DiscoveryCoverage::from_snapshot("2026-12-07", &snapshot, "甲站", "乙站");
+    let found = board(
+        vec![train("G1", "240000G1", "甲站", "乙站")],
+        &["G1"],
+        &["G1"],
+    );
+    let plan = plan_board_candidates(&found, "甲站", "乙站", &coverage);
+    assert!(plan.fallback_tried);
+    assert_eq!(plan.candidates.len(), 1);
+    let budget = plan_discovery_budget(&plan.candidates, &coverage, 4);
+    assert_eq!(budget.missing, 0);
+    assert!(budget.selected.is_empty());
+    assert_eq!(
+        discovery_selection_reason(2, &budget, plan.fallback_tried),
+        "站对交集为空；出发站大屏也没有未入库的终到匹配车次"
+    );
+}
+
+#[test]
+fn pure_budget_plan_preserves_candidate_order() {
+    let snapshot = timetable(
+        "2026-12-07",
+        &["G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00"],
+    );
+    let coverage = DiscoveryCoverage::from_snapshot("2026-12-07", &snapshot, "甲站", "乙站");
+    let candidates = vec![
+        DiscoverCandidate {
+            code: "G9".to_string(),
+            train_no: "240000G9".to_string(),
+            from: "甲站".to_string(),
+            to: "乙站".to_string(),
+        },
+        DiscoverCandidate {
+            code: "G2".to_string(),
+            train_no: "240000G2".to_string(),
+            from: "甲站".to_string(),
+            to: "乙站".to_string(),
+        },
+    ];
+    let plan = plan_discovery_budget(&candidates, &coverage, 1);
+    assert_eq!(
+        plan.selected
+            .iter()
+            .map(|entry| entry.code.as_str())
+            .collect::<Vec<_>>(),
+        ["G9"]
+    );
+    assert_eq!(plan.remaining, 1);
+}

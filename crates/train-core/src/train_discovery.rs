@@ -9,7 +9,8 @@ use crate::dated_snapshots::is_iso_date;
 use crate::snapshot_identity::station_key_of;
 use crate::station_departure::{parse_station_departures, parse_train_terminals};
 use crate::train_sync::{
-    TrainStopStore, TrainStopSyncAction, TrainStopSyncOptions, sync_train_stops,
+    TrainStopStore, TrainStopSyncAction, TrainStopSyncOptions, TrainStopSyncResult,
+    sync_train_stops,
 };
 use crate::types::Journey;
 
@@ -164,10 +165,20 @@ pub struct DiscoverWindowOptions<'a> {
 }
 
 fn empty_result(options: &DiscoverWindowOptions<'_>, reason: &str) -> DiscoverWindowResult {
+    empty_discovery_result(options.service_date, options.from, options.to, reason)
+}
+
+/// 构造一条没有实际补全动作的结果。
+pub fn empty_discovery_result(
+    service_date: &str,
+    from: &str,
+    to: &str,
+    reason: &str,
+) -> DiscoverWindowResult {
     DiscoverWindowResult {
-        service_date: options.service_date.to_string(),
-        from: options.from.to_string(),
-        to: options.to.to_string(),
+        service_date: service_date.to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
         reason: reason.to_string(),
         cached: false,
         queried: 0,
@@ -185,6 +196,256 @@ fn empty_result(options: &DiscoverWindowOptions<'_>, reason: &str) -> DiscoverWi
     }
 }
 
+/// 本地快照对一个站对的覆盖；用于判断候选车次是否已经能查到。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscoveryCoverage {
+    stops: HashMap<String, HashMap<String, usize>>,
+    terminals: HashMap<String, String>,
+    from_key: String,
+    to_key: String,
+}
+
+impl DiscoveryCoverage {
+    /// 从整日快照正文解析站序与终到站；解析失败按“不完整”处理。
+    pub fn from_snapshot(service_date: &str, snapshot: &str, from: &str, to: &str) -> Self {
+        let mut stops: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        for row in parse_station_departures(service_date, snapshot, &HashMap::new()) {
+            let train = stops.entry(row.train_code).or_default();
+            let name = station_key_of(&row.station_name);
+            let seen = train.get(&name).copied();
+            if seen.is_none_or(|seen| row.stop_seq < seen) {
+                train.insert(name, row.stop_seq);
+            }
+        }
+        Self {
+            stops,
+            terminals: parse_train_terminals(snapshot),
+            from_key: station_key_of(from),
+            to_key: station_key_of(to),
+        }
+    }
+
+    /// 本地快照是否已经覆盖 `from → to`，或该车终到查询终点。
+    pub fn is_locally_complete(&self, train_code: &str) -> bool {
+        let Some(stops) = self.stops.get(train_code) else {
+            return false;
+        };
+        let Some(from_seq) = stops.get(&self.from_key).copied() else {
+            return false;
+        };
+        match stops.get(&self.to_key).copied() {
+            Some(to_seq) => from_seq < to_seq,
+            None => {
+                station_key_of(
+                    self.terminals
+                        .get(train_code)
+                        .map(String::as_str)
+                        .unwrap_or(""),
+                ) == self.to_key
+            }
+        }
+    }
+}
+
+/// 车站大屏候选的纯规划结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscoveryCandidatePlan {
+    pub candidates: Vec<DiscoverCandidate>,
+    pub fallback_tried: bool,
+}
+
+/// 过滤缓存里与查询方向相反的车次；缓存版本升级后可整体替换。
+pub fn filter_cached_candidates(
+    candidates: Vec<DiscoverCandidate>,
+    from: &str,
+    to: &str,
+) -> Vec<DiscoverCandidate> {
+    let from_key = station_key_of(from);
+    let to_key = station_key_of(to);
+    candidates
+        .into_iter()
+        .filter(|entry| !is_reverse_candidate(entry, &from_key, &to_key))
+        .collect()
+}
+
+/// 把车站大屏结果收敛成候选列表：先取两端交集，必要时用出发站大屏兜底。
+pub fn plan_board_candidates(
+    found: &StationBoardResult,
+    from: &str,
+    to: &str,
+    coverage: &DiscoveryCoverage,
+) -> DiscoveryCandidatePlan {
+    let from_key = station_key_of(from);
+    let to_key = station_key_of(to);
+    let from_codes = found.by_station_name.get(from).cloned().unwrap_or_default();
+    let to_codes = found.by_station_name.get(to).cloned().unwrap_or_default();
+    let train_by_code: HashMap<&str, &DiscoveredTrain> = found
+        .trains
+        .iter()
+        .map(|train| (train.code.as_str(), train))
+        .collect();
+    let rank_by_terminal = |codes: &HashSet<String>| -> Vec<DiscoverCandidate> {
+        let mut ranked: Vec<(u8, DiscoverCandidate)> = codes
+            .iter()
+            .filter_map(|code| {
+                let train = train_by_code.get(code.as_str())?;
+                if station_key_of(&train.to) != to_key {
+                    return None;
+                }
+                let rank = if station_key_of(&train.from) == from_key {
+                    0
+                } else {
+                    1
+                };
+                Some((
+                    rank,
+                    DiscoverCandidate {
+                        code: code.clone(),
+                        train_no: train.train_no.clone(),
+                        from: train.from.clone(),
+                        to: train.to.clone(),
+                    },
+                ))
+            })
+            .collect();
+        ranked.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.code.cmp(&right.1.code))
+        });
+        ranked.into_iter().map(|(_, candidate)| candidate).collect()
+    };
+
+    let mut intersection: Vec<DiscoverCandidate> = Vec::new();
+    for code in &from_codes {
+        if !to_codes.contains(code) {
+            continue;
+        }
+        let train = train_by_code.get(code.as_str());
+        // 大屏同时包含到达车：始发站是查询终点、或终到站是查询起点的车
+        // 都是反方向，别浪费停站预算。
+        let candidate = DiscoverCandidate {
+            code: code.clone(),
+            train_no: train
+                .map(|train| train.train_no.clone())
+                .unwrap_or_default(),
+            from: train.map(|train| train.from.clone()).unwrap_or_default(),
+            to: train.map(|train| train.to.clone()).unwrap_or_default(),
+        };
+        if is_reverse_candidate(&candidate, &from_key, &to_key) {
+            continue;
+        }
+        intersection.push(candidate);
+    }
+    // 终到站就是查询终点的车更像直达车，优先用预算。
+    intersection.sort_by(|left, right| {
+        let left_rank = if station_key_of(&left.to) == to_key {
+            0
+        } else {
+            1
+        };
+        let right_rank = if station_key_of(&right.to) == to_key {
+            0
+        } else {
+            1
+        };
+        left_rank
+            .cmp(&right_rank)
+            .then_with(|| left.code.cmp(&right.code))
+    });
+    let mut fallback_tried = false;
+    let mut candidates = intersection;
+    if !candidates
+        .iter()
+        .any(|entry| !coverage.is_locally_complete(&entry.code))
+    {
+        // 交集为空、或交集车次本地都已覆盖，不代表没有直达车：车站大屏
+        // 可能在某一端漏了车次。用出发站大屏兜底，只认终到站匹配的车次。
+        fallback_tried = true;
+        candidates = rank_by_terminal(&from_codes);
+    }
+    DiscoveryCandidatePlan {
+        candidates,
+        fallback_tried,
+    }
+}
+
+/// 缺失车次与预算截断的纯规划结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscoveryBudgetPlan {
+    pub candidates: usize,
+    pub missing: usize,
+    pub remaining: usize,
+    pub budget_skipped: usize,
+    pub selected: Vec<DiscoverCandidate>,
+}
+
+/// 按本地覆盖过滤缺失车次，并按预算截断；顺序保持不变。
+pub fn plan_discovery_budget(
+    candidates: &[DiscoverCandidate],
+    coverage: &DiscoveryCoverage,
+    budget: usize,
+) -> DiscoveryBudgetPlan {
+    let missing: Vec<&DiscoverCandidate> = candidates
+        .iter()
+        .filter(|entry| !coverage.is_locally_complete(&entry.code))
+        .collect();
+    let selected: Vec<DiscoverCandidate> = missing
+        .iter()
+        .take(budget)
+        .map(|entry| (*entry).clone())
+        .collect();
+    DiscoveryBudgetPlan {
+        candidates: candidates.len(),
+        missing: missing.len(),
+        remaining: missing.len() - selected.len(),
+        budget_skipped: missing.len() - selected.len(),
+        selected,
+    }
+}
+
+/// 没有选中任何车次时的用户提示。
+pub fn discovery_selection_reason(
+    queried: usize,
+    plan: &DiscoveryBudgetPlan,
+    fallback_tried: bool,
+) -> String {
+    if plan.missing > 0 {
+        "超出本次补全预算".to_string()
+    } else if queried == 0 && plan.candidates == 0 {
+        "缺少站名电报码；先运行 snapshots sync 或更新离线包".to_string()
+    } else if fallback_tried {
+        "站对交集为空；出发站大屏也没有未入库的终到匹配车次".to_string()
+    } else {
+        "没有发现缺失车次".to_string()
+    }
+}
+
+/// 单趟同步结果的计数聚合。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscoverySyncTally {
+    pub created: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    pub failed: usize,
+    pub skipped: Vec<DiscoverySkip>,
+}
+
+impl DiscoverySyncTally {
+    pub fn record(&mut self, train_code: &str, synced: &TrainStopSyncResult) {
+        match synced.action {
+            TrainStopSyncAction::Created => self.created += 1,
+            TrainStopSyncAction::Updated => self.updated += 1,
+            TrainStopSyncAction::Unchanged => self.unchanged += 1,
+            TrainStopSyncAction::Failed => self.failed += 1,
+            TrainStopSyncAction::Skipped => self.skipped.push(DiscoverySkip {
+                train_code: train_code.to_string(),
+                reason: synced.reason.clone(),
+            }),
+        }
+    }
+}
+
 fn iso_at_ms(now_ms: i64) -> Result<String, String> {
     let timestamp = jiff::Timestamp::from_millisecond(now_ms)
         .map_err(|error| format!("时间戳超出可表示范围：{error}"))?;
@@ -199,6 +460,28 @@ fn finish(
     let Some(stats) = stats else {
         return result;
     };
+    let delta = match discovery_audit_delta(options, &result) {
+        Ok(delta) => delta,
+        Err(error) => {
+            if let Some(log) = options.log {
+                log(&format!("发现统计写入失败（不影响补全）：{error}"));
+            }
+            return result;
+        }
+    };
+    if let Err(error) = stats.record(&delta)
+        && let Some(log) = options.log
+    {
+        log(&format!("发现统计写入失败（不影响补全）：{error}"));
+    }
+    result
+}
+
+/// 把一次补全结果聚合成观测增量；时间戳非法时返回错误。
+pub fn discovery_audit_delta(
+    options: &DiscoverWindowOptions<'_>,
+    result: &DiscoverWindowResult,
+) -> Result<DiscoveryAuditDelta, String> {
     let mut skip_no_train_no = 0usize;
     let mut skip_not_in_sequence = 0usize;
     let mut skip_sparse_stops = 0usize;
@@ -211,16 +494,8 @@ fn finish(
             DiscoverySkipReason::Other => skip_other += 1,
         }
     }
-    let at = match iso_at_ms(options.now_ms) {
-        Ok(at) => at,
-        Err(error) => {
-            if let Some(log) = options.log {
-                log(&format!("发现统计写入失败（不影响补全）：{error}"));
-            }
-            return result;
-        }
-    };
-    let delta = DiscoveryAuditDelta {
+    let at = iso_at_ms(options.now_ms)?;
+    Ok(DiscoveryAuditDelta {
         service_date: result.service_date.clone(),
         from_station: result.from.clone(),
         to_station: result.to.clone(),
@@ -247,13 +522,7 @@ fn finish(
         budget_skipped: result.budget_skipped,
         remaining: result.remaining,
         at,
-    };
-    if let Err(error) = stats.record(&delta)
-        && let Some(log) = options.log
-    {
-        log(&format!("发现统计写入失败（不影响补全）：{error}"));
-    }
-    result
+    })
 }
 
 fn is_reverse_candidate(candidate: &DiscoverCandidate, from_key: &str, to_key: &str) -> bool {
@@ -289,30 +558,8 @@ where
         return Ok(empty_result(options, "该服务日没有快照"));
     };
 
-    let mut local_stops: HashMap<String, HashMap<String, usize>> = HashMap::new();
-    for row in parse_station_departures(service_date, &snapshot, &HashMap::new()) {
-        let stops = local_stops.entry(row.train_code).or_default();
-        let name = station_key_of(&row.station_name);
-        let seen = stops.get(&name).copied();
-        if seen.is_none_or(|seen| row.stop_seq < seen) {
-            stops.insert(name, row.stop_seq);
-        }
-    }
-    let from_key = station_key_of(options.from);
-    let to_key = station_key_of(options.to);
-    let terminals = parse_train_terminals(&snapshot);
-    let locally_complete = |code: &str| -> bool {
-        let Some(stops) = local_stops.get(code) else {
-            return false;
-        };
-        let Some(from_seq) = stops.get(&from_key).copied() else {
-            return false;
-        };
-        match stops.get(&to_key).copied() {
-            Some(to_seq) => from_seq < to_seq,
-            None => station_key_of(terminals.get(code).map(String::as_str).unwrap_or("")) == to_key,
-        }
-    };
+    let coverage =
+        DiscoveryCoverage::from_snapshot(service_date, &snapshot, options.from, options.to);
 
     let ttl_ms = options.ttl_ms.unwrap_or(DEFAULT_DISCOVERY_TTL_MS);
     // v5 起同时过滤“终到查询起点”的反方向车，旧键直接失效。
@@ -325,9 +572,7 @@ where
         .and_then(|cache| cache.get(DISCOVERY_CACHE_NAMESPACE, &cache_key))
     {
         cached = true;
-        hit.into_iter()
-            .filter(|entry| !is_reverse_candidate(entry, &from_key, &to_key))
-            .collect()
+        filter_cached_candidates(hit, options.from, options.to)
     } else {
         let found = match discover(
             service_date,
@@ -341,96 +586,9 @@ where
             }
         };
         queried = found.queried;
-        let from_codes = found
-            .by_station_name
-            .get(options.from)
-            .cloned()
-            .unwrap_or_default();
-        let to_codes = found
-            .by_station_name
-            .get(options.to)
-            .cloned()
-            .unwrap_or_default();
-        let mut train_by_code: HashMap<String, DiscoveredTrain> = HashMap::new();
-        for train in found.trains {
-            train_by_code.insert(train.code.clone(), train);
-        }
-        let rank_by_terminal = |codes: &HashSet<String>| -> Vec<DiscoverCandidate> {
-            let mut ranked: Vec<(u8, DiscoverCandidate)> = codes
-                .iter()
-                .filter_map(|code| {
-                    let train = train_by_code.get(code)?;
-                    if station_key_of(&train.to) != to_key {
-                        return None;
-                    }
-                    let rank = if station_key_of(&train.from) == from_key {
-                        0
-                    } else {
-                        1
-                    };
-                    Some((
-                        rank,
-                        DiscoverCandidate {
-                            code: code.clone(),
-                            train_no: train.train_no.clone(),
-                            from: train.from.clone(),
-                            to: train.to.clone(),
-                        },
-                    ))
-                })
-                .collect();
-            ranked.sort_by(|left, right| {
-                left.0
-                    .cmp(&right.0)
-                    .then_with(|| left.1.code.cmp(&right.1.code))
-            });
-            ranked.into_iter().map(|(_, candidate)| candidate).collect()
-        };
-
-        let mut intersection: Vec<DiscoverCandidate> = Vec::new();
-        for code in &from_codes {
-            if !to_codes.contains(code) {
-                continue;
-            }
-            let train = train_by_code.get(code);
-            // 大屏同时包含到达车：始发站是查询终点、或终到站是查询起点的车
-            // 都是反方向，别浪费停站预算。
-            let candidate = DiscoverCandidate {
-                code: code.clone(),
-                train_no: train
-                    .map(|train| train.train_no.clone())
-                    .unwrap_or_default(),
-                from: train.map(|train| train.from.clone()).unwrap_or_default(),
-                to: train.map(|train| train.to.clone()).unwrap_or_default(),
-            };
-            if is_reverse_candidate(&candidate, &from_key, &to_key) {
-                continue;
-            }
-            intersection.push(candidate);
-        }
-        // 终到站就是查询终点的车更像直达车，优先用预算。
-        intersection.sort_by(|left, right| {
-            let left_rank = if station_key_of(&left.to) == to_key {
-                0
-            } else {
-                1
-            };
-            let right_rank = if station_key_of(&right.to) == to_key {
-                0
-            } else {
-                1
-            };
-            left_rank
-                .cmp(&right_rank)
-                .then_with(|| left.code.cmp(&right.code))
-        });
-        let mut result = intersection;
-        if !result.iter().any(|entry| !locally_complete(&entry.code)) {
-            // 交集为空、或交集车次本地都已覆盖，不代表没有直达车：车站大屏
-            // 可能在某一端漏了车次。用出发站大屏兜底，只认终到站匹配的车次。
-            fallback_tried = true;
-            result = rank_by_terminal(&from_codes);
-        }
+        let plan = plan_board_candidates(&found, options.from, options.to, &coverage);
+        fallback_tried = plan.fallback_tried;
+        let result = plan.candidates;
         if let Some(cache) = cache {
             cache.set(
                 DISCOVERY_CACHE_NAMESPACE,
@@ -442,12 +600,8 @@ where
         result
     };
 
-    let missing: Vec<&DiscoverCandidate> = candidates
-        .iter()
-        .filter(|entry| !locally_complete(&entry.code))
-        .collect();
     let budget = options.budget.unwrap_or(DEFAULT_DISCOVERY_BUDGET);
-    let selected: Vec<&DiscoverCandidate> = missing.iter().take(budget).copied().collect();
+    let plan = plan_discovery_budget(&candidates, &coverage, budget);
     let mut result = DiscoverWindowResult {
         service_date: service_date.to_string(),
         from: options.from.to_string(),
@@ -455,34 +609,27 @@ where
         reason: String::new(),
         cached,
         queried,
-        candidates: candidates.len(),
-        missing: missing.len(),
-        remaining: missing.len() - selected.len(),
-        attempted: selected.len(),
+        candidates: plan.candidates,
+        missing: plan.missing,
+        remaining: plan.remaining,
+        attempted: plan.selected.len(),
         created: 0,
         updated: 0,
         unchanged: 0,
         failed: 0,
-        budget_skipped: missing.len() - selected.len(),
+        budget_skipped: plan.budget_skipped,
         request_failed: false,
         skipped: Vec::new(),
     };
-    if selected.is_empty() {
-        result.reason = if !missing.is_empty() {
-            "超出本次补全预算".to_string()
-        } else if queried == 0 && candidates.is_empty() {
-            "缺少站名电报码；先运行 snapshots sync 或更新离线包".to_string()
-        } else if fallback_tried {
-            "站对交集为空；出发站大屏也没有未入库的终到匹配车次".to_string()
-        } else {
-            "没有发现缺失车次".to_string()
-        };
+    if plan.selected.is_empty() {
+        result.reason = discovery_selection_reason(queried, &plan, fallback_tried);
         return Ok(finish(options, result, stats));
     }
 
-    for entry in selected {
+    let mut tally = DiscoverySyncTally::default();
+    for entry in &plan.selected {
         if entry.train_no.is_empty() {
-            result.skipped.push(DiscoverySkip {
+            tally.skipped.push(DiscoverySkip {
                 train_code: entry.code.clone(),
                 reason: "车站大屏没有返回 train_no".to_string(),
             });
@@ -501,17 +648,13 @@ where
         let synced = sync_train_stops(&sync_options, &mut *store, |train_no, date| {
             fetch_stops(train_no, date)
         })?;
-        match synced.action {
-            TrainStopSyncAction::Created => result.created += 1,
-            TrainStopSyncAction::Updated => result.updated += 1,
-            TrainStopSyncAction::Unchanged => result.unchanged += 1,
-            TrainStopSyncAction::Failed => result.failed += 1,
-            TrainStopSyncAction::Skipped => result.skipped.push(DiscoverySkip {
-                train_code: entry.code.clone(),
-                reason: synced.reason,
-            }),
-        }
+        tally.record(&entry.code, &synced);
     }
+    result.created = tally.created;
+    result.updated = tally.updated;
+    result.unchanged = tally.unchanged;
+    result.failed = tally.failed;
+    result.skipped = tally.skipped;
     if result.created + result.updated > 0 {
         store.rebuild_station_index(service_date)?;
     }

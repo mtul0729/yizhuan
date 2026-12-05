@@ -141,10 +141,13 @@ pub use train_discovery::{
     DEFAULT_DISCOVERY_BUDGET, DEFAULT_DISCOVERY_TTL_MS, DEFAULT_TRANSFER_MAX_HUBS,
     DEFAULT_TRANSFER_MAX_JOURNEYS, DISCOVERY_AUDIT_SOURCE, DISCOVERY_CACHE_NAMESPACE,
     DiscoverCandidate, DiscoverTransferOptions, DiscoverTransferResult, DiscoverWindowOptions,
-    DiscoverWindowResult, DiscoveredTrain, DiscoveryAuditDelta, DiscoveryCache,
-    DiscoveryPlanEffectDelta, DiscoverySkip, DiscoverySkipReason, DiscoveryStatsSink,
-    StationBoardResult, TransferTarget, classify_discovery_skip_reason, collect_transfer_targets,
-    discover_transfer_segments, discover_window_trains, discovery_notice,
+    DiscoverWindowResult, DiscoveredTrain, DiscoveryAuditDelta, DiscoveryBudgetPlan,
+    DiscoveryCache, DiscoveryCandidatePlan, DiscoveryCoverage, DiscoveryPlanEffectDelta,
+    DiscoverySkip, DiscoverySkipReason, DiscoveryStatsSink, DiscoverySyncTally, StationBoardResult,
+    TransferTarget, classify_discovery_skip_reason, collect_transfer_targets,
+    discover_transfer_segments, discover_window_trains, discovery_audit_delta, discovery_notice,
+    discovery_selection_reason, empty_discovery_result, filter_cached_candidates,
+    plan_board_candidates, plan_discovery_budget,
 };
 pub use train_override::{
     TrainOverride, TrainStopLine, align_train_stop_names, apply_train_overrides, build_train_block,
