@@ -249,12 +249,6 @@ pub(super) fn run_snapshot_station(args: SnapshotStationArgs) -> Result<ExitCode
 }
 
 pub(super) fn run_snapshot_status(args: SnapshotStatusArgs) -> Result<ExitCode> {
-    if !is_iso_date(&args.date) {
-        bail!("--date 需要 YYYY-MM-DD，收到 {}", args.date);
-    }
-    if args.budget > 128 {
-        bail!("--budget 需要在 0–128 之间");
-    }
     let data_dir = resolve_writable_data_dir(args.data_dir.as_deref())?;
     let db_path = resolve_snapshot_db(&data_dir, args.db.as_deref());
     let mut departures = SqliteStationDepartureStore::open(&db_path)?;

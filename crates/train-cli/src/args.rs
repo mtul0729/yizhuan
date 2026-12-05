@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use train_core::parse_hm;
 use train_core::search::PRODUCT_ALLOWED_TYPES;
+use train_core::{is_iso_date, parse_hm};
 
 /// 列车中转查询的 Rust 命令行。当前先提供时刻表统计与直达查询。
 #[derive(Debug, Parser)]
@@ -384,13 +384,13 @@ pub(crate) struct SnapshotStationArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SnapshotStatusArgs {
     /// 服务日 YYYY-MM-DD
-    #[arg(long)]
+    #[arg(long, value_parser = parse_iso_date)]
     pub(crate) date: String,
     /// 站名；支持「北京南站」这类后缀
     #[arg(long)]
     pub(crate) station: String,
     /// 本次最多核验几趟车，0 只盘点
-    #[arg(long, default_value_t = 24)]
+    #[arg(long, default_value_t = 24, value_parser = parse_status_budget)]
     pub(crate) budget: usize,
     /// 忽略已有状态缓存，重核全部车次
     #[arg(long)]
@@ -398,7 +398,7 @@ pub(crate) struct SnapshotStatusArgs {
     /// 可写数据目录；默认本机 state，不接受仓库种子
     #[arg(long)]
     pub(crate) data_dir: Option<PathBuf>,
-    /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
+    /// 快照数据库；默认数据目录下 snapshots.db
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 输出 JSON，便于与 TypeScript 版本对照
@@ -659,6 +659,25 @@ fn parse_types_value(raw: &str) -> Result<HashSet<char>, String> {
         return Err("--types 需要车型字母，例如 G,D 或 all".to_string());
     }
     Ok(types)
+}
+
+fn parse_iso_date(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    if is_iso_date(value) {
+        Ok(value.to_string())
+    } else {
+        Err(format!("需要 YYYY-MM-DD，收到 {raw}"))
+    }
+}
+
+fn parse_status_budget(raw: &str) -> Result<usize, String> {
+    let value: usize = raw
+        .parse()
+        .map_err(|_| format!("需要 0–128 的整数，收到 {raw}"))?;
+    if value > 128 {
+        return Err(format!("需要 0–128 的整数，收到 {raw}"));
+    }
+    Ok(value)
 }
 
 fn parse_clock_value(raw: &str) -> Result<i32, String> {
