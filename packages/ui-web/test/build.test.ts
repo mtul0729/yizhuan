@@ -13,8 +13,9 @@ import {
   BUNDLED_DATA_FILES,
   DATA_MANIFEST_FILE,
   parseDataManifest,
-} from '@yizhuan/core';
-import { verifyDataManifest, writeDataManifest } from '@yizhuan/data-manifest';
+  verifyDataManifest,
+  writeDataManifest,
+} from '@yizhuan/data-manifest';
 import { buildWeb } from '../scripts/build';
 
 const dirs: string[] = [];

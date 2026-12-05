@@ -19,6 +19,9 @@
     "dist",
     "src"
   ],
+  "dependencies": {
+    "@yizhuan/data-manifest": "workspace:*"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "build:esm": "tsc -p tsconfig.json",

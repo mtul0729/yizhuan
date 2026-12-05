@@ -33,9 +33,6 @@ export {
   loadDataManifest,
   checkManifestVersion,
   readTimetableHeader,
-} from './dataManifest';
-export type { DataManifest, DataManifestFile, ManifestValidation } from './dataManifest';
-export {
   BUNDLED_DATA_FILES,
   DATA_FILES,
   DATA_MANIFEST_FILE,
@@ -44,8 +41,14 @@ export {
   SEED_SYNC_DATA_FILES,
   UPDATE_REQUIRED_DATA_FILES,
   USER_EDITABLE_DATA_FILES,
-} from './dataFiles';
-export type { DataFileRole, DataFileSpec } from './dataFiles';
+} from './dataManifest';
+export type {
+  DataFileRole,
+  DataFileSpec,
+  DataManifest,
+  DataManifestFile,
+  ManifestValidation,
+} from './dataManifest';
 export {
   addDaysIso,
   daysBetweenIso,

@@ -6,13 +6,14 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  DATA_MANIFEST_FILE,
   DATA_MANIFEST_SCHEMA_VERSION,
-  MANIFEST_DATA_FILES,
   parseDataManifest,
   readTimetableHeader,
   type DataManifest,
-} from '@yizhuan/core';
+} from './manifest';
+import { DATA_MANIFEST_FILE, MANIFEST_DATA_FILES } from './pure';
+
+export * from './pure';
 
 function sha256File(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');

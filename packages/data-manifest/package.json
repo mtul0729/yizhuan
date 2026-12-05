@@ -2,14 +2,13 @@
   "name": "@yizhuan/data-manifest",
   "version": "0.1.0",
   "private": true,
-  "description": "数据清单的 Node 实现：SHA-256、原子写入与一致性校验",
+  "description": "数据文件清单与数据清单契约；Node 侧负责生成、原子写入与一致性校验",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pure": "./src/pure.ts"
   },
-  "dependencies": {
-    "@yizhuan/core": "workspace:*"
-  }
+  "dependencies": {}
 }

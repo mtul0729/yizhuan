@@ -9,7 +9,7 @@ import {
   SEED_SYNC_DATA_FILES,
   UPDATE_REQUIRED_DATA_FILES,
   USER_EDITABLE_DATA_FILES,
-} from '../src/index';
+} from '../src';
 
 describe('数据文件清单', () => {
   it('文件名唯一，清单覆盖全部角色', () => {
