@@ -22,6 +22,7 @@ pub mod station_board;
 pub mod temp_supplement_runner;
 pub mod train_identity;
 pub mod train_stops;
+pub mod upstream_signal;
 mod urlencode;
 
 /// 从 `t12.dat` 这类文件名提取分桶序号；不匹配时返回 `None`。

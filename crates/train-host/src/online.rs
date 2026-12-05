@@ -24,6 +24,7 @@ pub use cache::{OnlineCache, SqliteOnlineCache};
 pub use http::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, OnlineTransport};
 pub use run::{OnlineRunOptions, run};
 
+use crate::upstream_signal::UpstreamSignal;
 use crate::urlencode::{form as form_encode, uri as encode_uri};
 use helpers::*;
 
@@ -168,7 +169,10 @@ impl<T: OnlineTransport> OnlineClient<T> {
                 request = request.header(name, value);
             }
             match self.send(&request).await {
-                Ok(response) if response.status >= 500 && attempt == 0 => {
+                Ok(response)
+                    if matches!(response.signal(), UpstreamSignal::Transient { .. })
+                        && attempt == 0 =>
+                {
                     last_error = format!("12306 接口返回 HTTP {}", response.status);
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }

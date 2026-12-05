@@ -7,6 +7,7 @@ use serde_json::Value;
 use train_core::{format_hm, parse_hm};
 
 use crate::http_client;
+use crate::upstream_signal::HttpResponse;
 use crate::urlencode::component as encode_query;
 
 const DETAIL_URL: &str = "https://kyfw.12306.cn/otn/czxx/queryByTrainNo";
@@ -29,7 +30,9 @@ pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<Strin
     let mut last_error = String::new();
     for attempt in 0..REQUEST_ATTEMPTS {
         match request_text(&url) {
-            Ok(text) if !text.trim().is_empty() => return Ok(parse_train_stops_json(&text)),
+            Ok(response) if !response.body.trim().is_empty() => {
+                return Ok(parse_train_stops_json(&response.body));
+            }
             Ok(_) => last_error = "12306 返回空响应".to_string(),
             Err(error) => last_error = error,
         }
@@ -57,7 +60,9 @@ pub async fn fetch_train_stops_async(
     let mut last_error = String::new();
     for attempt in 0..REQUEST_ATTEMPTS {
         match request_text_async(&url).await {
-            Ok(text) if !text.trim().is_empty() => return Ok(parse_train_stops_json(&text)),
+            Ok(response) if !response.body.trim().is_empty() => {
+                return Ok(parse_train_stops_json(&response.body));
+            }
             Ok(_) => last_error = "12306 返回空响应".to_string(),
             Err(error) => last_error = error,
         }
@@ -69,30 +74,23 @@ pub async fn fetch_train_stops_async(
     Ok(Vec::new())
 }
 
-fn request_text(url: &str) -> Result<String, String> {
+fn request_text(url: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
-    response
-        .text()
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .map_err(|error| format!("读取响应失败：{error}"))
+    http_client::text_response(response)
 }
 
-async fn request_text_async(url: &str) -> Result<String, String> {
+async fn request_text_async(url: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared_async()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .await
         .map_err(|error| format!("请求失败：{error}"))?;
-    response
-        .text()
-        .await
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .map_err(|error| format!("读取响应失败：{error}"))
+    http_client::text_response_async(response).await
 }
 
 /// 解析 12306 停站响应。兼容 `data.data` 包装与直接数组。

@@ -8,6 +8,7 @@ use serde_json::Value;
 use train_core::service_calendar::base_code;
 
 use crate::http_client;
+use crate::upstream_signal::HttpResponse;
 use crate::urlencode::component as encode_query;
 
 const SEARCH_URL: &str = "https://search.12306.cn/search/v1/train/search";
@@ -75,7 +76,7 @@ fn fetch_train_numbers_with(
     travel_date: &str,
     budget: usize,
     log: &mut dyn FnMut(&str),
-    fetch: &mut dyn FnMut(&str) -> Result<String, String>,
+    fetch: &mut dyn FnMut(&str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> HashMap<String, String> {
     fetch_train_numbers_with_usage_with(codes, travel_date, budget, log, fetch, sleep).found
@@ -86,7 +87,7 @@ fn fetch_train_numbers_with_usage_with(
     travel_date: &str,
     budget: usize,
     log: &mut dyn FnMut(&str),
-    fetch: &mut dyn FnMut(&str) -> Result<String, String>,
+    fetch: &mut dyn FnMut(&str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> TrainNumberFetch {
     let mut query = TrainNumberQuery::new(codes, travel_date, budget);
@@ -207,13 +208,13 @@ impl TrainNumberQuery {
 fn get_text_with_retry(
     url: &str,
     log: &mut dyn FnMut(&str),
-    fetch: &mut dyn FnMut(&str) -> Result<String, String>,
+    fetch: &mut dyn FnMut(&str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> String {
     let mut last_error = String::new();
     for attempt in 0..REQUEST_ATTEMPTS {
         match fetch(url) {
-            Ok(text) if !text.is_empty() => return text,
+            Ok(response) if !response.body.is_empty() => return response.body,
             Ok(_) => last_error.clear(),
             Err(error) => last_error = error,
         }
@@ -233,7 +234,7 @@ async fn get_text_with_retry_async(url: &str, log: &mut (dyn FnMut(&str) + Send)
     for attempt in 0..REQUEST_ATTEMPTS {
         crate::pacing::wait(crate::pacing::Lane::TrainIdentity).await;
         match request_text_async(url).await {
-            Ok(text) if !text.is_empty() => return text,
+            Ok(response) if !response.body.is_empty() => return response.body,
             Ok(_) => last_error.clear(),
             Err(error) => last_error = error,
         }
@@ -248,30 +249,23 @@ async fn get_text_with_retry_async(url: &str, log: &mut (dyn FnMut(&str) + Send)
     String::new()
 }
 
-fn request_text(url: &str) -> Result<String, String> {
+fn request_text(url: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
-    response
-        .text()
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .map_err(|error| format!("读取响应失败：{error}"))
+    http_client::text_response(response)
 }
 
-async fn request_text_async(url: &str) -> Result<String, String> {
+async fn request_text_async(url: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared_async()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .await
         .map_err(|error| format!("请求失败：{error}"))?;
-    response
-        .text()
-        .await
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .map_err(|error| format!("读取响应失败：{error}"))
+    http_client::text_response_async(response).await
 }
 
 fn search_objects(text: &str) -> Vec<serde_json::Map<String, Value>> {
@@ -318,6 +312,14 @@ mod tests {
         serde_json::json!({ "data": data }).to_string()
     }
 
+    fn ok(body: String) -> HttpResponse {
+        HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body,
+        }
+    }
+
     #[test]
     fn merges_requests_by_prefix_and_returns_candidates() {
         let mut calls = Vec::new();
@@ -325,12 +327,12 @@ mod tests {
         let mut fetch = |url: &str| {
             let keyword = url.split("keyword=").nth(1).unwrap().to_string();
             calls.push(keyword.clone());
-            Ok(match keyword.as_str() {
+            Ok(ok(match keyword.as_str() {
                 "G1" => response(&[("G1", "24000000G10L"), ("G10", "5l00000G1010")]),
                 "G2" => response(&[("G2", "24000000G20K")]),
                 "G99" => response(&[]),
                 _ => response(&[]),
-            })
+            }))
         };
         let mut sleep = |_ms: u64| {};
         let codes = ["G1", "G2", "G10", "G99"].map(str::to_string);
@@ -356,7 +358,7 @@ mod tests {
         let mut log = |_line: &str| {};
         let mut fetch = |url: &str| {
             calls.push(url.split("keyword=").nth(1).unwrap().to_string());
-            Ok(response(&[]))
+            Ok(ok(response(&[])))
         };
         let mut sleep = |_ms: u64| {};
         let codes = ["G1", "G2"].map(str::to_string);

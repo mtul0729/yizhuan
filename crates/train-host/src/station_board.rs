@@ -13,6 +13,7 @@ use train_core::{
 };
 
 use crate::http_client;
+use crate::upstream_signal::HttpResponse;
 
 const STATION_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
@@ -63,7 +64,7 @@ fn fetch_station_board_with(
     service_date: &str,
     station_names: &[String],
     log: &mut dyn FnMut(&str),
-    fetch: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    fetch: &mut dyn FnMut(&str, &str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> Result<StationBoardResult, String> {
     let mut builder =
@@ -235,7 +236,7 @@ fn station_telecode<'a>(telecodes: &'a HashMap<String, String>, name: &str) -> O
 fn post_with_retry(
     url: &str,
     body: &str,
-    fetch: &mut dyn FnMut(&str, &str) -> Result<String, String>,
+    fetch: &mut dyn FnMut(&str, &str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> String {
     for attempt in 0..REQUEST_ATTEMPTS {
@@ -263,13 +264,15 @@ enum RetryStep {
     Retry(u64),
 }
 
-fn retry_step(result: &Result<String, String>, attempt: usize) -> RetryStep {
+fn retry_step(result: &Result<HttpResponse, String>, attempt: usize) -> RetryStep {
     match result {
-        Ok(text) if text.contains("\"data\":") => RetryStep::Return(text.clone()),
-        Ok(text) if text.contains("M0003") && attempt + 1 < REQUEST_ATTEMPTS => {
+        Ok(response) if response.body.contains("\"data\":") => {
+            RetryStep::Return(response.body.clone())
+        }
+        Ok(response) if response.body.contains("M0003") && attempt + 1 < REQUEST_ATTEMPTS => {
             RetryStep::Retry(400)
         }
-        Ok(text) => RetryStep::Return(text.clone()),
+        Ok(response) => RetryStep::Return(response.body.clone()),
         Err(_) if attempt + 1 < REQUEST_ATTEMPTS => RetryStep::Retry(400 * (attempt as u64 + 1)),
         Err(_) => RetryStep::Return(String::new()),
     }
@@ -340,7 +343,7 @@ fn clean_station(raw: String) -> String {
     normalize_station_name(&raw)
 }
 
-fn request_text(url: &str, body: &str) -> Result<String, String> {
+fn request_text(url: &str, body: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared()
         .post(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -357,13 +360,10 @@ fn request_text(url: &str, body: &str) -> Result<String, String> {
         .body(body.to_string())
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
-    response
-        .text()
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .map_err(|error| format!("读取响应失败：{error}"))
+    http_client::text_response(response)
 }
 
-async fn request_text_async(url: &str, body: &str) -> Result<String, String> {
+async fn request_text_async(url: &str, body: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared_async()
         .post(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -381,11 +381,7 @@ async fn request_text_async(url: &str, body: &str) -> Result<String, String> {
         .send()
         .await
         .map_err(|error| format!("请求失败：{error}"))?;
-    response
-        .text()
-        .await
-        .map(|text| text.trim_start_matches('\u{feff}').to_string())
-        .map_err(|error| format!("读取响应失败：{error}"))
+    http_client::text_response_async(response).await
 }
 
 #[cfg(test)]
@@ -423,16 +419,24 @@ mod tests {
         serde_json::json!({ "data": data }).to_string()
     }
 
+    fn fetched(body: String) -> HttpResponse {
+        HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body,
+        }
+    }
+
     #[test]
     fn parses_station_board_and_deduplicates_by_base_code() {
         let (runtime, _) = runtime_with_stations();
         let mut fetch = |_url: &str, body: &str| {
             assert!(body.starts_with("train_start_date=20261201&train_station_code="));
-            Ok(response(&[
+            Ok(fetched(response(&[
                 ("G1", "240000G1", "北京南", "上海虹桥"),
                 ("G1", "240000G1", "北京南", "上海虹桥"),
                 ("G3", "", "", "上海虹桥"),
-            ]))
+            ])))
         };
         let mut sleep = |_ms: u64| {};
         let mut log = |_line: &str| {};
@@ -470,9 +474,14 @@ mod tests {
         let mut fetch = |_url: &str, _body: &str| {
             attempts += 1;
             if attempts == 1 {
-                Ok("{\"messages\":[{\"code\":\"M0003\"}]}".to_string())
+                Ok(fetched("{\"messages\":[{\"code\":\"M0003\"}]}".to_string()))
             } else {
-                Ok(response(&[("G9", "240000G9", "北京南", "上海虹桥")]))
+                Ok(fetched(response(&[(
+                    "G9",
+                    "240000G9",
+                    "北京南",
+                    "上海虹桥",
+                )])))
             }
         };
         let mut sleeps = Vec::new();
@@ -498,7 +507,12 @@ mod tests {
         let (runtime, _) = runtime_with_stations();
         let mut fetch = |_url: &str, body: &str| {
             assert!(body.ends_with("train_station_code=VNP"));
-            Ok(response(&[("G1", "240000G1", "北京南", "上海虹桥")]))
+            Ok(fetched(response(&[(
+                "G1",
+                "240000G1",
+                "北京南",
+                "上海虹桥",
+            )])))
         };
         let mut sleep = |_ms: u64| {};
         let mut log = |_line: &str| {};
@@ -522,7 +536,7 @@ mod tests {
     #[test]
     fn missing_runtime_returns_empty_without_requests() {
         let mut fetch =
-            |_url: &str, _body: &str| -> Result<String, String> { panic!("不应请求") };
+            |_url: &str, _body: &str| -> Result<HttpResponse, String> { panic!("不应请求") };
         let mut sleep = |_ms: u64| {};
         let mut log = |_line: &str| {};
         let result = fetch_station_board_with(

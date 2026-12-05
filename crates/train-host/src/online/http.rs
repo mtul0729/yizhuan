@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use crate::http_client;
+pub use crate::upstream_signal::HttpResponse;
 use anyhow::Result;
 use async_trait::async_trait;
 
@@ -46,36 +47,6 @@ impl HttpRequest {
     pub(super) fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_string(), value.to_string()));
         self
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-}
-
-impl HttpResponse {
-    pub(super) fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.as_str())
-    }
-
-    pub(super) fn set_cookie_header(&self) -> String {
-        let mut pairs = Vec::new();
-        for (name, value) in &self.headers {
-            if !name.eq_ignore_ascii_case("set-cookie") {
-                continue;
-            }
-            let pair = value.split(';').next().unwrap_or("").trim();
-            if pair.contains('=') {
-                pairs.push(pair.to_string());
-            }
-        }
-        pairs.join("; ")
     }
 }
 
