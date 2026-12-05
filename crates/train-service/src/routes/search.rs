@@ -172,14 +172,11 @@ fn run_search(
                 city_index,
             } = prepared;
             let mut options = options.clone();
-            let origin = effective_candidates(&payload.from, &payload.origin_candidates, &city_index);
+            let origin =
+                effective_candidates(&payload.from, &payload.origin_candidates, &city_index);
             let destination =
                 effective_candidates(&payload.to, &payload.destination_candidates, &city_index);
-            if origin_uses_city_semantics(
-                &payload.from,
-                &payload.origin_candidates,
-                &city_index,
-            ) {
+            if origin_uses_city_semantics(&payload.from, &payload.origin_candidates, &city_index) {
                 options.include_same_city_at_start = false;
             }
             let verifier = context
@@ -462,10 +459,7 @@ mod tests {
     fn explicit_station_candidates_keep_station_semantics() {
         let index = city_index();
         let explicit = Some(vec!["北京南".to_string(), "天津南".to_string()]);
-        assert_eq!(
-            effective_candidates("北京南", &explicit, &index),
-            explicit
-        );
+        assert_eq!(effective_candidates("北京南", &explicit, &index), explicit);
         assert!(!origin_uses_city_semantics("北京南", &explicit, &index));
     }
 

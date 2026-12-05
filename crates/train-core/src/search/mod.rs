@@ -215,16 +215,7 @@ pub fn search_set_with_stats(
     }
     let mut journeys = Vec::new();
     let mut stats_total = 0usize;
-    for &origin in &origins {
-        let origin_destinations: Vec<usize> = destinations
-            .iter()
-            .copied()
-            .filter(|&station| station != origin)
-            .collect();
-        if origin_destinations.is_empty() {
-            continue;
-        }
-        let result = search_internal(data, origin, &origin_destinations, &set_opt);
+    for result in search_origins(data, &origins, &destinations, &set_opt) {
         stats_total += result
             .stats
             .strip_prefix("候选 ")
@@ -252,6 +243,79 @@ pub fn search_set_with_stats(
         journeys,
         stats: format!("候选 {stats_total} 条"),
     }
+}
+
+/// 单次候选集合查询最多使用的起点搜索线程数；限制标签存储的峰值内存。
+const SET_SEARCH_MAX_WORKERS: usize = 8;
+
+fn search_origin(
+    data: &Timetable,
+    origin: usize,
+    destinations: &[usize],
+    opt: &SearchOptions,
+) -> SearchResult {
+    let origin_destinations: Vec<usize> = destinations
+        .iter()
+        .copied()
+        .filter(|&station| station != origin)
+        .collect();
+    if origin_destinations.is_empty() {
+        return SearchResult {
+            journeys: Vec::new(),
+            stats: "候选 0 条".to_string(),
+        };
+    }
+    search_internal(data, origin, &origin_destinations, opt)
+}
+
+fn search_origins(
+    data: &Timetable,
+    origins: &[usize],
+    destinations: &[usize],
+    opt: &SearchOptions,
+) -> Vec<SearchResult> {
+    if origins.len() <= 1 {
+        return origins
+            .iter()
+            .map(|&origin| search_origin(data, origin, destinations, opt))
+            .collect();
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+        .min(origins.len())
+        .min(SET_SEARCH_MAX_WORKERS);
+    if workers <= 1 {
+        return origins
+            .iter()
+            .map(|&origin| search_origin(data, origin, destinations, opt))
+            .collect();
+    }
+    let mut indexed: Vec<(usize, SearchResult)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|worker| {
+                scope.spawn(move || {
+                    let mut results = Vec::new();
+                    for index in (worker..origins.len()).step_by(workers) {
+                        results.push((
+                            index,
+                            search_origin(data, origins[index], destinations, opt),
+                        ));
+                    }
+                    results
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| match handle.join() {
+                Ok(results) => results,
+                Err(_) => panic!("起点搜索线程异常退出"),
+            })
+            .collect()
+    });
+    indexed.sort_unstable_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, result)| result).collect()
 }
 
 fn search_internal(
