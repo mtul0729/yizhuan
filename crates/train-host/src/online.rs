@@ -23,6 +23,7 @@ pub use cache::{OnlineCache, SqliteOnlineCache};
 pub use http::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, OnlineTransport};
 pub use run::{OnlineRunOptions, run};
 
+use crate::urlencode::{form as form_encode, uri as encode_uri};
 use helpers::*;
 
 const KYFW_ORIGIN: &str = "https://kyfw.12306.cn";

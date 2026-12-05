@@ -207,16 +207,16 @@ pub(crate) struct UpdateArgs {
     #[arg(long)]
     pub(crate) apply: bool,
     /// 只做 dry-run（默认行为）
-    #[arg(long = "dry-run", conflicts_with = "apply")]
+    #[arg(long, conflicts_with = "apply")]
     pub(crate) dry_run: bool,
     /// 从 12306 补录临客
-    #[arg(long = "with-temp", conflicts_with = "no_temp")]
+    #[arg(long, conflicts_with = "no_temp")]
     pub(crate) with_temp: bool,
     /// 不补录临客
-    #[arg(long = "no-temp")]
+    #[arg(long)]
     pub(crate) no_temp: bool,
     /// 不自动新建车站
-    #[arg(long = "no-new-stations", alias = "no-add-stations")]
+    #[arg(long, alias = "no-add-stations")]
     pub(crate) no_new_stations: bool,
     /// 路路通离线包缓存目录；默认 update 缓存目录
     #[arg(long)]
@@ -238,7 +238,7 @@ pub(crate) struct DataCheckArgs {
     #[arg(long, default_value = "data/base")]
     pub(crate) data_dir: PathBuf,
     /// 清单缺失时按当前数据生成
-    #[arg(long = "write-manifest")]
+    #[arg(long)]
     pub(crate) write_manifest: bool,
     /// 把警告也视为失败
     #[arg(long)]

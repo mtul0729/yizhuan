@@ -1,8 +1,7 @@
 use std::time::Duration;
 
+use crate::http_client;
 use anyhow::Result;
-use reqwest::blocking::Client;
-use reqwest::redirect::Policy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -88,14 +87,11 @@ pub struct HttpTransport;
 
 impl OnlineTransport for HttpTransport {
     fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        let client = Client::builder()
-            .redirect(if request.follow_redirects {
-                Policy::limited(5)
-            } else {
-                Policy::none()
-            })
-            .build()
-            .map_err(transport_message)?;
+        let client = if request.follow_redirects {
+            http_client::shared()
+        } else {
+            http_client::shared_no_redirect()
+        };
         let method = match request.method {
             HttpMethod::Get => reqwest::Method::GET,
             HttpMethod::Post => reqwest::Method::POST,

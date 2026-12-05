@@ -5,6 +5,7 @@
 
 pub mod account;
 pub mod data;
+mod http_client;
 mod lulutong_main_data;
 pub mod lulutong_update;
 pub mod manifest;
@@ -19,6 +20,7 @@ pub mod station_board;
 pub mod temp_supplement_runner;
 pub mod train_identity;
 pub mod train_stops;
+mod urlencode;
 
 /// 从 `t12.dat` 这类文件名提取分桶序号；不匹配时返回 `None`。
 pub fn bucket_number(name: &str) -> Option<u32> {

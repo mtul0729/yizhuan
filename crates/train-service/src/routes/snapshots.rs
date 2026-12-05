@@ -1,13 +1,11 @@
 //! `GET /api/snapshots`、`GET /api/snapshots/window` 与
 //! `GET /api/snapshots/nearest`。
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Serialize;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use train_core::{
     DEFAULT_SNAPSHOT_TTL_MS, RefreshJobRow, ServiceDayRow, SnapshotPlanEntry, SnapshotSyncReport,
     SnapshotWindow, is_iso_date, snapshot_window,
@@ -482,8 +480,5 @@ fn plan_response(window: SnapshotWindow, entries: Vec<SnapshotPlanEntry>) -> Pla
 }
 
 fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
+    jiff::Timestamp::now().as_millisecond()
 }

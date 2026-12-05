@@ -6,6 +6,9 @@ use std::time::Duration;
 use serde_json::Value;
 use train_core::{format_hm, parse_hm};
 
+use crate::http_client;
+use crate::urlencode::component as encode_query;
+
 const DETAIL_URL: &str = "https://kyfw.12306.cn/otn/czxx/queryByTrainNo";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
@@ -39,12 +42,9 @@ pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<Strin
 }
 
 fn request_text(url: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-        .build()
-        .map_err(|error| format!("请求失败：{error}"))?;
-    let response = client
+    let response = http_client::shared()
         .get(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
     response
@@ -112,20 +112,6 @@ fn clean_station(raw: String) -> String {
     raw.chars()
         .filter(|ch| !ch.is_whitespace() && *ch != '[' && *ch != ']')
         .collect()
-}
-
-/// 只编码会影响查询参数的字符，保持与 URL 习惯一致。
-fn encode_query(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

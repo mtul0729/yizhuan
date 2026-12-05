@@ -1,7 +1,5 @@
 //! `POST /api/update`：校验服务日与开关，再交给可注入的执行器。
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use axum::body::Body;
 use axum::response::Response;
 use serde::Serialize;
@@ -86,8 +84,5 @@ fn json_scalar(value: &serde_json::Value) -> String {
 }
 
 fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
+    jiff::Timestamp::now().as_millisecond()
 }

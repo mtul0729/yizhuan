@@ -39,19 +39,15 @@ pub(crate) struct QueryParams {
 impl QueryParams {
     fn parse(raw: Option<&str>) -> Self {
         let mut values = HashMap::new();
-        let Some(raw) = raw else {
-            return Self { values };
-        };
-        for pair in raw.split('&') {
-            if pair.is_empty() {
-                continue;
+        if let Some(raw) = raw {
+            for (key, value) in form_urlencoded::parse(raw.as_bytes()) {
+                if key.is_empty() {
+                    continue;
+                }
+                values
+                    .entry(key.into_owned())
+                    .or_insert_with(|| value.into_owned());
             }
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            let key = decode_component(key);
-            if key.is_empty() {
-                continue;
-            }
-            values.entry(key).or_insert_with(|| decode_component(value));
         }
         Self { values }
     }
@@ -63,11 +59,6 @@ impl QueryParams {
     pub(crate) fn trimmed(&self, name: &str) -> String {
         self.get(name).trim().to_string()
     }
-}
-
-fn decode_component(text: &str) -> String {
-    let spaced = text.replace('+', " ");
-    percent_decode_str(&spaced).decode_utf8_lossy().into_owned()
 }
 
 pub(crate) struct Ctx<'a> {

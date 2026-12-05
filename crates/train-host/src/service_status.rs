@@ -8,6 +8,8 @@ use serde_json::Value;
 use train_core::service_calendar::base_code;
 use train_core::{RunStatus, ServiceStatusRecord, StoppedVerifier};
 
+use crate::http_client;
+
 const DIAGRAM_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainDiagram";
 const REQUEST_TIMEOUT_MS: u64 = 3_000;
 const SERVICE_STATUS_TTL_MS: i64 = 10 * 60 * 1000;
@@ -347,12 +349,9 @@ fn json_string(value: Option<&Value>) -> String {
 }
 
 fn request_text(url: &str, body: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-        .build()
-        .map_err(|error| format!("请求失败：{error}"))?;
-    let response = client
+    let response = http_client::shared()
         .post(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",

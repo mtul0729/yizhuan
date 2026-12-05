@@ -12,6 +12,8 @@ use train_core::{
     DiscoveredTrain, StationBoardResult, normalize_station_name, parse_station_name_index,
 };
 
+use crate::http_client;
+
 const STATION_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
@@ -245,12 +247,9 @@ fn clean_station(raw: String) -> String {
 }
 
 fn request_text(url: &str, body: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-        .build()
-        .map_err(|error| format!("请求失败：{error}"))?;
-    let response = client
+    let response = http_client::shared()
         .post(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",

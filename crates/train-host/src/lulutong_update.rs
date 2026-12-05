@@ -18,6 +18,8 @@ use train_core::{
     StagedSnapshotCommit, UpdateFailure, UpdateOutcome, service_status_source_priority,
 };
 
+use crate::http_client;
+
 use crate::lulutong_main_data::{MainDataUpdate, write_main_data};
 use crate::temp_supplement_runner::{
     NetworkTempSupplementPort, TempSupplementPort, supplement_temporary_trains,
@@ -57,12 +59,9 @@ pub struct NetworkBridge;
 
 impl UpdateBridge for NetworkBridge {
     fn fetch_text(&mut self, url: &str) -> Result<String, String> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|error| format!("请求失败：{error}"))?;
-        let response = client
+        let response = http_client::shared()
             .get(url)
+            .timeout(REQUEST_TIMEOUT)
             .send()
             .map_err(|error| format!("请求失败：{error}"))?;
         response
@@ -72,12 +71,9 @@ impl UpdateBridge for NetworkBridge {
     }
 
     fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|error| format!("下载失败：{error}"))?;
-        let mut response = client
+        let mut response = http_client::shared()
             .get(url)
+            .timeout(REQUEST_TIMEOUT)
             .send()
             .map_err(|error| format!("下载失败：{error}"))?;
         if !response.status().is_success() {
@@ -636,7 +632,10 @@ fn extract_archive_files(
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|error| format!("读取离线数据包条目名失败：{error}"))?
+            .to_string();
         validate_top_level_name(&name)?;
         let mut bytes = Vec::new();
         entry
