@@ -1,15 +1,12 @@
 /** 手动补站：车次查站、增删手工站、跨天天数与实时预览。 */
-import {
-  ManualStopStore,
-  formatHm,
-  normalizeTrainCode,
-  type ManualStop,
-} from '@yizhuan/core';
+import type { ManualStop } from '@yizhuan/core';
 import { api } from '../api/client';
 import type { TrainStopsPayload } from '../api/types';
 import { button, clear, el } from '../dom';
 import { reloadCoreData } from '../actions';
 import { state } from '../state';
+import { parseManualClock } from '../../shared/manualStops';
+import { formatHm, normalizeTrainCode } from '../../shared/text';
 
 const DAY_OPTIONS = [
   { value: -1, label: '自动' },
@@ -105,15 +102,15 @@ export function createManualStopDialog(): ManualStopDialogHandle {
   }
 
   function effectiveDay(): number {
-    const arr = ManualStopStore.parseClock(arrInput.value);
-    const dep = ManualStopStore.parseClock(depInput.value);
+    const arr = parseManualClock(arrInput.value);
+    const dep = parseManualClock(depInput.value);
     const day = Number(daySelect.value);
     return day >= 0 ? day : arr.day >= 0 ? arr.day : dep.day;
   }
 
   function renderPreview(): void {
-    const arr = ManualStopStore.parseClock(arrInput.value);
-    const dep = ManualStopStore.parseClock(depInput.value);
+    const arr = parseManualClock(arrInput.value);
+    const dep = parseManualClock(depInput.value);
     if (!arr.ok || !dep.ok) {
       preview.textContent = '时间格式无效：支持 HH:mm / 次日HH:mm / 第2天HH:mm / +1 HH:mm';
       return;
@@ -218,8 +215,8 @@ export function createManualStopDialog(): ManualStopDialogHandle {
   }
 
   function add(): void {
-    const arr = ManualStopStore.parseClock(arrInput.value);
-    const dep = ManualStopStore.parseClock(depInput.value);
+    const arr = parseManualClock(arrInput.value);
+    const dep = parseManualClock(depInput.value);
     if (!arr.ok || !dep.ok) {
       setMessage('到达/出发时间格式无效。');
       return;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { addDaysIso } from '../shared/dates';
+import { parseManualClock } from '../shared/manualStops';
 import {
   formatDuration,
   isoDate,
@@ -29,5 +30,14 @@ describe('UI 共享文本工具', () => {
     expect(addDaysIso('2026-11-30', 1)).toBe('2026-12-01');
     expect(addDaysIso('2026-01-01', -1)).toBe('2025-12-31');
     expect(addDaysIso('bad', 1)).toBe('');
+  });
+
+  it('解析手动补站时间', () => {
+    expect(parseManualClock('00:30')).toEqual({ ok: true, clock: 30, day: -1 });
+    expect(parseManualClock('次日00:30')).toEqual({ ok: true, clock: 30, day: 1 });
+    expect(parseManualClock('第2天08:05')).toEqual({ ok: true, clock: 485, day: 2 });
+    expect(parseManualClock('+1 23:59')).toEqual({ ok: true, clock: 1439, day: 1 });
+    expect(parseManualClock('24:00')).toEqual({ ok: false, clock: -1, day: -1 });
+    expect(parseManualClock('bad')).toEqual({ ok: false, clock: -1, day: -1 });
   });
 });

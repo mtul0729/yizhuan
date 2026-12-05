@@ -12,11 +12,20 @@ export function parseHm(value: string): number {
   return h * 60 + m;
 }
 
-function parseIntStrict(value: string): number {
+export function parseIntStrict(value: string): number {
   const s = value.trim();
   if (!/^-?\d+$/.test(s)) return Number.NaN;
   const n = Number(s);
   return Number.isFinite(n) ? n : Number.NaN;
+}
+
+/** 绝对分钟 → "HH:mm"（对 1440 取模）。 */
+export function formatHm(minutes: number): string {
+  let m = minutes % 1440;
+  if (m < 0) m += 1440;
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  return (h < 10 ? '0' + h : '' + h) + ':' + (mm < 10 ? '0' + mm : '' + mm);
 }
 
 /** 历时文本："X小时Y分钟" / "Y分钟"。 */
