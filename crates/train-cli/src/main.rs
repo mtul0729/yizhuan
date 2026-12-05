@@ -26,11 +26,12 @@ fn main() -> ExitCode {
     {
         Ok(cli) => cli,
         Err(error) => {
-            if matches!(
-                error.kind(),
-                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
-            ) {
+            if error.kind() == ErrorKind::DisplayHelp {
                 print!("{error}");
+                return ExitCode::SUCCESS;
+            }
+            if error.kind() == ErrorKind::DisplayVersion {
+                println!("{}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             let message = parse_error_message(&error);
