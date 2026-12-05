@@ -513,6 +513,20 @@ async fn dated_snapshot_is_used_as_window_data() {
 }
 
 #[tokio::test]
+async fn future_travel_date_falls_back_and_reports_both_dates() {
+    let (runner, _) = FakeRunner::new(true, true, false);
+    let (state, _temp, _) = build("future-fallback", runner, 0, &[]);
+
+    let body = search(state, "2026-12-05", 5).await;
+    assert_eq!(body["dataAsOf"], "2026-11-26");
+    assert_eq!(body["travelDate"], "2026-12-05");
+    assert!(!body["journeys"].as_array().unwrap().is_empty(), "{body}");
+    let notice = body["staleNotice"].as_str().unwrap();
+    assert!(notice.contains("2026-12-05"), "{body}");
+    assert!(notice.contains("2026-11-26"), "{body}");
+}
+
+#[tokio::test]
 async fn network_verifier_removes_stopped_train() {
     let (runner, _) = FakeRunner::new(true, true, false);
     let (state, _temp, _) = build("verifier", runner, 0, &["G25"]);
