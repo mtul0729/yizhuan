@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { JourneyLegLine, JourneyView } from '@yizhuan/core';
+import type { JourneyLegLine, JourneyView } from '../web/present/journeyText';
 import {
   filterAvailableViews,
   hasAvailableSeat,

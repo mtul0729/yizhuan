@@ -1,5 +1,6 @@
 /** 方案列表：逐段时刻、站台、等待行、紧凑标记与单条复制。 */
-import { formatDuration, journeyViewText, todayLocalIso } from '@yizhuan/core';
+import { formatDuration, todayLocalIso } from '@yizhuan/core';
+import { journeyViewText } from '../present/journeyText';
 import type { SearchResultPayload } from '../api/types';
 import { button, checkbox, clear, el } from '../dom';
 import { tightTagText, viewBodyNodes } from '../present/journeyView';
