@@ -11,15 +11,6 @@ function repoRoot(): string {
   return path.resolve(import.meta.dir, '../../..');
 }
 
-function findOnPath(name: string): string | undefined {
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, name);
-    if (existsSync(candidate)) return candidate;
-  }
-  return undefined;
-}
-
 function localBinary(name: string): string | undefined {
   for (const profile of ['release', 'debug']) {
     const candidate = path.join(repoRoot(), 'target', profile, name);
@@ -34,14 +25,13 @@ function buildBinary(): void {
     ['nix', ['develop', '--command', 'cargo', 'build', '--quiet', '-p', 'train-cli']],
   ];
   for (const [command, args] of attempts) {
+    if (!Bun.which(command)) continue;
     const result = spawnSync(command, args, {
       cwd: repoRoot(),
       stdio: 'inherit',
     });
     if (!result.error && result.status === 0) return;
-    if (result.error && (result.error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw result.error;
-    }
+    if (result.error) throw result.error;
   }
   throw new Error(
     '找不到 ' + binaryName + '，自动构建也失败了。请先运行 cargo build -p train-cli，或设置 YIZHUAN_RS_BIN。',
@@ -54,7 +44,7 @@ export function resolveRustBinary(): string {
     if (!existsSync(fromEnv)) throw new Error('YIZHUAN_RS_BIN 指向的文件不存在：' + fromEnv);
     return fromEnv;
   }
-  const found = localBinary(binaryName) ?? findOnPath(binaryName);
+  const found = localBinary(binaryName) ?? Bun.which(binaryName);
   if (found) return found;
   buildBinary();
   const built = localBinary(binaryName);

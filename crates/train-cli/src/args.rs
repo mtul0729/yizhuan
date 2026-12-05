@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use train_core::is_iso_date;
 use train_core::search::PRODUCT_ALLOWED_TYPES;
-use train_core::{is_iso_date, parse_hm};
 
 #[path = "args_query.rs"]
 mod query;
@@ -403,7 +403,11 @@ pub(crate) struct SnapshotStatusArgs {
     #[arg(long)]
     pub(crate) station: String,
     /// 本次最多核验几趟车，0 只盘点
-    #[arg(long, default_value_t = 24, value_parser = parse_status_budget)]
+    #[arg(
+        long,
+        default_value_t = 24,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=128)
+    )]
     pub(crate) budget: usize,
     /// 忽略已有状态缓存，重核全部车次
     #[arg(long)]
@@ -683,32 +687,8 @@ fn parse_iso_date(raw: &str) -> Result<String, String> {
     }
 }
 
-fn parse_status_budget(raw: &str) -> Result<usize, String> {
-    let value: usize = raw
-        .parse()
-        .map_err(|_| format!("需要 0–128 的整数，收到 {raw}"))?;
-    if value > 128 {
-        return Err(format!("需要 0–128 的整数，收到 {raw}"));
-    }
-    Ok(value)
-}
-
 fn parse_clock_value(raw: &str) -> Result<i32, String> {
-    let value = raw.trim();
-    let (hour, minute) = value
-        .split_once(':')
-        .ok_or_else(|| format!("时间需要 HH:MM，收到 {raw}"))?;
-    if hour.is_empty()
-        || hour.len() > 2
-        || !hour.chars().all(|c| c.is_ascii_digit())
-        || minute.len() != 2
-        || !minute.chars().all(|c| c.is_ascii_digit())
-    {
-        return Err(format!("时间需要 HH:MM，收到 {raw}"));
-    }
-    let parsed = parse_hm(value).ok_or_else(|| format!("时间不合法：{raw}"))?;
-    if parsed > 1439 {
-        return Err(format!("时间需要在 00:00–23:59 之间，收到 {raw}"));
-    }
-    Ok(parsed)
+    let time = jiff::civil::Time::strptime("%H:%M", raw.trim())
+        .map_err(|_| format!("时间需要 HH:MM，收到 {raw}"))?;
+    Ok(i32::from(time.hour()) * 60 + i32::from(time.minute()))
 }
