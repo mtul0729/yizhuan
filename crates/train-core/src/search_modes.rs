@@ -126,6 +126,7 @@ impl TightTransfers {
             high_speed_types: opt.high_speed_types.clone(),
             allow_overnight_transfer: opt.allow_overnight_transfer,
             transfer_note: opt.transfer_note.clone(),
+            keep_cancelled: opt.keep_cancelled,
         };
 
         let extra = search_set(data, from, to, &alt);

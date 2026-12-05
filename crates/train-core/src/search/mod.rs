@@ -98,6 +98,8 @@ pub struct SearchOptions {
     pub high_speed_types: HashSet<char>,
     /// 多换乘是否允许隔夜衔接。
     pub allow_overnight_transfer: bool,
+    /// 是否保留快照里标记停运的车次，留给联网核验恢复。
+    pub keep_cancelled: bool,
 }
 
 impl Default for SearchOptions {
@@ -131,6 +133,7 @@ impl Default for SearchOptions {
             exclude_all_soft_sleeper: false,
             high_speed_types: ['X', 'G', 'D', 'C', 'S'].into_iter().collect(),
             allow_overnight_transfer: false,
+            keep_cancelled: false,
         }
     }
 }

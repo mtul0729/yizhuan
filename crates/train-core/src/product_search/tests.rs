@@ -353,11 +353,70 @@ fn online_verifier_requeries_after_adding_banned_schedules() {
         Some(&mut verifier),
     );
     assert_eq!(outcome.network_notice, "");
-    assert_eq!(outcome.journeys.len(), 1);
+    assert_eq!(outcome.journeys.len(), 2);
     assert!(outcome.journeys[0].legs.iter().all(|leg| leg.code != "G1"));
     assert!(verifier.calls >= 1);
     assert!(
         outcome
+            .stats
+            .contains("已按 12306 开行日历剔除停运/未确认车 1 趟")
+    );
+}
+
+#[test]
+fn running_restores_cancelled_train_and_unknown_keeps_it_hidden() {
+    let data = fixture();
+    let extras = SearchExtras {
+        travel_date: "2026-11-26".to_string(),
+        can_network: true,
+        verify_online: true,
+        ..SearchExtras::default()
+    };
+    let opt = SearchOptions::default();
+
+    let mut running = FakeVerifier {
+        stopped: HashSet::new(),
+        not_running: HashSet::new(),
+        calls: 0,
+        network_checks: 0,
+    };
+    let restored = search_product(
+        &data,
+        "甲站",
+        "丙站",
+        &opt,
+        DESKTOP_PROFILE,
+        &extras,
+        Some(&mut running),
+    );
+    assert!(restored
+        .journeys
+        .iter()
+        .any(|journey| journey.legs.iter().any(|leg| leg.code == "G6")));
+
+    let mut unknown = FakeVerifier {
+        stopped: HashSet::new(),
+        not_running: ["G6".to_string()].into_iter().collect(),
+        calls: 0,
+        network_checks: 0,
+    };
+    let hidden = search_product(
+        &data,
+        "甲站",
+        "丙站",
+        &opt,
+        DESKTOP_PROFILE,
+        &extras,
+        Some(&mut unknown),
+    );
+    assert!(
+        hidden
+            .journeys
+            .iter()
+            .all(|journey| journey.legs.iter().all(|leg| leg.code != "G6"))
+    );
+    assert!(
+        hidden
             .stats
             .contains("已按 12306 开行日历剔除停运/未确认车 1 趟")
     );
@@ -388,7 +447,7 @@ fn cached_statuses_filter_without_repeating_network_notice() {
         &extras,
         Some(&mut verifier),
     );
-    assert_eq!(outcome.journeys.len(), 1);
+    assert_eq!(outcome.journeys.len(), 2);
     assert!(outcome.journeys[0].legs.iter().all(|leg| leg.code != "G1"));
     assert!(!outcome.stats.contains("已按 12306"));
 }

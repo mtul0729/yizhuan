@@ -325,7 +325,9 @@ fn search_product_ids(
     let stale_notice = stale_notice_for(&travel_iso, &data_as_of);
 
     let cancelled = collect_cancelled(data);
-    if !network_enabled {
+    if network_enabled {
+        opt.keep_cancelled = true;
+    } else {
         apply_offline_cancellations_to(&cancelled, &mut opt);
     }
 

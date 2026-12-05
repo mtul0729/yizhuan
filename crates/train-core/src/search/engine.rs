@@ -209,7 +209,7 @@ pub(super) fn expand_round(
     for (train_id, train) in data.trains.iter().enumerate() {
         let start = first_active[train_id];
         if start == usize::MAX
-            || train.cancelled
+            || (train.cancelled && !opt.keep_cancelled)
             || !type_allowed(train.type_char, &opt.allowed_types)
             || is_banned(train, &bans, &opt.banned_schedules)
             || !pass_bed_rule(&train.code, opt)
