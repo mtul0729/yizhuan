@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use futures_util::StreamExt;
+use futures_util::stream;
 use train_core::{
     DEFAULT_DISCOVERY_TTL_MS, DISCOVERY_AUDIT_SOURCE, DISCOVERY_CACHE_NAMESPACE,
     DiscoverTransferOptions, DiscoverTransferResult, DiscoverWindowOptions, DiscoverWindowResult,
     DiscoveryCache, DiscoveryCoverage, DiscoveryPlanEffectDelta, DiscoveryStatsSink,
-    DiscoverySyncTally, TrainStopStore, TrainStopSyncOptions, TransferTarget,
+    DiscoverySyncTally, StationBoardResult, TrainStopStore, TrainStopSyncOptions, TransferTarget,
     discover_transfer_segments, discover_window_trains, discovery_audit_delta,
     discovery_selection_reason, empty_discovery_result, filter_cached_candidates, is_iso_date,
     plan_board_candidates, plan_discovery_budget, sync_train_stops,
@@ -21,6 +23,44 @@ use crate::{station_board, train_stops};
 
 fn discovery_log(line: &str) {
     eprintln!("[补全] {line}");
+}
+
+/// 换乘站补全的网络边界；生产实现直连 12306，测试与基准可注入确定性回放。
+#[async_trait]
+pub trait DiscoveryNet: Send + Sync {
+    async fn station_board(
+        &self,
+        runtime_dir: &Path,
+        service_date: &str,
+        station_names: &[String],
+    ) -> Result<StationBoardResult, String>;
+
+    async fn train_stops(&self, train_no: &str, service_date: &str) -> Result<Vec<String>, String>;
+}
+
+/// 真实 12306 网络实现。
+pub struct RealDiscoveryNet;
+
+#[async_trait]
+impl DiscoveryNet for RealDiscoveryNet {
+    async fn station_board(
+        &self,
+        runtime_dir: &Path,
+        service_date: &str,
+        station_names: &[String],
+    ) -> Result<StationBoardResult, String> {
+        station_board::fetch_station_board_async(
+            runtime_dir,
+            service_date,
+            station_names,
+            &discovery_log,
+        )
+        .await
+    }
+
+    async fn train_stops(&self, train_no: &str, service_date: &str) -> Result<Vec<String>, String> {
+        train_stops::fetch_train_stops_async(train_no, service_date).await
+    }
 }
 
 /// 搜索结果触发补全所需的端口；测试用假实现验证执行顺序与降级。
@@ -191,6 +231,7 @@ pub struct AsyncQueryDiscovery {
     cache: Arc<Mutex<SqliteJsonCache>>,
     stats: Arc<Mutex<SqliteDiscoveryStatsStore>>,
     bridge: Arc<dyn BlockingBridge>,
+    net: Arc<dyn DiscoveryNet>,
 }
 
 impl AsyncQueryDiscovery {
@@ -200,6 +241,24 @@ impl AsyncQueryDiscovery {
         budget: usize,
         now_ms: i64,
         bridge: Arc<dyn BlockingBridge>,
+    ) -> Result<Self> {
+        Self::open_with_net(
+            db_path,
+            runtime_dir,
+            budget,
+            now_ms,
+            bridge,
+            Arc::new(RealDiscoveryNet),
+        )
+    }
+
+    pub fn open_with_net(
+        db_path: &Path,
+        runtime_dir: &Path,
+        budget: usize,
+        now_ms: i64,
+        bridge: Arc<dyn BlockingBridge>,
+        net: Arc<dyn DiscoveryNet>,
     ) -> Result<Self> {
         let ledger = SqliteSnapshotLedger::open(db_path)
             .with_context(|| format!("打开快照账本失败：{}", db_path.display()))?;
@@ -214,6 +273,7 @@ impl AsyncQueryDiscovery {
             cache: Arc::new(Mutex::new(cache)),
             stats: Arc::new(Mutex::new(stats)),
             bridge,
+            net,
         })
     }
 
@@ -251,7 +311,7 @@ impl AsyncQueryDiscovery {
     }
 
     async fn discover(
-        &mut self,
+        &self,
         service_date: &str,
         from: &str,
         to: &str,
@@ -320,13 +380,10 @@ impl AsyncQueryDiscovery {
             (filter_cached_candidates(hit, from, to), true, 0, false)
         } else {
             let stations = [from.to_string(), to.to_string()];
-            let found = match station_board::fetch_station_board_async(
-                &self.runtime_dir,
-                service_date,
-                &stations,
-                &discovery_log,
-            )
-            .await
+            let found = match self
+                .net
+                .station_board(&self.runtime_dir, service_date, &stations)
+                .await
             {
                 Ok(found) => found,
                 Err(error) => {
@@ -397,7 +454,7 @@ impl AsyncQueryDiscovery {
                 });
                 continue;
             }
-            let lines = train_stops::fetch_train_stops_async(&entry.train_no, service_date).await?;
+            let lines = self.net.train_stops(&entry.train_no, service_date).await?;
             let ledger = Arc::clone(&self.ledger);
             let date = service_date.to_string();
             let code = entry.code.clone();
@@ -465,16 +522,36 @@ impl AsyncQueryDiscoveryPort for AsyncQueryDiscovery {
         if budget == 0 {
             return Ok(result);
         }
-        for target in targets {
-            if target.hub.is_empty()
-                || target.hub == to
-                || exclude.iter().any(|name| name == &target.hub)
-            {
-                continue;
-            }
-            let outcome = self
-                .discover(&target.service_date, &target.hub, to, budget)
-                .await?;
+        let jobs: Vec<(usize, String, String, String)> = targets
+            .iter()
+            .enumerate()
+            .filter(|(_, target)| {
+                !target.hub.is_empty()
+                    && target.hub != to
+                    && !exclude.iter().any(|name| name == &target.hub)
+            })
+            .map(|(index, target)| {
+                (
+                    index,
+                    target.service_date.clone(),
+                    target.hub.clone(),
+                    to.to_string(),
+                )
+            })
+            .collect();
+        let this = &*self;
+        let outcomes = stream::iter(jobs.into_iter().map(
+            |(index, service_date, hub, to)| async move {
+                (index, this.discover(&service_date, &hub, &to, budget).await)
+            },
+        ))
+        .buffer_unordered(TRANSFER_DISCOVERY_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+        let mut outcomes = outcomes;
+        outcomes.sort_by_key(|(index, _)| *index);
+        for (_, outcome) in outcomes {
+            let outcome = outcome?;
             result.changed |= outcome.created + outcome.updated > 0;
             result.remaining += outcome.remaining;
             result.results.push(outcome);
@@ -510,14 +587,24 @@ impl AsyncQueryDiscoveryPort for AsyncQueryDiscovery {
     }
 }
 
+/// 独立换乘站并行上限。默认最多两个枢纽，且车站大屏响应很大，先控制在 2。
+const TRANSFER_DISCOVERY_CONCURRENCY: usize = 2;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use async_trait::async_trait;
     use rusqlite::params;
-    use train_core::{DEFAULT_DISCOVERY_TTL_MS, DiscoverCandidate};
+    use train_core::{
+        DEFAULT_DISCOVERY_TTL_MS, DiscoverCandidate, DiscoveredTrain, StationBoardResult,
+        TransferTarget,
+    };
 
     use crate::blocking::TokioBlockingBridge;
     use crate::snapshots::open_snapshots_db;
@@ -614,6 +701,115 @@ mod tests {
         }
     }
 
+    fn fixture_train(hub: &str) -> (&'static str, &'static str) {
+        match hub {
+            "丙站" => ("G1", "2400G1"),
+            "丁站" => ("G2", "2400G2"),
+            "戊站" => ("G3", "2400G3"),
+            other => panic!("未配置的测试换乘站：{other}"),
+        }
+    }
+
+    struct FakeDiscoveryNet {
+        board_delays: std::collections::HashMap<String, Duration>,
+        stop_errors: std::collections::HashMap<String, String>,
+        board_calls: Mutex<Vec<String>>,
+        stop_calls: Mutex<Vec<String>>,
+        in_flight: AtomicUsize,
+        max_in_flight: AtomicUsize,
+    }
+
+    impl FakeDiscoveryNet {
+        fn new() -> Self {
+            Self {
+                board_delays: std::collections::HashMap::new(),
+                stop_errors: std::collections::HashMap::new(),
+                board_calls: Mutex::new(Vec::new()),
+                stop_calls: Mutex::new(Vec::new()),
+                in_flight: AtomicUsize::new(0),
+                max_in_flight: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl DiscoveryNet for FakeDiscoveryNet {
+        async fn station_board(
+            &self,
+            _runtime_dir: &Path,
+            _service_date: &str,
+            station_names: &[String],
+        ) -> Result<StationBoardResult, String> {
+            let hub = station_names
+                .first()
+                .cloned()
+                .ok_or_else(|| "缺少换乘站".to_string())?;
+            self.board_calls.lock().unwrap().push(hub.clone());
+            let in_flight = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(in_flight, Ordering::SeqCst);
+            if let Some(delay) = self.board_delays.get(&hub) {
+                tokio::time::sleep(*delay).await;
+            }
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+
+            let (code, train_no) = fixture_train(&hub);
+            let mut by_station_name = std::collections::HashMap::new();
+            by_station_name.insert(hub.clone(), HashSet::from([code.to_string()]));
+            by_station_name.insert("乙站".to_string(), HashSet::from([code.to_string()]));
+            Ok(StationBoardResult {
+                trains: vec![DiscoveredTrain {
+                    code: code.to_string(),
+                    train_no: train_no.to_string(),
+                    from: hub,
+                    to: "乙站".to_string(),
+                }],
+                queried: 1,
+                by_station_name,
+            })
+        }
+
+        async fn train_stops(
+            &self,
+            train_no: &str,
+            _service_date: &str,
+        ) -> Result<Vec<String>, String> {
+            self.stop_calls.lock().unwrap().push(train_no.to_string());
+            if let Some(error) = self.stop_errors.get(train_no) {
+                return Err(error.clone());
+            }
+            let hub = match train_no {
+                "2400G1" => "丙站",
+                "2400G2" => "丁站",
+                "2400G3" => "戊站",
+                other => return Err(format!("未配置的测试车次：{other}")),
+            };
+            Ok(vec![
+                format!("{hub}\t08:00\t08:00"),
+                "乙站\t10:00\t10:00".to_string(),
+            ])
+        }
+    }
+
+    fn transfer_fixture(net: Arc<FakeDiscoveryNet>) -> (TempTree, AsyncQueryDiscovery) {
+        let tree = temp_tree("transfer");
+        let db = tree.0.join("async.db");
+        seed_db(
+            &db,
+            &["G7\n戊站\t09:00\t09:00\n己站\t11:00\t11:00"],
+            Vec::new(),
+        );
+        let discovery = AsyncQueryDiscovery::open_with_net(
+            &db,
+            &tree.0,
+            2,
+            NOW,
+            Arc::new(TokioBlockingBridge),
+            net,
+        )
+        .unwrap();
+        (tree, discovery)
+    }
+
     #[tokio::test]
     async fn async_cache_hit_matches_sync_and_keeps_skip_reason() {
         let result = compare(
@@ -672,5 +868,88 @@ mod tests {
         let result = compare(4, "甲站", "甲站", &[], Vec::new()).await;
         assert_eq!(result.reason, "查询站对不合法");
         assert_eq!(result.candidates, 0);
+    }
+
+    #[tokio::test]
+    async fn async_transfer_limits_concurrency_and_preserves_target_order() {
+        let mut net = FakeDiscoveryNet::new();
+        net.board_delays
+            .insert("丙站".to_string(), Duration::from_millis(80));
+        net.board_delays
+            .insert("丁站".to_string(), Duration::from_millis(10));
+        net.board_delays
+            .insert("戊站".to_string(), Duration::from_millis(10));
+        let net = Arc::new(net);
+        let (_tree, mut discovery) = transfer_fixture(Arc::clone(&net));
+        let targets = vec![
+            TransferTarget {
+                service_date: DATE.to_string(),
+                hub: "丙站".to_string(),
+            },
+            TransferTarget {
+                service_date: DATE.to_string(),
+                hub: "丁站".to_string(),
+            },
+            TransferTarget {
+                service_date: DATE.to_string(),
+                hub: "戊站".to_string(),
+            },
+        ];
+
+        let result = discovery.transfer(&targets, "乙站", 2, &[]).await.unwrap();
+
+        let order: Vec<&str> = result
+            .results
+            .iter()
+            .map(|item| item.from.as_str())
+            .collect();
+        assert_eq!(order, ["丙站", "丁站", "戊站"]);
+        assert_eq!(
+            result
+                .results
+                .iter()
+                .map(|item| item.created)
+                .sum::<usize>(),
+            3
+        );
+        assert_eq!(
+            net.max_in_flight.load(Ordering::SeqCst),
+            TRANSFER_DISCOVERY_CONCURRENCY
+        );
+        assert_eq!(net.board_calls.lock().unwrap().len(), 3);
+        assert_eq!(net.stop_calls.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn async_transfer_returns_first_target_error_in_target_order() {
+        let mut net = FakeDiscoveryNet::new();
+        net.stop_errors
+            .insert("2400G1".to_string(), "丙站失败".to_string());
+        net.stop_errors
+            .insert("2400G2".to_string(), "丁站失败".to_string());
+        net.board_delays
+            .insert("丙站".to_string(), Duration::from_millis(80));
+        net.board_delays
+            .insert("丁站".to_string(), Duration::from_millis(5));
+        let net = Arc::new(net);
+        let (_tree, mut discovery) = transfer_fixture(Arc::clone(&net));
+        let targets = vec![
+            TransferTarget {
+                service_date: DATE.to_string(),
+                hub: "丙站".to_string(),
+            },
+            TransferTarget {
+                service_date: DATE.to_string(),
+                hub: "丁站".to_string(),
+            },
+        ];
+
+        let error = discovery
+            .transfer(&targets, "乙站", 2, &[])
+            .await
+            .unwrap_err();
+
+        // 丁站先失败，但串行语义应返回目标顺序里的第一个错误。
+        assert_eq!(error, "丙站失败");
     }
 }
