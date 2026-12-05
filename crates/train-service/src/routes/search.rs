@@ -171,31 +171,40 @@ fn run_search(
                 options,
                 city_index,
             } = prepared;
+            let mut options = options.clone();
+            let origin = effective_candidates(&payload.from, &payload.origin_candidates, &city_index);
+            let destination =
+                effective_candidates(&payload.to, &payload.destination_candidates, &city_index);
+            if origin_uses_city_semantics(
+                &payload.from,
+                &payload.origin_candidates,
+                &city_index,
+            ) {
+                options.include_same_city_at_start = false;
+            }
             let verifier = context
                 .verifier
                 .as_mut()
                 .map(|value| &mut **value as &mut dyn train_core::StoppedVerifier);
-            match (&payload.origin_candidates, &payload.destination_candidates) {
+            match (origin, destination) {
                 (None, None) => Ok(search_product(
                     data,
                     &payload.from,
                     &payload.to,
-                    options,
+                    &options,
                     profile,
                     &extras,
                     verifier,
                 )),
                 (origin, destination) => {
-                    let origin = origin.clone().unwrap_or_else(|| vec![payload.from.clone()]);
-                    let destination = destination
-                        .clone()
-                        .unwrap_or_else(|| vec![payload.to.clone()]);
+                    let origin = origin.unwrap_or_else(|| vec![payload.from.clone()]);
+                    let destination = destination.unwrap_or_else(|| vec![payload.to.clone()]);
                     Ok(search_product_set(
                         data,
                         &origin,
                         &destination,
                         city_index,
-                        options,
+                        &options,
                         profile,
                         &extras,
                         verifier,
@@ -208,6 +217,34 @@ fn run_search(
         outcome: run.outcome,
         discovery_notice: run.discovery_notice,
     })
+}
+
+/// 城市名端点直接展开为城市车站集合；显式候选原样保留。
+fn effective_candidates(
+    name: &str,
+    explicit: &Option<Vec<String>>,
+    city_index: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    explicit.clone().or_else(|| {
+        let name = name.trim();
+        city_index
+            .contains_key(name)
+            .then(|| vec![name.to_string()])
+    })
+}
+
+/// 城市名出发表示“城市任一车站直接上车”，不再补出发端同城接驳。
+fn origin_uses_city_semantics(
+    name: &str,
+    explicit: &Option<Vec<String>>,
+    city_index: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    match explicit {
+        Some(names) => names
+            .iter()
+            .any(|name| city_index.contains_key(name.trim())),
+        None => city_index.contains_key(name.trim()),
+    }
 }
 
 async fn read_body(body: Body) -> Result<axum::body::Bytes, HttpError> {
@@ -394,5 +431,48 @@ pub(crate) fn js_number(value: &Value) -> f64 {
         Value::Bool(false) => 0.0,
         Value::Array(items) if items.len() == 1 => js_number(&items[0]),
         _ => f64::NAN,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn city_index() -> BTreeMap<String, Vec<String>> {
+        BTreeMap::from([
+            (
+                "北京".to_string(),
+                vec!["北京".to_string(), "北京南".to_string()],
+            ),
+            ("上海".to_string(), vec!["上海虹桥".to_string()]),
+        ])
+    }
+
+    #[test]
+    fn city_name_without_candidates_expands_to_city_set() {
+        let index = city_index();
+        assert_eq!(
+            effective_candidates("北京", &None, &index),
+            Some(vec!["北京".to_string()])
+        );
+        assert!(origin_uses_city_semantics("北京", &None, &index));
+    }
+
+    #[test]
+    fn explicit_station_candidates_keep_station_semantics() {
+        let index = city_index();
+        let explicit = Some(vec!["北京南".to_string(), "天津南".to_string()]);
+        assert_eq!(
+            effective_candidates("北京南", &explicit, &index),
+            explicit
+        );
+        assert!(!origin_uses_city_semantics("北京南", &explicit, &index));
+    }
+
+    #[test]
+    fn explicit_city_candidate_uses_city_semantics() {
+        let index = city_index();
+        let explicit = Some(vec!["北京".to_string(), "天津".to_string()]);
+        assert!(origin_uses_city_semantics("北京南", &explicit, &index));
     }
 }

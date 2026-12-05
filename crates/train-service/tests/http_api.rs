@@ -380,6 +380,73 @@ async fn search_accepts_candidate_station_sets_and_rejects_bad_arrays() {
 }
 
 #[tokio::test]
+async fn search_city_name_origin_boards_at_any_station_without_city_leg() {
+    let (state, _temp) = test_state("search-city-origin");
+    let runtime = state.options.cache_dir.join("runtime");
+    fs::create_dir_all(&runtime).unwrap();
+    fs::write(
+        runtime.join("station_name.js"),
+        "var station_names ='@bjn|北京南|VNP|beijingnan|bjn|1|0357|北京|||@shhq|上海虹桥|AOH|shanghaihongqiao|shhq|2|0210|上海|||';",
+    )
+    .unwrap();
+    let headers = [
+        ("origin", "http://127.0.0.1:8766"),
+        ("host", "127.0.0.1:8766"),
+        ("sec-fetch-site", "same-origin"),
+    ];
+    let payload = serde_json::json!({
+        "from": "北京",
+        "to": "上海",
+        "options": {
+            "resultLimit": 5,
+            "maxTransfers": 1,
+            "includeSameCityAtOrigin": true,
+            "includeSameCityAtDestination": true,
+        },
+        "mode": "normal",
+        "travelDate": "",
+        "profile": "desktop",
+    })
+    .to_string();
+    let (status, _headers, bytes) = send(
+        state.clone(),
+        "POST",
+        "/api/search",
+        Some(&payload),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let body = parse_body(&bytes);
+    assert!(
+        body["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("【北京 → 上海】"),
+        "{}",
+        body["text"]
+    );
+    assert!(!body["journeys"].as_array().unwrap().is_empty());
+    assert!(!body["text"].as_str().unwrap().contains("同城接驳"));
+    let has_city_line = body["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|view| view["lines"].as_array().unwrap())
+        .any(|line| line["kind"] == "city");
+    assert!(!has_city_line);
+    assert_eq!(
+        body["views"][0]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["kind"] == "leg")
+            .unwrap()["fromStation"],
+        "北京南"
+    );
+}
+
+#[tokio::test]
 async fn search_validates_envelope_and_origin() {
     let (state, _temp) = test_state("search-errors");
     let valid = serde_json::json!({ "from": "北京南", "to": "上海虹桥" }).to_string();

@@ -29,15 +29,6 @@ interface SearchResult {
   discoveryNotice?: string;
 }
 
-interface CityInfo {
-  name: string;
-  stations: string[];
-}
-
-interface MetaResult {
-  data?: { cities?: CityInfo[] };
-}
-
 const root = new URL('..', import.meta.url).pathname;
 const args = process.argv.slice(2);
 const only = args.includes('--only')
@@ -52,28 +43,6 @@ const file = JSON.parse(
 ) as ScenarioFile;
 const baseUrl = baseArg || file.baseUrl;
 
-let cities: CityInfo[] = [];
-try {
-  const response = await fetch(baseUrl + '/api/meta', {
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (response.ok) {
-    cities = ((await response.json()) as MetaResult).data?.cities || [];
-  }
-} catch {
-  // 连不上服务时保留原始站名，交给搜索接口报错。
-}
-
-/** 与 Web 选择城市一致：城市名取同城组第一个车站。 */
-function resolveEndpoint(name: string): string {
-  const city = cities.find((item) => item.name === name);
-  return city?.stations[0] || name;
-}
-
-function resolveCandidate(name: string): string {
-  return cities.some((item) => item.name === name) ? name : resolveEndpoint(name);
-}
-
 function firstPlan(text: string): string {
   const lines = text.split('\n');
   const start = lines.findIndex((line) => line.startsWith('1）'));
@@ -85,13 +54,13 @@ let failures = 0;
 for (const scenario of file.scenarios) {
   if (only && scenario.id !== only) continue;
   const body = {
-    from: resolveEndpoint(scenario.from),
-    to: resolveEndpoint(scenario.to),
+    from: scenario.from,
+    to: scenario.to,
     ...(scenario.fromCandidates
-      ? { originCandidates: scenario.fromCandidates.map(resolveCandidate) }
+      ? { originCandidates: scenario.fromCandidates }
       : {}),
     ...(scenario.toCandidates
-      ? { destinationCandidates: scenario.toCandidates.map(resolveCandidate) }
+      ? { destinationCandidates: scenario.toCandidates }
       : {}),
     options: scenario.options,
     mode: scenario.mode || 'normal',

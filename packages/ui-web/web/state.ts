@@ -17,10 +17,10 @@ export const DEFAULT_SLACK = 0;
 export interface AppState {
   tab: TabKey;
   from: string;
-  /** 出发地选的是城市时记住城市名；此时 `from` 是该城市的首个车站。 */
+  /** 出发地选的是城市时记住城市名；`from` 保留首个车站用于展示和索引缺失时回退。 */
   fromCity: string;
   to: string;
-  /** 目的地选的是城市时记住城市名；此时 `to` 是该城市的首个车站。 */
+  /** 目的地选的是城市时记住城市名；`to` 保留首个车站用于展示和索引缺失时回退。 */
   toCity: string;
   /** 备选出发站/城市，逗号或空格分隔；为空时只查主站。 */
   fromCandidates: string;
