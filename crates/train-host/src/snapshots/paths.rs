@@ -22,5 +22,5 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 pub fn state_data_dir() -> PathBuf {
-    crate::data::state_home().join("train-transfer/data")
+    crate::data::state_root().join("data")
 }

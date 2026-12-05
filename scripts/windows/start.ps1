@@ -32,7 +32,17 @@ if (-not $StateBase) {
   }
   $StateBase = Join-Path $env:USERPROFILE 'AppData\Local'
 }
-$StateRoot = Join-Path $StateBase 'train-transfer'
+$StateRoot = Join-Path $StateBase 'yizhuan'
+$LegacyStateRoot = Join-Path $StateBase 'train-transfer'
+if (-not (Test-Path $StateRoot) -and (Test-Path $LegacyStateRoot)) {
+  try {
+    Move-Item -LiteralPath $LegacyStateRoot -Destination $StateRoot
+    Write-Host "已迁移本机状态目录：$LegacyStateRoot -> $StateRoot"
+  } catch {
+    Write-Warning "无法迁移 $LegacyStateRoot 到 $StateRoot：$($_.Exception.Message)；继续使用旧目录。"
+    $StateRoot = $LegacyStateRoot
+  }
+}
 $DataDir = Join-Path $StateRoot 'data'
 $WwwDir = Join-Path $StateRoot 'www'
 $CacheDir = Join-Path $StateRoot 'cache\lulutong'

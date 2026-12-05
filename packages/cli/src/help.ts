@@ -84,7 +84,7 @@ export function printHelp(topic?: string): void {
   --no-temp             不向 12306 补录临客（更快）
   --with-temp           补录临客（默认）
   --no-new-stations     不自动新建车站
-  --cache-dir <目录>    路路通离线包缓存，默认 ~/.cache/train-transfer/lulutong
+  --cache-dir <目录>    路路通离线包缓存，默认 ~/.cache/yizhuan/lulutong
   --db <文件>           快照数据库，默认 <数据目录>/snapshots.db；种子目录改用本机 state
   --data-dir <目录>     数据目录；默认本机 state，不默认写仓库种子
   --json                最终结果输出 JSON，进度写 stderr

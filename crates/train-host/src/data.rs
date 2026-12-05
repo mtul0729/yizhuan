@@ -16,6 +16,9 @@ use crate::snapshots::{SqliteSnapshotSource, resolve_snapshot_db, state_data_dir
 
 pub const TIMETABLE_FILE: &str = "列车时刻表.txt";
 
+const APP_DIR: &str = "yizhuan";
+const LEGACY_APP_DIR: &str = "train-transfer";
+
 /// 搜索与查询共用的装载结果。
 pub struct LoadedData {
     pub timetable: Timetable,
@@ -330,8 +333,46 @@ fn cache_home() -> PathBuf {
     PathBuf::from(".cache")
 }
 
+/// 默认状态根目录；旧版本目录存在且新目录缺失时原地迁移。
+pub fn state_root() -> PathBuf {
+    migrate_app_dir(&state_home())
+}
+
+fn cache_root() -> PathBuf {
+    migrate_app_dir(&cache_home())
+}
+
+/// 在同一个父目录内把旧产品目录改名为新目录。
+///
+/// 新目录已存在时以新目录为准，保留旧目录供用户自行清理；改名失败时
+/// 继续使用旧目录，避免创建空的新目录让用户误以为数据丢失。
+fn migrate_app_dir(base: &Path) -> PathBuf {
+    let current = base.join(APP_DIR);
+    let legacy = base.join(LEGACY_APP_DIR);
+    if current.exists() || !legacy.is_dir() {
+        return current;
+    }
+    match fs::rename(&legacy, &current) {
+        Ok(()) => {
+            eprintln!("已将本机目录迁移到 {}", current.display());
+            current
+        }
+        Err(error) => {
+            if current.exists() {
+                return current;
+            }
+            eprintln!(
+                "无法迁移 {} 到 {}：{error}；继续使用旧目录。",
+                legacy.display(),
+                current.display()
+            );
+            legacy
+        }
+    }
+}
+
 /// 路路通更新缓存：`TRAIN_UPDATE_CACHE` → `XDG_CACHE_HOME` → Windows
-/// `%LOCALAPPDATA%\train-transfer\cache` 或 `~/.cache/train-transfer`。
+/// `%LOCALAPPDATA%\yizhuan\cache` 或 `~/.cache/yizhuan`。
 pub fn update_cache_dir() -> PathBuf {
     if let Some(explicit) = std::env::var_os("TRAIN_UPDATE_CACHE") {
         let text = explicit.to_string_lossy();
@@ -339,14 +380,14 @@ pub fn update_cache_dir() -> PathBuf {
             return PathBuf::from(text.trim());
         }
     }
-    let base = cache_home();
+    let base = cache_root();
     #[cfg(windows)]
     {
-        base.join("train-transfer/cache/lulutong")
+        base.join("cache/lulutong")
     }
     #[cfg(not(windows))]
     {
-        base.join("train-transfer/lulutong")
+        base.join("lulutong")
     }
 }
 
@@ -409,6 +450,32 @@ mod tests {
     #[test]
     fn missing_city_index_file_returns_empty_map() {
         assert!(load_city_index(&temp_data_dir()).is_empty());
+    }
+
+    #[test]
+    fn migrates_legacy_app_dir_when_new_is_absent() {
+        let base = temp_data_dir();
+        let legacy = base.join(LEGACY_APP_DIR);
+        fs::create_dir_all(legacy.join("data")).unwrap();
+        fs::write(legacy.join("data").join("marker.txt"), "ok").unwrap();
+
+        let root = migrate_app_dir(&base);
+
+        assert_eq!(root, base.join(APP_DIR));
+        assert_eq!(fs::read_to_string(root.join("data/marker.txt")).unwrap(), "ok");
+        assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn keeps_new_dir_and_legacy_when_both_exist() {
+        let base = temp_data_dir();
+        fs::create_dir_all(base.join(LEGACY_APP_DIR)).unwrap();
+        fs::create_dir_all(base.join(APP_DIR)).unwrap();
+
+        let root = migrate_app_dir(&base);
+
+        assert_eq!(root, base.join(APP_DIR));
+        assert!(base.join(LEGACY_APP_DIR).is_dir());
     }
 
     #[test]

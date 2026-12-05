@@ -1,6 +1,10 @@
 /** 服务端默认路径；可用环境变量覆盖，便于容器部署。 */
+import { existsSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+
+const APP_DIR = 'yizhuan';
+const LEGACY_APP_DIR = 'train-transfer';
 
 function envPath(name: string): string | null {
   const value = (process.env[name] || '').trim();
@@ -32,15 +36,39 @@ function cacheHome(): string {
   return path.join(homedir(), '.cache');
 }
 
+/**
+ * 在同一个父目录内把旧产品目录改名为新目录。
+ *
+ * 新目录已存在时以新目录为准，保留旧目录供用户自行清理；改名失败时
+ * 继续使用旧目录，避免创建空的新目录让用户误以为数据丢失。
+ */
+function migrateAppDir(home: string): string {
+  const current = path.join(home, APP_DIR);
+  const legacy = path.join(home, LEGACY_APP_DIR);
+  if (existsSync(current) || !existsSync(legacy)) return current;
+  try {
+    renameSync(legacy, current);
+    console.error(`已将本机目录迁移到 ${current}`);
+    return current;
+  } catch (error) {
+    if (existsSync(current)) return current;
+    console.error(
+      `无法迁移 ${legacy} 到 ${current}：${String(error)}；继续使用旧目录。`,
+    );
+    return legacy;
+  }
+}
+
 export function stateDataDir(): string {
-  return path.join(stateHome(), 'train-transfer/data');
+  return path.join(migrateAppDir(stateHome()), 'data');
 }
 
 export function updateCacheDir(): string {
+  const base = migrateAppDir(cacheHome());
   if (process.platform === 'win32') {
-    return path.join(cacheHome(), 'train-transfer/cache/lulutong');
+    return path.join(base, 'cache/lulutong');
   }
-  return path.join(cacheHome(), 'train-transfer/lulutong');
+  return path.join(base, 'lulutong');
 }
 
 /** 默认与数据目录放在一起，避免服务端、CLI 与构建脚本指向不同数据库。 */
@@ -61,8 +89,9 @@ export function defaultUpdateCacheDir(): string {
 export function defaultPlannerCacheDbPath(): string {
   const explicit = (process.env.TRAIN_PLANNER_CACHE_DB || '').trim();
   if (explicit) return path.resolve(explicit);
+  const base = migrateAppDir(cacheHome());
   if (process.platform === 'win32') {
-    return path.join(cacheHome(), 'train-transfer/cache/planner/planner-cache.db');
+    return path.join(base, 'cache/planner/planner-cache.db');
   }
-  return path.join(cacheHome(), 'train-transfer/planner/planner-cache.db');
+  return path.join(base, 'planner/planner-cache.db');
 }

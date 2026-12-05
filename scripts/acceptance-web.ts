@@ -311,7 +311,7 @@ try {
     const wwwDir = join(workDir, 'www');
     const cacheHome = join(workDir, 'cache');
     await cp(defaultDataDir, dataDir, { recursive: true });
-    const runtimeDir = join(cacheHome, 'train-transfer/lulutong/runtime');
+    const runtimeDir = join(cacheHome, 'yizhuan/lulutong/runtime');
     await mkdir(runtimeDir, { recursive: true });
     await writeFile(
       join(runtimeDir, 'station_name.js'),
@@ -349,7 +349,7 @@ try {
           TRAIN_WEB_HOST: '127.0.0.1',
           TRAIN_WEB_PORT: String(port),
           XDG_CACHE_HOME: cacheHome,
-          TRAIN_UPDATE_CACHE: join(cacheHome, 'train-transfer/lulutong'),
+          TRAIN_UPDATE_CACHE: join(cacheHome, 'yizhuan/lulutong'),
           TRAIN_DISCOVERY: '0',
           TRAIN_SNAPSHOT_WRITE: '0',
         },

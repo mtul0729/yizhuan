@@ -39,11 +39,11 @@ fn default_root() -> PathBuf {
             return PathBuf::from(text.trim());
         }
     }
-    train_host::data::state_home().join("train-transfer/www")
+    train_host::data::state_root().join("www")
 }
 
 fn default_data_dir() -> PathBuf {
-    train_host::data::state_home().join("train-transfer/data")
+    train_host::data::state_root().join("data")
 }
 
 impl ServerOptions {

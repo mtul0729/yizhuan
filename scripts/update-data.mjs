@@ -49,7 +49,7 @@ function printHelp() {
   console.log(`用法：bun scripts/update-data.mjs [选项]
 
   --data-dir <目录>   数据目录；默认本机 state，不更新仓库 data/base
-  --cache-dir <目录>  路路通离线包缓存，默认 ~/.cache/train-transfer/lulutong
+  --cache-dir <目录>  路路通离线包缓存，默认 ~/.cache/yizhuan/lulutong
   --date <YYYY-MM-DD> 开行日期，默认本地今天
   --no-temp           不向 12306 补录临客（更快，但可能缺临客）
   --no-new-stations   不自动新建车站
