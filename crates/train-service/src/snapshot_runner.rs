@@ -6,10 +6,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use train_core::{
     DEFAULT_SNAPSHOT_MAX_ATTEMPTS, SnapshotSyncReport, SnapshotSynchronizer, TrainStopStore,
-    is_fresh,
+    is_fresh, snapshot_window,
 };
 use train_host::blocking::{BlockingBridge, run as blocking_run};
-use train_host::lulutong_update::LuLuTongMaterializer;
+use train_host::lulutong_update::{
+    AsyncNetworkBridge, LuLuTongMaterializer, PreparedUpdate, prepare_update_async,
+};
 use train_host::snapshots::{
     DEFAULT_IDENTITY_BUDGET, IdentityFiller, SqliteSnapshotLedger, resolve_snapshot_db,
 };
@@ -68,13 +70,24 @@ impl AsyncSnapshotSyncRunner for LocalSnapshotSyncRunner {
     }
 
     async fn sync(&self, request: SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
+        let needs_prepare = request.budget > 0 && !self.window_is_fresh(&request);
+        let prepared = if needs_prepare {
+            let log = |line: &str| eprintln!("[snapshots] {line}");
+            Some(
+                prepare_update_async(&AsyncNetworkBridge, &self.cache_dir, &log)
+                    .await
+                    .map_err(|error| format!("预取离线数据失败：{error}"))?,
+            )
+        } else {
+            None
+        };
         let data_dir = self.data_dir.clone();
         let cache_dir = self.cache_dir.clone();
         let ttl_ms = self.ttl_ms;
         let bridge = Arc::clone(&self.bridge);
         let now_ms = request.now_ms;
         let report = blocking_run(bridge.as_ref(), move || {
-            sync_window(&data_dir, &cache_dir, ttl_ms, &request)
+            sync_window(&data_dir, &cache_dir, ttl_ms, &request, prepared)
         })
         .await??;
         let db_path = resolve_snapshot_db(&self.data_dir, None);
@@ -96,21 +109,38 @@ impl AsyncSnapshotSyncRunner for LocalSnapshotSyncRunner {
     }
 }
 
+impl LocalSnapshotSyncRunner {
+    fn window_is_fresh(&self, request: &SnapshotSyncRequest) -> bool {
+        let window = snapshot_window(&request.travel_date, request.days);
+        window
+            .dates
+            .iter()
+            .all(|date| self.is_fresh(date, request.now_ms))
+    }
+}
+
 fn sync_window(
     data_dir: &Path,
     cache_dir: &Path,
     ttl_ms: i64,
     request: &SnapshotSyncRequest,
+    prepared: Option<PreparedUpdate>,
 ) -> Result<SnapshotSyncReport, String> {
     let db_path = resolve_snapshot_db(data_dir, None);
     let mut ledger = SqliteSnapshotLedger::open(&db_path).map_err(|error| error.to_string())?;
-    let materializer = LuLuTongMaterializer::new(
+    let mut materializer = LuLuTongMaterializer::new(
         cache_dir.to_path_buf(),
         data_dir.to_path_buf(),
         request.now_ms,
         false,
         |line| eprintln!("[snapshots] {line}"),
     );
+    if let Some(prepared) = prepared {
+        materializer = materializer.with_prepared(prepared);
+        if let Err(error) = materializer.install_prepared_archive() {
+            eprintln!("[snapshots] 解包离线数据失败：{error}");
+        }
+    }
     let mut sync = SnapshotSynchronizer::new(&mut ledger, materializer)
         .with_limits(ttl_ms, DEFAULT_SNAPSHOT_MAX_ATTEMPTS);
     sync.sync_window(

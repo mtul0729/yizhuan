@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use train_core::{DEFAULT_SNAPSHOT_MAX_ATTEMPTS, SnapshotSynchronizer, is_iso_date};
 use train_host::data::{resolve_snapshot_cache_dir, resolve_writable_data_dir};
-use train_host::lulutong_update::LuLuTongMaterializer;
+use train_host::lulutong_update::{AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_async};
 use train_host::snapshots::{
     DEFAULT_IDENTITY_BUDGET, IdentityFiller, SqliteSnapshotLedger, resolve_snapshot_db,
 };
@@ -13,6 +13,7 @@ use crate::args::SnapshotSyncArgs;
 use crate::output::{
     SnapshotSyncFailureJson, SnapshotSyncJson, SnapshotSyncWindowJson, print_json,
 };
+use crate::runtime::block_on;
 
 pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
     if !is_iso_date(&args.date) {
@@ -40,7 +41,20 @@ pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
             }
         },
     );
-    let materializer = LuLuTongMaterializer::new(
+    let prepared = if args.budget > 0 {
+        let log = |line: &str| {
+            if json {
+                eprintln!("[snapshots] {line}");
+            }
+        };
+        Some(
+            block_on(prepare_update_async(&AsyncNetworkBridge, &cache_dir, &log))
+                .map_err(anyhow::Error::msg)?,
+        )
+    } else {
+        None
+    };
+    let mut materializer = LuLuTongMaterializer::new(
         cache_dir,
         data_dir.clone(),
         now_ms,
@@ -51,6 +65,12 @@ pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
             }
         },
     );
+    if let Some(prepared) = prepared {
+        materializer = materializer.with_prepared(prepared);
+        if let Err(error) = materializer.install_prepared_archive() {
+            eprintln!("[snapshots] 解包离线数据失败：{error}");
+        }
+    }
     let mut sync = SnapshotSynchronizer::new(&mut ledger, materializer)
         .with_limits(args.ttl * 60_000, DEFAULT_SNAPSHOT_MAX_ATTEMPTS)
         .with_force(args.force)

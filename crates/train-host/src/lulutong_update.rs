@@ -281,6 +281,20 @@ fn extract_archive_at(
     result
 }
 
+fn install_archive(cache_root: &Path, zip: &Path, log: &LogSink) -> Result<(), String> {
+    let runtime = cache_root.join("runtime");
+    emit_log(log, "下载完成，正在解包 ...");
+    extract_archive_at(cache_root, zip, &runtime)?;
+    emit_log(
+        log,
+        &format!(
+            "离线数据已更新（包内版本 {}）",
+            read_text_trim(&runtime.join("ver.txt"))
+        ),
+    );
+    Ok(())
+}
+
 fn load_update_plan(
     cache_root: &Path,
     service_date: &str,
@@ -300,16 +314,8 @@ fn load_update_plan(
             "无法获取远端数据版本号",
         )));
     }
-    if let Some(zip) = prepared.zip {
-        emit_log(log, "下载完成，正在解包 ...");
-        extract_archive_at(cache_root, &zip, &runtime)?;
-        emit_log(
-            log,
-            &format!(
-                "离线数据已更新（包内版本 {}）",
-                read_text_trim(&runtime.join("ver.txt"))
-            ),
-        );
+    if let Some(zip) = &prepared.zip {
+        install_archive(cache_root, zip, log)?;
     }
 
     emit_log(log, "正在解析图定列车数据 ...");
@@ -541,6 +547,19 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
     pub fn with_prepared(mut self, prepared: PreparedUpdate) -> Self {
         self.prepared = Some(prepared);
         self
+    }
+
+    /// 在阻塞上下文解压预取包并覆盖 runtime；成功后清空 zip，避免逐日重复解包。
+    pub fn install_prepared_archive(&mut self) -> Result<(), String> {
+        let Some(prepared) = self.prepared.as_mut() else {
+            return Err("解压预取包需要先准备离线数据包".to_string());
+        };
+        let Some(zip) = prepared.zip.clone() else {
+            return Ok(());
+        };
+        install_archive(&self.cache_root, &zip, &self.log)?;
+        prepared.zip = None;
+        Ok(())
     }
 
     /// 启用 12306 临客补录，并指定读取 `设置.ini` 的数据目录。
