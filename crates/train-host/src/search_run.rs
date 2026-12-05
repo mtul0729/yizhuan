@@ -883,7 +883,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use train_core::{Journey, SnapshotPlanResult, SnapshotSyncReport, SnapshotWindow};
+    use train_core::{
+        DiscoverTransferResult, DiscoverWindowResult, Journey, SnapshotPlanResult,
+        SnapshotSyncReport, SnapshotWindow, TransferTarget,
+    };
 
     struct FakeRunner {
         present: Mutex<bool>,
@@ -973,6 +976,78 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/base")
     }
 
+    struct FailingDiscovery;
+
+    #[async_trait::async_trait]
+    impl AsyncQueryDiscoveryPort for FailingDiscovery {
+        async fn direct(
+            &mut self,
+            _service_date: &str,
+            _from: &str,
+            _to: &str,
+        ) -> Result<DiscoverWindowResult, String> {
+            Err("大屏超时".to_string())
+        }
+
+        async fn transfer(
+            &mut self,
+            _targets: &[TransferTarget],
+            _to: &str,
+            _per_hub_budget: usize,
+            _exclude: &[String],
+        ) -> Result<DiscoverTransferResult, String> {
+            Err("换乘大屏超时".to_string())
+        }
+
+        async fn record_plan_effect(
+            &mut self,
+            _service_date: &str,
+            _from: &str,
+            _to: &str,
+            _plans_before: usize,
+            _plans_after: usize,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct FailingPorts;
+
+    impl SearchPorts for FailingPorts {
+        fn discovery(
+            &self,
+            _service_date: &str,
+            _from_id: usize,
+            _to_id: usize,
+        ) -> Option<Box<dyn QueryDiscoveryPort + Send>> {
+            None
+        }
+
+        fn discovery_async(
+            &self,
+            _service_date: &str,
+            _from_id: usize,
+            _to_id: usize,
+        ) -> Option<Box<dyn AsyncQueryDiscoveryPort + Send>> {
+            Some(Box::new(FailingDiscovery))
+        }
+
+        fn verifier(&self) -> Option<Box<dyn StoppedVerifier + Send>> {
+            None
+        }
+    }
+
+    fn journey() -> Journey {
+        Journey {
+            legs: Vec::new(),
+            city_legs: Vec::new(),
+            sequence: Vec::new(),
+            first_dep: 0,
+            arrival: 0,
+            high_speed_legs: 0,
+        }
+    }
+
     #[test]
     fn offline_run_does_not_touch_ports() {
         let data_dir = base_dir();
@@ -995,6 +1070,38 @@ mod tests {
         .unwrap();
         assert_eq!(result.from_name, "北京南");
         assert_eq!(result.to_name, "上海虹桥");
+        assert!(result.discovery_notice.is_empty());
+    }
+
+    #[tokio::test]
+    async fn discovery_failures_leave_search_outcome_untouched() {
+        let data_dir = base_dir();
+        let result = run_async::<TestOutcome, (), _, _>(
+            AsyncSearchRunRequest {
+                data_dir,
+                db: None,
+                service_date: Some("2026-12-01".to_string()),
+                max_arrival_days: 4,
+                from: "北京南".to_string(),
+                to: "上海虹桥".to_string(),
+                station_policy: StationPolicy::Optional,
+                discovery_budget: 4,
+                ports: Some(Arc::new(FailingPorts)),
+                sync: None,
+                bridge: Arc::new(crate::blocking::TokioBlockingBridge),
+            },
+            |_data, _context| Ok(()),
+            |_data, _prepared, _context| {
+                Ok(TestOutcome {
+                    journeys: vec![journey()],
+                    stale: String::new(),
+                })
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.outcome.journeys.len(), 1);
         assert!(result.discovery_notice.is_empty());
     }
 
