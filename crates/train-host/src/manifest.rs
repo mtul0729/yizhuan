@@ -3,13 +3,12 @@
 //! 生成、写入与校验都在宿主层完成；`train-core` 不接触文件系统。
 
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 
 use crate::data::TIMETABLE_FILE;
 
@@ -50,10 +49,11 @@ pub struct TimetableHeader {
 }
 
 /// 从时刻表头部读取数据版本与开行日期。
-pub fn read_timetable_header(data_dir: &Path) -> Result<TimetableHeader> {
+pub async fn read_timetable_header(data_dir: &Path) -> Result<TimetableHeader> {
     let path = data_dir.join(TIMETABLE_FILE);
-    let text =
-        fs::read_to_string(&path).with_context(|| format!("读取时刻表失败：{}", path.display()))?;
+    let text = tokio::fs::read_to_string(&path)
+        .await
+        .with_context(|| format!("读取时刻表失败：{}", path.display()))?;
     Ok(parse_timetable_header(&text))
 }
 
@@ -70,14 +70,16 @@ pub fn parse_timetable_header(text: &str) -> TimetableHeader {
     header
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
-    let file = File::open(path).with_context(|| format!("读取文件失败：{}", path.display()))?;
-    let mut reader = BufReader::new(file);
+async fn sha256_file(path: &Path) -> Result<String> {
+    let mut reader = tokio::fs::File::open(path)
+        .await
+        .with_context(|| format!("读取文件失败：{}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
         let read = reader
             .read(&mut buffer)
+            .await
             .with_context(|| format!("读取文件失败：{}", path.display()))?;
         if read == 0 {
             break;
@@ -87,8 +89,8 @@ fn sha256_file(path: &Path) -> Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-pub fn generate(data_dir: &Path) -> Result<DataManifest> {
-    let header = read_timetable_header(data_dir)?;
+pub async fn generate(data_dir: &Path) -> Result<DataManifest> {
+    let header = read_timetable_header(data_dir).await?;
     if header.data_version.is_empty() {
         bail!("无法生成数据清单：时刻表缺少离线数据版本");
     }
@@ -99,19 +101,21 @@ pub fn generate(data_dir: &Path) -> Result<DataManifest> {
     let mut files = Vec::with_capacity(MANIFEST_DATA_FILES.len());
     for name in MANIFEST_DATA_FILES {
         let path = data_dir.join(name);
-        if !path.is_file() {
+        let metadata = tokio::fs::metadata(&path).await.ok();
+        let Some(metadata) = metadata else {
+            bail!("无法生成数据清单：缺少 {name}");
+        };
+        if !metadata.is_file() {
             bail!("无法生成数据清单：缺少 {name}");
         }
-        let size = fs::metadata(&path)
-            .with_context(|| format!("读取文件信息失败：{}", path.display()))?
-            .len();
+        let size = metadata.len();
         if size == 0 {
             bail!("无法生成数据清单：文件为空 {name}");
         }
         files.push(ManifestFile {
             name: name.to_string(),
             size,
-            sha256: sha256_file(&path)?,
+            sha256: sha256_file(&path).await?,
         });
     }
 
@@ -129,28 +133,35 @@ pub fn format_manifest(manifest: &DataManifest) -> Result<String> {
 }
 
 /// 先写临时文件再 rename，避免读者看到半截 JSON。
-pub fn write(data_dir: &Path) -> Result<DataManifest> {
-    fs::create_dir_all(data_dir)
+pub async fn write(data_dir: &Path) -> Result<DataManifest> {
+    tokio::fs::create_dir_all(data_dir)
+        .await
         .with_context(|| format!("创建数据目录失败：{}", data_dir.display()))?;
-    let manifest = generate(data_dir)?;
+    let manifest = generate(data_dir).await?;
     let target = data_dir.join(DATA_MANIFEST_FILE);
     let temp = temp_path(&target);
-    let result = fs::write(&temp, format_manifest(&manifest)?)
-        .with_context(|| format!("写入数据清单失败：{}", temp.display()))
-        .and_then(|()| {
-            fs::rename(&temp, &target)
-                .with_context(|| format!("替换数据清单失败：{}", target.display()))
-        });
+    let result = write_and_replace(&temp, &target, &manifest).await;
     if result.is_err() {
-        let _ = fs::remove_file(&temp);
+        let _ = tokio::fs::remove_file(&temp).await;
     }
     result?;
     Ok(manifest)
 }
 
-pub fn read(data_dir: &Path) -> Result<DataManifest> {
+async fn write_and_replace(temp: &Path, target: &Path, manifest: &DataManifest) -> Result<()> {
+    tokio::fs::write(temp, format_manifest(manifest)?)
+        .await
+        .with_context(|| format!("写入数据清单失败：{}", temp.display()))?;
+    tokio::fs::rename(temp, target)
+        .await
+        .with_context(|| format!("替换数据清单失败：{}", target.display()))?;
+    Ok(())
+}
+
+pub async fn read(data_dir: &Path) -> Result<DataManifest> {
     let path = data_dir.join(DATA_MANIFEST_FILE);
-    let text = fs::read_to_string(&path)
+    let text = tokio::fs::read_to_string(&path)
+        .await
         .with_context(|| format!("缺少 {DATA_MANIFEST_FILE}：{}", data_dir.display()))?;
     let manifest: DataManifest = serde_json::from_str(&text)
         .with_context(|| format!("数据清单不是合法 JSON：{}", path.display()))?;
@@ -165,8 +176,8 @@ pub fn read(data_dir: &Path) -> Result<DataManifest> {
 }
 
 /// 重新计算文件大小和 SHA-256，报告清单与实际数据的所有差异。
-pub fn verify_against(data_dir: &Path, expected: &DataManifest) -> Result<Vec<String>> {
-    let actual = generate(data_dir)?;
+pub async fn verify_against(data_dir: &Path, expected: &DataManifest) -> Result<Vec<String>> {
+    let actual = generate(data_dir).await?;
     let mut problems = Vec::new();
     if expected.schema_version != actual.schema_version {
         problems.push(format!(
@@ -234,6 +245,8 @@ fn temp_path(target: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn write_file(dir: &Path, name: &str, text: &str) {
@@ -269,26 +282,26 @@ mod tests {
         assert_eq!(header.service_date, "2026/12/05");
     }
 
-    #[test]
-    fn writes_and_verifies_manifest() {
+    #[tokio::test]
+    async fn writes_and_verifies_manifest() {
         let dir = make_data_dir();
-        let manifest = write(&dir).unwrap();
+        let manifest = write(&dir).await.unwrap();
         assert_eq!(manifest.schema_version, DATA_MANIFEST_SCHEMA_VERSION);
         assert!(dir.join(DATA_MANIFEST_FILE).is_file());
-        assert!(verify_against(&dir, &manifest).unwrap().is_empty());
+        assert!(verify_against(&dir, &manifest).await.unwrap().is_empty());
 
         write_file(&dir, "站台信息.txt", "被改动\n");
-        let problems = verify_against(&dir, &manifest).unwrap();
+        let problems = verify_against(&dir, &manifest).await.unwrap();
         assert!(problems.iter().any(|line| line.contains("SHA-256")));
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn reports_missing_manifest_files() {
+    #[tokio::test]
+    async fn reports_missing_manifest_files() {
         let dir = make_data_dir();
-        let manifest = generate(&dir).unwrap();
+        let manifest = generate(&dir).await.unwrap();
         fs::remove_file(dir.join("站台信息.txt")).unwrap();
-        assert!(verify_against(&dir, &manifest).is_err());
+        assert!(verify_against(&dir, &manifest).await.is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

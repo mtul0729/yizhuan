@@ -4,11 +4,12 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use serde::Serialize;
-use train_host::data::{load_data, resolve_read_data_dir_with_source};
+use train_host::data::{load_data_async, resolve_read_data_dir_with_source};
 use train_host::manifest;
 
 use crate::args::DataCheckArgs;
 use crate::output::print_json;
+use crate::runtime::block_on;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +28,7 @@ struct DataCheckJson {
 
 pub(crate) fn run(args: DataCheckArgs) -> Result<ExitCode> {
     let (dir, source) = resolve_read_data_dir_with_source(Some(&args.data_dir))?;
-    let loaded = load_data(&dir)?;
+    let loaded = block_on(load_data_async(&dir))?;
     let data = &loaded.timetable;
 
     let mut problems = Vec::new();
@@ -37,50 +38,20 @@ pub(crate) fn run(args: DataCheckArgs) -> Result<ExitCode> {
         .filter(|line| !line.contains(manifest::DATA_MANIFEST_FILE))
         .cloned()
         .collect();
-    let manifest_path = dir.join(manifest::DATA_MANIFEST_FILE);
-    let mut state = if manifest_path.is_file() {
-        match manifest::read(&dir) {
-            Ok(expected) => match manifest::verify_against(&dir, &expected) {
-                Ok(found) => {
-                    problems.extend(found);
-                    if problems.is_empty() { "ok" } else { "invalid" }
-                }
-                Err(error) => {
-                    problems.push(error.to_string());
-                    "invalid"
-                }
-            },
-            Err(error) => {
-                problems.push(error.to_string());
-                "invalid"
-            }
+    let (mut state, found) = match block_on(inspect_manifest(&dir, args.write_manifest)) {
+        Ok(value) => value,
+        Err(error) => {
+            problems.push(error.to_string());
+            ("invalid", Vec::new())
         }
-    } else if args.write_manifest {
-        match manifest::write(&dir) {
-            Ok(_) => match manifest::read(&dir)
-                .and_then(|value| manifest::verify_against(&dir, &value))
-            {
-                Ok(found) => {
-                    problems.extend(found);
-                    if problems.is_empty() { "ok" } else { "invalid" }
-                }
-                Err(error) => {
-                    problems.push(error.to_string());
-                    "invalid"
-                }
-            },
-            Err(error) => {
-                problems.push(error.to_string());
-                "invalid"
-            }
-        }
-    } else {
+    };
+    problems.extend(found);
+    if state == "missing" {
         warnings.push(format!(
             "未找到 {}；运行 data-check --write-manifest 生成，或执行 update --apply。",
             manifest::DATA_MANIFEST_FILE
         ));
-        "missing"
-    };
+    }
     if !problems.is_empty() {
         state = "invalid";
     }
@@ -143,4 +114,20 @@ pub(crate) fn run(args: DataCheckArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+async fn inspect_manifest(
+    dir: &std::path::Path,
+    write: bool,
+) -> Result<(&'static str, Vec<String>)> {
+    let path = dir.join(manifest::DATA_MANIFEST_FILE);
+    if tokio::fs::metadata(&path).await.is_err() {
+        if !write {
+            return Ok(("missing", Vec::new()));
+        }
+        manifest::write(dir).await?;
+    }
+    let expected = manifest::read(dir).await?;
+    let problems = manifest::verify_against(dir, &expected).await?;
+    Ok((if problems.is_empty() { "ok" } else { "invalid" }, problems))
 }

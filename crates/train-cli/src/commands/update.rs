@@ -19,6 +19,7 @@ use train_host::snapshots::{
 };
 
 use crate::args::UpdateArgs;
+use crate::runtime::block_on;
 
 const KEEP_SNAPSHOTS: usize = 10;
 
@@ -243,13 +244,13 @@ fn update_work_dir(
         Err(error) => log(&format!("站码导入失败（不影响更新）：{error}")),
     }
 
-    manifest::write(work_dir)?;
+    block_on(manifest::write(work_dir))?;
     log(&format!(
         "已生成数据清单：{}",
         work_dir.join(manifest::DATA_MANIFEST_FILE).display()
     ));
-    let written = manifest::read(work_dir)?;
-    let problems = manifest::verify_against(work_dir, &written)?;
+    let written = block_on(manifest::read(work_dir))?;
+    let problems = block_on(manifest::verify_against(work_dir, &written))?;
     if !problems.is_empty() {
         bail!("数据清单校验失败：{}", problems.join("；"));
     }

@@ -19,6 +19,7 @@ mod args;
 mod commands;
 mod error;
 mod output;
+mod runtime;
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();

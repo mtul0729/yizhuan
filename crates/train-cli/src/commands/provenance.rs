@@ -2,7 +2,9 @@
 
 use anyhow::Result;
 use serde::Serialize;
-use train_host::data::{load_data, read_manual_stops, resolve_read_data_dir_with_source};
+use train_host::data::{
+    load_data_async, read_manual_stops_async, resolve_read_data_dir_with_source,
+};
 use train_host::manifest;
 use train_host::provenance::{
     ProvenanceFilter, ProvenanceRecord, ProvenanceSummary, SqliteProvenanceStore, build,
@@ -11,6 +13,7 @@ use train_host::snapshots::{open_snapshots_db, resolve_snapshot_db};
 
 use crate::args::ProvenanceArgs;
 use crate::output::print_json;
+use crate::runtime::block_on;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,9 +30,9 @@ pub(crate) fn run(args: ProvenanceArgs) -> Result<()> {
     let (dir, _) = resolve_read_data_dir_with_source(Some(&args.data_dir))?;
     let db_path = resolve_snapshot_db(&dir, args.db.as_deref());
     open_snapshots_db(&db_path)?;
-    let loaded = load_data(&dir)?;
-    let manual_stops = read_manual_stops(&dir);
-    let data_manifest = manifest::read(&dir).ok();
+    let loaded = block_on(load_data_async(&dir))?;
+    let manual_stops = block_on(read_manual_stops_async(&dir));
+    let data_manifest = block_on(manifest::read(&dir)).ok();
     let now = jiff::Timestamp::now().to_string();
     let built = build(
         &loaded.timetable,
