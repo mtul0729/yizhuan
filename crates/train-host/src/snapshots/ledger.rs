@@ -274,6 +274,7 @@ impl SqliteSnapshotLedger {
              ON CONFLICT(kind, key) DO UPDATE SET
                state = 'pending',
                priority = excluded.priority,
+               attempts = CASE WHEN ?6 THEN 0 ELSE attempts END,
                not_before = 0,
                last_error = '',
                started_at = '',
@@ -283,7 +284,8 @@ impl SqliteSnapshotLedger {
                 service_date,
                 service_date,
                 priority,
-                iso_at(now_ms)?
+                iso_at(now_ms)?,
+                force
             ],
         )?;
         transaction.commit()?;

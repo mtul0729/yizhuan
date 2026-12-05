@@ -228,11 +228,8 @@ where
         let state = if is_fresh(day, now_ms, ttl_ms) && exists {
             SnapshotPlanState::Fresh
         } else if job.is_some_and(|job| {
-            job.not_before > now_ms
-                && matches!(
-                    job.state,
-                    RefreshJobState::Pending | RefreshJobState::Failed
-                )
+            job.state == RefreshJobState::Failed
+                || (job.state == RefreshJobState::Pending && job.not_before > now_ms)
         }) {
             SnapshotPlanState::Blocked
         } else if exists || day.is_some() {
@@ -268,11 +265,13 @@ pub fn snapshot_priority(travel_date: &str, service_date: &str) -> i64 {
     100 - distance * 10
 }
 
-/// 已有任务正在执行或仍在退避期内时，不重复入队。
+/// 已有任务正在执行、仍在退避期内或已达到失败上限时，不重复入队。
 pub fn should_enqueue(existing: Option<&RefreshJobRow>, now_ms: i64) -> bool {
     !existing.is_some_and(|job| {
-        job.state == RefreshJobState::Running
-            || (job.state == RefreshJobState::Pending && job.not_before > now_ms)
+        matches!(
+            job.state,
+            RefreshJobState::Running | RefreshJobState::Failed
+        ) || (job.state == RefreshJobState::Pending && job.not_before > now_ms)
     })
 }
 
@@ -505,8 +504,8 @@ mod tests {
             Some(&job(RefreshJobState::Pending, 1, NOW - 1, "")),
             NOW
         ));
-        // TypeScript 只在 running 或 pending 且未到期时跳过，失败任务可重新入队。
-        assert!(should_enqueue(
+        // 失败达到上限后是终态，普通查询不能再次入队。
+        assert!(!should_enqueue(
             Some(&job(RefreshJobState::Failed, 5, NOW + 60_000, "")),
             NOW
         ));

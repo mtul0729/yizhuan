@@ -390,6 +390,10 @@ pub(crate) async fn sync(ctx: &Ctx<'_>) -> Response {
         Ok(budget) => budget,
         Err(error) => return api_error(error),
     };
+    let force = match boolean_param(ctx.query.get("force"), "force") {
+        Ok(force) => force,
+        Err(error) => return api_error(error),
+    };
     if ctx
         .state
         .snapshot_sync_busy
@@ -408,6 +412,7 @@ pub(crate) async fn sync(ctx: &Ctx<'_>) -> Response {
         days,
         budget: budget as usize,
         now_ms: now_millis(),
+        force,
     };
     match runner.sync(request).await {
         Ok(report) => http::ok(&SyncReportDto::from(report)),
@@ -458,6 +463,21 @@ fn plan_response(window: SnapshotWindow, entries: Vec<SnapshotPlanEntry>) -> Pla
         days: window.days,
         dates: window.dates,
         entries: entries.into_iter().map(PlanEntryDto::from).collect(),
+    }
+}
+
+/// 空值或未提供视为 false，只接受 `0` / `1`。
+fn boolean_param(raw: &str, name: &str) -> Result<bool, HttpError> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(false);
+    }
+    match raw {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(HttpError::bad_request(format!(
+            "--{name} 只接受 0 或 1，收到 {raw}"
+        ))),
     }
 }
 

@@ -259,7 +259,7 @@ async fn snapshot_plan_returns_window_and_ledger_states() {
                 },
                 {
                     "serviceDate": "2026-12-07",
-                    "state": "missing",
+                    "state": "blocked",
                     "trainCount": 0,
                     "fetchedAt": "",
                     "attempts": 3,

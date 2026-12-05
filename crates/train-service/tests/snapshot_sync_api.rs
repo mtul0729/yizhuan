@@ -256,6 +256,43 @@ async fn sync_validates_date_days_and_budget() {
 }
 
 #[tokio::test]
+async fn sync_passes_force_flag_to_runner() {
+    let runner = FakeRunner::ready(sample_report());
+    let (state, _temp) = test_state("force-on", runner.clone());
+    let (status, _) = send(
+        state,
+        "POST",
+        "/api/snapshots/sync?date=2026-12-05&force=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(runner.calls.lock().unwrap()[0].force);
+
+    let runner = FakeRunner::ready(sample_report());
+    let (state, _temp) = test_state("force-off", runner.clone());
+    let (status, _) = send(state, "POST", "/api/snapshots/sync?date=2026-12-05", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!runner.calls.lock().unwrap()[0].force);
+}
+
+#[tokio::test]
+async fn sync_rejects_invalid_force_flag() {
+    let runner = FakeRunner::ready(sample_report());
+    let (state, _temp) = test_state("force-invalid", runner.clone());
+    let (status, body) = send(
+        state,
+        "POST",
+        "/api/snapshots/sync?date=2026-12-05&force=yes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "--force 只接受 0 或 1，收到 yes");
+    assert!(runner.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn sync_rejects_cross_origin_and_maps_runner_failure() {
     let (state, _temp) = test_state("origin", FakeRunner::ready(sample_report()));
     let (status, body) = send(

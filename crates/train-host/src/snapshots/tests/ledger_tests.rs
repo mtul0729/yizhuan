@@ -62,13 +62,17 @@ fn force_enqueue_bypasses_backoff_but_skips_running() {
     ledger
         .conn
         .execute(
-            "UPDATE refresh_job SET not_before = ?1 WHERE key = '2026-12-05'",
+            "UPDATE refresh_job SET state = 'failed', attempts = 5, not_before = ?1
+             WHERE key = '2026-12-05'",
             params![NOW + 60_000],
         )
         .unwrap();
     assert!(!ledger.enqueue("2026-12-05", 100, NOW).unwrap());
     assert!(ledger.force_enqueue("2026-12-05", 100, NOW).unwrap());
-    assert_eq!(ledger.get_job("2026-12-05").unwrap().unwrap().not_before, 0);
+    let job = ledger.get_job("2026-12-05").unwrap().unwrap();
+    assert_eq!(job.state, RefreshJobState::Pending);
+    assert_eq!(job.attempts, 0);
+    assert_eq!(job.not_before, 0);
 
     ledger.claim_due(1, NOW).unwrap();
     assert!(!ledger.force_enqueue("2026-12-05", 100, NOW).unwrap());

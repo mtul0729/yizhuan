@@ -60,6 +60,7 @@ pub struct SnapshotSyncRequest {
     pub days: i32,
     pub budget: usize,
     pub now_ms: i64,
+    pub force: bool,
 }
 
 /// 可注入的同步入口；测试用它替换真实网络。
@@ -347,6 +348,7 @@ pub fn prepare_snapshot(
         days,
         budget,
         now_ms,
+        force: false,
     };
     match runner.sync(&request) {
         Ok(report) if runner.has(service_date) => {
@@ -415,6 +417,7 @@ pub async fn prepare_snapshot_async(
         days,
         budget,
         now_ms,
+        force: false,
     };
     match runner.sync(request).await {
         Ok(report) => {

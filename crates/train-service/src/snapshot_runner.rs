@@ -142,7 +142,8 @@ fn sync_window(
         }
     }
     let mut sync = SnapshotSynchronizer::new(&mut ledger, materializer)
-        .with_limits(ttl_ms, DEFAULT_SNAPSHOT_MAX_ATTEMPTS);
+        .with_limits(ttl_ms, DEFAULT_SNAPSHOT_MAX_ATTEMPTS)
+        .with_force(request.force);
     sync.sync_window(
         &request.travel_date,
         request.days,
