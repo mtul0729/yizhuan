@@ -65,7 +65,6 @@ pub async fn fetch_train_numbers_with_usage_async(
                 query.found.len()
             ));
         }
-        tokio::time::sleep(Duration::from_millis(PREFIX_SPACING_MS)).await;
     }
     query.finish()
 }
@@ -232,6 +231,7 @@ fn get_text_with_retry(
 async fn get_text_with_retry_async(url: &str, log: &mut (dyn FnMut(&str) + Send)) -> String {
     let mut last_error = String::new();
     for attempt in 0..REQUEST_ATTEMPTS {
+        crate::pacing::wait(crate::pacing::Lane::TrainIdentity).await;
         match request_text_async(url).await {
             Ok(text) if !text.is_empty() => return text,
             Ok(_) => last_error.clear(),

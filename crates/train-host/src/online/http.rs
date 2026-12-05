@@ -3,24 +3,6 @@ use std::time::Duration;
 use crate::http_client;
 use anyhow::Result;
 use async_trait::async_trait;
-use tokio::sync::Mutex as AsyncMutex;
-use tokio::time::Instant;
-
-/// 12306 的保守请求下限：进程内所有真实出站请求共享。
-const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
-
-static LAST_REQUEST_START: AsyncMutex<Option<Instant>> = AsyncMutex::const_new(None);
-
-async fn pace_request() {
-    let mut last_start = LAST_REQUEST_START.lock().await;
-    if let Some(previous) = *last_start {
-        let elapsed = previous.elapsed();
-        if elapsed < MIN_REQUEST_INTERVAL {
-            tokio::time::sleep(MIN_REQUEST_INTERVAL - elapsed).await;
-        }
-    }
-    *last_start = Some(Instant::now());
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -108,7 +90,7 @@ pub struct HttpTransport;
 #[async_trait]
 impl OnlineTransport for HttpTransport {
     async fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        pace_request().await;
+        crate::pacing::wait(crate::pacing::Lane::Online).await;
         let client = if request.follow_redirects {
             http_client::shared_async()
         } else {

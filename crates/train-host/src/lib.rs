@@ -11,6 +11,7 @@ mod lulutong_main_data;
 pub mod lulutong_update;
 pub mod manifest;
 pub mod online;
+pub mod pacing;
 pub mod provenance;
 pub mod search;
 pub mod search_discovery;

@@ -54,7 +54,6 @@ pub async fn fetch_station_board_async(
         let response = post_with_retry_async(STATION_URL, &body).await;
         builder.ingest(&telecode, &response);
         builder.log_progress(&mut log);
-        tokio::time::sleep(Duration::from_millis(STATION_SPACING_MS)).await;
     }
     Ok(builder.finish(station_names, &mut log))
 }
@@ -250,6 +249,7 @@ fn post_with_retry(
 
 async fn post_with_retry_async(url: &str, body: &str) -> String {
     for attempt in 0..REQUEST_ATTEMPTS {
+        crate::pacing::wait(crate::pacing::Lane::StationBoard).await;
         match retry_step(&request_text_async(url, body).await, attempt) {
             RetryStep::Return(text) => return text,
             RetryStep::Retry(delay_ms) => tokio::time::sleep(Duration::from_millis(delay_ms)).await,
