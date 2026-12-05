@@ -30,7 +30,7 @@ async fn build(ctx: &Ctx<'_>, code: &str) -> anyhow::Result<TrainStopsPayload> {
         .trains
         .iter()
         .find(|train| train.code.eq_ignore_ascii_case(&normalized));
-    let manual_stops = train_host::data::read_manual_stops(&ctx.state.options.data_dir);
+    let manual_stops = train_host::data::read_manual_stops_async(&ctx.state.options.data_dir).await;
     let mut stops = Vec::new();
     if let Some(train) = train {
         let base_day = train

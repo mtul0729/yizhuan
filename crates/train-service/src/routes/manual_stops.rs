@@ -42,7 +42,7 @@ impl ManualStopInput {
 }
 
 pub(crate) async fn load(ctx: &Ctx<'_>) -> Response {
-    let stops = train_host::data::read_manual_stops(&ctx.state.options.data_dir);
+    let stops = train_host::data::read_manual_stops_async(&ctx.state.options.data_dir).await;
     http::ok(&ManualStopsPayload { stops })
 }
 
@@ -73,12 +73,16 @@ pub(crate) async fn save(ctx: &Ctx<'_>, body: Body) -> Response {
             .collect::<Vec<_>>(),
         Err(_) => return api_error(HttpError::bad_request("stops 需要数组")),
     };
-    if let Err(error) = train_host::data::write_manual_stops(&ctx.state.options.data_dir, &stops) {
+    if let Err(error) =
+        train_host::data::write_manual_stops_async(&ctx.state.options.data_dir, &stops).await
+    {
         return super::error_response(error, "manual-stops");
     }
     if let Err(error) = ctx.state.reload().await {
         return super::error_response(error, "manual-stops");
     }
-    let saved = train_host::data::read_manual_stops(&ctx.state.options.data_dir).len();
+    let saved = train_host::data::read_manual_stops_async(&ctx.state.options.data_dir)
+        .await
+        .len();
     http::ok(&SavedCount { saved })
 }

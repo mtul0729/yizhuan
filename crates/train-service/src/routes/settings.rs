@@ -15,7 +15,7 @@ const BODY_LIMIT: usize = 1024 * 1024;
 
 pub(crate) async fn load(ctx: &Ctx<'_>) -> Response {
     let path = &ctx.state.options.settings_path;
-    match std::fs::read_to_string(path) {
+    match tokio::fs::read_to_string(path).await {
         Ok(text) => http::text_no_store(StatusCode::OK, text),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             http::text_no_store(StatusCode::OK, "")
@@ -38,11 +38,11 @@ pub(crate) async fn save(ctx: &Ctx<'_>, body: Body) -> Response {
     }
     let path = &ctx.state.options.settings_path;
     if let Some(parent) = path.parent()
-        && let Err(error) = std::fs::create_dir_all(parent)
+        && let Err(error) = tokio::fs::create_dir_all(parent).await
     {
         return error_response(anyhow::Error::new(error), "settings");
     }
-    match std::fs::write(path, text.as_bytes()) {
+    match tokio::fs::write(path, text.as_bytes()).await {
         Ok(()) => http::ok(&SavedFlag { saved: true }),
         Err(error) => error_response(anyhow::Error::new(error), "settings"),
     }

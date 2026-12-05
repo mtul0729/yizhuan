@@ -24,7 +24,7 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
         _ => return import_error("文件超过 32 MB"),
     };
     let path = ctx.state.options.data_dir.join(&name);
-    match std::fs::write(path, &bytes) {
+    match tokio::fs::write(path, &bytes).await {
         Ok(()) => http::ok(&SavedFlag { saved: true }),
         Err(error) => super::error_response(anyhow::Error::new(error), "import"),
     }

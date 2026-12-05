@@ -25,36 +25,92 @@ pub struct LoadedData {
     pub seat_rules: SeatRules,
 }
 
+struct DataInputs {
+    station_list: String,
+    coordinates: String,
+    platforms: String,
+    timetable: String,
+    manual_stops: String,
+    seat_rules: String,
+    excluded: String,
+    local: String,
+    official: String,
+}
+
 /// 站名列表与经纬度决定下拉顺序和站 ID；窗口加载必须复用同一顺序。
 pub fn load_reference(path: &Path) -> Result<Timetable> {
-    let mut timetable = Timetable::default();
-    let station_list = read_optional(path, "全国火车站列表.txt")?;
-    timetable.parse_station_list(&station_list);
-    let coordinates = read_optional(path, "火车站经纬度.txt")?;
-    timetable.parse_coordinates(&coordinates);
-    let platforms = read_optional(path, "站台信息.txt")?;
-    timetable.parse_platforms(&platforms);
-    Ok(timetable)
+    Ok(build_reference(&read_inputs_sync(path)?))
 }
 
 pub fn load_data(path: &Path) -> Result<LoadedData> {
-    let mut timetable = load_reference(path)?;
+    build_loaded_data(path, read_inputs_sync(path)?)
+}
 
-    let timetable_text = fs::read_to_string(path.join(TIMETABLE_FILE))?;
-    timetable.parse_text(&timetable_text, "", 0);
+pub async fn load_data_async(path: &Path) -> Result<LoadedData> {
+    build_loaded_data(path, read_inputs_async(path).await?)
+}
+
+async fn read_inputs_async(path: &Path) -> Result<DataInputs> {
+    Ok(DataInputs {
+        station_list: read_optional_async(path, "全国火车站列表.txt").await?,
+        coordinates: read_optional_async(path, "火车站经纬度.txt").await?,
+        platforms: read_optional_async(path, "站台信息.txt").await?,
+        timetable: read_required_async(path, TIMETABLE_FILE).await?,
+        manual_stops: read_optional_async(path, MANUAL_STOPS_FILE).await?,
+        seat_rules: read_optional_async(path, "普速卧铺规则.txt").await?,
+        excluded: read_optional_async(path, "假同城车站.txt").await?,
+        local: read_optional_async(path, "同城车站.txt").await?,
+        official: read_optional_async(path, "同城换乘时间.txt").await?,
+    })
+}
+
+fn read_inputs_sync(path: &Path) -> Result<DataInputs> {
+    Ok(DataInputs {
+        station_list: read_optional(path, "全国火车站列表.txt")?,
+        coordinates: read_optional(path, "火车站经纬度.txt")?,
+        platforms: read_optional(path, "站台信息.txt")?,
+        timetable: read_required(path, TIMETABLE_FILE)?,
+        manual_stops: read_optional(path, MANUAL_STOPS_FILE)?,
+        seat_rules: read_optional(path, "普速卧铺规则.txt")?,
+        excluded: read_optional(path, "假同城车站.txt")?,
+        local: read_optional(path, "同城车站.txt")?,
+        official: read_optional(path, "同城换乘时间.txt")?,
+    })
+}
+
+fn build_reference(inputs: &DataInputs) -> Timetable {
+    let mut timetable = Timetable::default();
+    timetable.parse_station_list(&inputs.station_list);
+    timetable.parse_coordinates(&inputs.coordinates);
+    timetable.parse_platforms(&inputs.platforms);
+    timetable
+}
+
+fn build_loaded_data(path: &Path, inputs: DataInputs) -> Result<LoadedData> {
+    let mut timetable = build_reference(&inputs);
+    timetable.parse_text(&inputs.timetable, "", 0);
     if timetable.trains.is_empty() {
         bail!(
             "列车时刻表没有解析出任何车次：{}",
             path.join(TIMETABLE_FILE).display()
         );
     }
-    apply_manual_stops(&mut timetable, &read_manual_stops(path));
+    apply_manual_stops(
+        &mut timetable,
+        &parse_manual_stops_text(&inputs.manual_stops),
+    );
     timetable.finish_load();
 
     let checked_at = jiff::Timestamp::now().to_string();
-    build_city_links(&mut timetable, path, &checked_at)?;
+    build_city_links_from_texts(
+        &mut timetable,
+        &inputs.excluded,
+        &inputs.local,
+        &inputs.official,
+        &checked_at,
+    );
 
-    let seat_rules = SeatRules::from_text(&read_optional(path, "普速卧铺规则.txt")?);
+    let seat_rules = SeatRules::from_text(&inputs.seat_rules);
     Ok(LoadedData {
         timetable,
         seat_rules,
@@ -65,8 +121,18 @@ pub fn build_city_links(timetable: &mut Timetable, path: &Path, checked_at: &str
     let excluded = read_optional(path, "假同城车站.txt")?;
     let local = read_optional(path, "同城车站.txt")?;
     let official = read_optional(path, "同城换乘时间.txt")?;
-    city_link::build(timetable, &excluded, &local, &official, checked_at);
+    build_city_links_from_texts(timetable, &excluded, &local, &official, checked_at);
     Ok(())
+}
+
+fn build_city_links_from_texts(
+    timetable: &mut Timetable,
+    excluded: &str,
+    local: &str,
+    official: &str,
+    checked_at: &str,
+) {
+    city_link::build(timetable, excluded, local, official, checked_at);
 }
 
 /// 从路路通 `runtime/station_name.js` 读取 12306 城市分组。
@@ -137,7 +203,19 @@ pub fn read_manual_stops(data_dir: &Path) -> Vec<ManualStop> {
     let Ok(text) = fs::read_to_string(path) else {
         return Vec::new();
     };
-    load_manual_stops(&text, &jiff::Timestamp::now().to_string())
+    parse_manual_stops_text(&text)
+}
+
+pub async fn read_manual_stops_async(data_dir: &Path) -> Vec<ManualStop> {
+    let path = data_dir.join(MANUAL_STOPS_FILE);
+    let Ok(text) = tokio::fs::read_to_string(path).await else {
+        return Vec::new();
+    };
+    parse_manual_stops_text(&text)
+}
+
+fn parse_manual_stops_text(text: &str) -> Vec<ManualStop> {
+    load_manual_stops(text, &jiff::Timestamp::now().to_string())
 }
 
 /// 保存手动补站，保留用户自己写的注释。
@@ -145,6 +223,13 @@ pub fn write_manual_stops(data_dir: &Path, stops: &[ManualStop]) -> Result<()> {
     let path = data_dir.join(MANUAL_STOPS_FILE);
     let existing = fs::read_to_string(&path).unwrap_or_default();
     fs::write(path, save_manual_stops_text(&existing, stops))?;
+    Ok(())
+}
+
+pub async fn write_manual_stops_async(data_dir: &Path, stops: &[ManualStop]) -> Result<()> {
+    let path = data_dir.join(MANUAL_STOPS_FILE);
+    let existing = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    tokio::fs::write(path, save_manual_stops_text(&existing, stops)).await?;
     Ok(())
 }
 
@@ -179,6 +264,23 @@ pub fn read_optional(dir: &Path, name: &str) -> Result<String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(error.into()),
     }
+}
+
+fn read_required(dir: &Path, name: &str) -> Result<String> {
+    Ok(fs::read_to_string(dir.join(name))?)
+}
+
+async fn read_optional_async(dir: &Path, name: &str) -> Result<String> {
+    let path = dir.join(name);
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn read_required_async(dir: &Path, name: &str) -> Result<String> {
+    Ok(tokio::fs::read_to_string(dir.join(name)).await?)
 }
 
 /// 读取离线数据目录中的第一个可用文件。
@@ -541,6 +643,45 @@ mod tests {
     fn ignores_missing_manual_stops_file() {
         let dir = temp_data_dir();
         assert!(read_manual_stops(&dir).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn async_loader_matches_sync_loader() {
+        let dir = temp_data_dir();
+        fs::write(dir.join("全国火车站列表.txt"), "甲站\n乙站\n丙站\n").unwrap();
+        fs::write(
+            dir.join(TIMETABLE_FILE),
+            "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:05\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(MANUAL_STOPS_FILE),
+            "G1\t丙站\t09:00\t09:05\t自动\n",
+        )
+        .unwrap();
+
+        let sync_loaded = load_data(&dir).unwrap();
+        let async_loaded = load_data_async(&dir).await.unwrap();
+        assert_eq!(
+            sync_loaded.timetable.trains.len(),
+            async_loaded.timetable.trains.len()
+        );
+        assert_eq!(
+            sync_loaded.timetable.trains[0].stops.len(),
+            async_loaded.timetable.trains[0].stops.len()
+        );
+
+        let stops = read_manual_stops_async(&dir).await;
+        assert_eq!(stops.len(), 1);
+        write_manual_stops_async(&dir, &stops).await.unwrap();
+        assert!(
+            tokio::fs::read_to_string(dir.join(MANUAL_STOPS_FILE))
+                .await
+                .unwrap()
+                .contains("G1\t丙站\t09:00\t09:05\t自动")
+        );
+
         fs::remove_dir_all(dir).unwrap();
     }
 }

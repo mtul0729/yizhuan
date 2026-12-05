@@ -41,7 +41,7 @@ struct SeatRulesPayload {
 
 pub(crate) async fn load(ctx: &Ctx<'_>) -> Response {
     let path = Path::new(&ctx.state.options.data_dir).join(SEAT_RULES_FILE);
-    match std::fs::read_to_string(path) {
+    match tokio::fs::read_to_string(path).await {
         Ok(text) => http::ok(&SeatRulesPayload { text }),
         Err(error) if error.kind() == ErrorKind::NotFound => http::ok(&SeatRulesPayload {
             text: DEFAULT_LINES.join("\r\n"),
@@ -69,7 +69,7 @@ pub(crate) async fn save(ctx: &Ctx<'_>, body: Body) -> Response {
         return api_error(HttpError::too_large("卧铺规则文件过大"));
     }
     let path = Path::new(&ctx.state.options.data_dir).join(SEAT_RULES_FILE);
-    if let Err(error) = std::fs::write(path, text.as_bytes()) {
+    if let Err(error) = tokio::fs::write(path, text.as_bytes()).await {
         return error_response(anyhow::Error::new(error), "seat-rules");
     }
     if let Err(error) = ctx.state.reload().await {

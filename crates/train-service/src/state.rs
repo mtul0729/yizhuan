@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result};
 use tokio::sync::{Mutex, RwLock};
-use train_host::data::{LoadedData, load_data};
+use train_host::data::{LoadedData, load_data_async};
 
 use crate::account_runner::{AccountRunner, LocalAccountRunner};
 use crate::online_runner::{LocalOnlineRunner, OnlineRunner};
@@ -226,10 +226,7 @@ impl AppState {
         if let Some(data) = self.data.read().await.as_ref() {
             return Ok(data.clone());
         }
-        let dir = self.options.data_dir.clone();
-        let loaded = tokio::task::spawn_blocking(move || load_data(&dir))
-            .await
-            .context("装载时刻表任务失败")??;
+        let loaded = load_data_async(&self.options.data_dir).await?;
         let loaded = Arc::new(loaded);
         *self.data.write().await = Some(loaded.clone());
         Ok(loaded)
@@ -243,10 +240,7 @@ impl AppState {
 
     /// 已持有写锁时重载，避免与一键更新同一路径重复加锁。
     pub(crate) async fn reload_locked(&self) -> Result<Arc<LoadedData>> {
-        let dir = self.options.data_dir.clone();
-        let loaded = tokio::task::spawn_blocking(move || load_data(&dir))
-            .await
-            .context("装载时刻表任务失败")??;
+        let loaded = load_data_async(&self.options.data_dir).await?;
         let loaded = Arc::new(loaded);
         *self.data.write().await = Some(loaded.clone());
         Ok(loaded)

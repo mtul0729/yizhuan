@@ -17,7 +17,9 @@ async fn build(ctx: &Ctx<'_>) -> anyhow::Result<Bootstrap> {
     let data = ctx.state.ensure_data().await?;
     let options = &ctx.state.options;
     let timetable = &data.timetable;
-    let settings = std::fs::read_to_string(&options.settings_path).unwrap_or_default();
+    let settings = tokio::fs::read_to_string(&options.settings_path)
+        .await
+        .unwrap_or_default();
     Ok(Bootstrap {
         data: DataInfo::from_timetable(options, timetable),
         capabilities: Capabilities {
