@@ -14,6 +14,13 @@
 `crates/train-service` 的 `yizhuan-server` 提供静态文件和 `/api/*`。
 详见 [docs/local-deployment.md](docs/local-deployment.md)。
 
+## 项目阶段
+
+项目仍在早期阶段，CLI 参数、HTTP API、JSON 输出、数据格式和数据库 schema
+都可能随版本调整，当前不承诺向后兼容。依赖这些接口的脚本应固定到具体提交或
+Release；升级前请备份运行数据。文档中明确写出的稳定契约会尽量保持，但早期
+阶段仍可能变更，并会在提交或发布说明中注明。
+
 ## 获取代码
 
 GitHub 是主仓库，Gitee 是国内只读镜像：
