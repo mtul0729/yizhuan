@@ -267,7 +267,11 @@ pub(crate) struct SnapshotSyncArgs {
     #[arg(long, default_value_t = 1)]
     pub(crate) days: i32,
     /// 本次最多刷新几个服务日
-    #[arg(long, default_value_t = 4)]
+    #[arg(
+        long,
+        default_value_t = 4,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=16)
+    )]
     pub(crate) budget: usize,
     /// 忽略 TTL 与失败退避，强制刷新整窗（仍受预算限制）
     #[arg(long)]
@@ -457,7 +461,11 @@ pub(crate) struct SnapshotDiscoverArgs {
     #[arg(long)]
     pub(crate) to: String,
     /// 本次最多补几趟车
-    #[arg(long, default_value_t = 4)]
+    #[arg(
+        long,
+        default_value_t = 4,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=64)
+    )]
     pub(crate) budget: usize,
     /// 可写数据目录；默认本机 state，不接受仓库种子
     #[arg(long)]
@@ -488,7 +496,11 @@ pub(crate) struct SnapshotIdentityArgs {
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
     /// 最多请求多少个 12306 车次前缀
-    #[arg(long, default_value_t = 8)]
+    #[arg(
+        long,
+        default_value_t = 8,
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=16)
+    )]
     pub(crate) budget: usize,
     /// 输出 JSON，便于与 TypeScript 版本对照
     #[arg(long)]

@@ -21,9 +21,6 @@ pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
     if !(0..=5).contains(&args.days) {
         bail!("--days 需要在 0–5 之间");
     }
-    if args.budget > 16 {
-        bail!("--budget 需要在 0–16 之间");
-    }
     if !(1..=1440).contains(&args.ttl) {
         bail!("--ttl 需要在 1–1440 之间");
     }

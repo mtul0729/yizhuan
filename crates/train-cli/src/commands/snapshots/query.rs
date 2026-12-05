@@ -122,9 +122,6 @@ pub(super) fn run_snapshot_identity(args: SnapshotIdentityArgs) -> Result<ExitCo
     if !is_iso_date(&args.date) {
         bail!("--date 需要 YYYY-MM-DD，收到 {}", args.date);
     }
-    if args.budget > 64 {
-        bail!("--budget 需要在 0–64 之间，收到 {}", args.budget);
-    }
     let data_dir = resolve_writable_data_dir(args.data_dir.as_deref())?;
     let db_path = resolve_snapshot_db(&data_dir, args.db.as_deref());
     let cache_dir = resolve_snapshot_cache_dir(args.cache_dir.as_deref());
@@ -333,9 +330,6 @@ pub(super) fn run_snapshot_discover(args: SnapshotDiscoverArgs) -> Result<ExitCo
     }
     if from == to {
         bail!("--from 与 --to 不能相同");
-    }
-    if args.budget > 16 {
-        bail!("--budget 需要在 0–16 之间");
     }
     let data_dir = resolve_writable_data_dir(args.data_dir.as_deref())?;
     let db_path = resolve_snapshot_db(&data_dir, args.db.as_deref());
