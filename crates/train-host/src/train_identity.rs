@@ -45,6 +45,31 @@ pub fn fetch_train_numbers_with_usage(
     fetch_train_numbers_with_usage_with(codes, travel_date, budget, log, &mut fetch, &mut sleep)
 }
 
+/// 异步版本；前缀合并、预算与限速顺序与同步实现完全一致。
+pub async fn fetch_train_numbers_with_usage_async(
+    codes: &[String],
+    travel_date: &str,
+    budget: usize,
+    log: &mut (dyn FnMut(&str) + Send),
+) -> TrainNumberFetch {
+    let mut query = TrainNumberQuery::new(codes, travel_date, budget);
+    while let Some(url) = query.next_url() {
+        let json = get_text_with_retry_async(&url, log).await;
+        if !json.is_empty() {
+            query.record(&json);
+        }
+        if query.queried.is_multiple_of(20) {
+            log(&format!(
+                "12306 车次身份：已查 {} 个前缀，补到 {} 趟",
+                query.queried,
+                query.found.len()
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(PREFIX_SPACING_MS)).await;
+    }
+    query.finish()
+}
+
 #[cfg(test)]
 fn fetch_train_numbers_with(
     codes: &[String],
@@ -65,81 +90,118 @@ fn fetch_train_numbers_with_usage_with(
     fetch: &mut dyn FnMut(&str) -> Result<String, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> TrainNumberFetch {
-    let mut found = HashMap::new();
-    let wanted: HashSet<String> = codes
-        .iter()
-        .filter_map(|raw| {
-            let code = base_code(raw);
-            (!code.is_empty()).then_some(code)
-        })
-        .collect();
-    if wanted.is_empty() || budget == 0 {
-        return TrainNumberFetch { found, queries: 0 };
+    let mut query = TrainNumberQuery::new(codes, travel_date, budget);
+    while let Some(url) = query.next_url() {
+        let json = get_text_with_retry(&url, log, fetch, sleep);
+        if !json.is_empty() {
+            query.record(&json);
+        }
+        if query.queried.is_multiple_of(20) {
+            log(&format!(
+                "12306 车次身份：已查 {} 个前缀，补到 {} 趟",
+                query.queried,
+                query.found.len()
+            ));
+        }
+        sleep(PREFIX_SPACING_MS);
     }
+    query.finish()
+}
 
-    let day = travel_date.trim().replace('-', "");
-    let mut budget = budget;
-    let mut queried = 0usize;
-    let mut queried_prefixes: HashSet<String> = HashSet::new();
+struct TrainNumberQuery {
+    wanted: HashSet<String>,
+    day: String,
+    budget: usize,
+    queried: usize,
+    queried_prefixes: HashSet<String>,
+    found: HashMap<String, String>,
+    level: usize,
+    pending: Vec<(String, usize)>,
+}
 
-    // 先按短前缀合并请求；没覆盖到的再逐级加长前缀，仍受总预算约束。
-    for length in PREFIX_LENGTHS {
-        if budget == 0 {
-            break;
-        }
-        let mut groups: HashMap<String, Vec<String>> = HashMap::new();
-        for code in &wanted {
-            if found.contains_key(code) {
-                continue;
-            }
-            let prefix: String = code
-                .chars()
-                .take(length.min(code.chars().count()))
-                .collect();
-            if queried_prefixes.contains(&prefix) {
-                continue;
-            }
-            groups.entry(prefix).or_default().push(code.clone());
-        }
-        if groups.is_empty() {
-            break;
-        }
-        let mut prefixes: Vec<(String, usize)> = groups
+impl TrainNumberQuery {
+    fn new(codes: &[String], travel_date: &str, budget: usize) -> Self {
+        let wanted: HashSet<String> = codes
             .iter()
-            .map(|(prefix, codes)| (prefix.clone(), codes.len()))
+            .filter_map(|raw| {
+                let code = base_code(raw);
+                (!code.is_empty()).then_some(code)
+            })
             .collect();
-        prefixes.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-
-        for (prefix, _) in prefixes {
-            if budget == 0 {
-                break;
-            }
-            budget -= 1;
-            queried += 1;
-            queried_prefixes.insert(prefix.clone());
-            let url = format!("{SEARCH_URL}?date={day}&keyword={}", encode_query(&prefix));
-            let json = get_text_with_retry(&url, log, fetch, sleep);
-            if !json.is_empty() {
-                for object in search_objects(&json) {
-                    let code = base_code(&json_string(object.get("station_train_code")));
-                    let train_no = json_string(object.get("train_no"));
-                    if !code.is_empty() && !train_no.is_empty() && wanted.contains(&code) {
-                        found.insert(code, train_no);
-                    }
-                }
-            }
-            if queried.is_multiple_of(20) {
-                log(&format!(
-                    "12306 车次身份：已查 {queried} 个前缀，补到 {} 趟",
-                    found.len()
-                ));
-            }
-            sleep(PREFIX_SPACING_MS);
+        Self {
+            wanted,
+            day: travel_date.trim().replace('-', ""),
+            budget,
+            queried: 0,
+            queried_prefixes: HashSet::new(),
+            found: HashMap::new(),
+            level: 0,
+            pending: Vec::new(),
         }
     }
-    TrainNumberFetch {
-        found,
-        queries: queried,
+
+    /// 返回下一个待请求的前缀 URL；预算耗尽或没有未覆盖车次时返回 `None`。
+    fn next_url(&mut self) -> Option<String> {
+        loop {
+            if self.budget == 0 || self.wanted.is_empty() {
+                return None;
+            }
+            if self.pending.is_empty() {
+                let length = *PREFIX_LENGTHS.get(self.level)?;
+                self.level += 1;
+                let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+                for code in &self.wanted {
+                    if self.found.contains_key(code) {
+                        continue;
+                    }
+                    let prefix: String = code
+                        .chars()
+                        .take(length.min(code.chars().count()))
+                        .collect();
+                    if self.queried_prefixes.contains(&prefix) {
+                        continue;
+                    }
+                    groups.entry(prefix).or_default().push(code.clone());
+                }
+                if groups.is_empty() {
+                    continue;
+                }
+                self.pending = groups
+                    .into_iter()
+                    .map(|(prefix, codes)| (prefix, codes.len()))
+                    .collect();
+                self.pending
+                    .sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+            }
+            let (prefix, _) = self.pending.remove(0);
+            if !self.queried_prefixes.insert(prefix.clone()) {
+                continue;
+            }
+            self.budget -= 1;
+            self.queried += 1;
+            return Some(format!(
+                "{SEARCH_URL}?date={}&keyword={}",
+                self.day,
+                encode_query(&prefix)
+            ));
+        }
+    }
+
+    fn record(&mut self, text: &str) {
+        for object in search_objects(text) {
+            let code = base_code(&json_string(object.get("station_train_code")));
+            let train_no = json_string(object.get("train_no"));
+            if !code.is_empty() && !train_no.is_empty() && self.wanted.contains(&code) {
+                self.found.insert(code, train_no);
+            }
+        }
+    }
+
+    fn finish(self) -> TrainNumberFetch {
+        TrainNumberFetch {
+            found: self.found,
+            queries: self.queried,
+        }
     }
 }
 
@@ -167,6 +229,25 @@ fn get_text_with_retry(
     String::new()
 }
 
+async fn get_text_with_retry_async(url: &str, log: &mut (dyn FnMut(&str) + Send)) -> String {
+    let mut last_error = String::new();
+    for attempt in 0..REQUEST_ATTEMPTS {
+        match request_text_async(url).await {
+            Ok(text) if !text.is_empty() => return text,
+            Ok(_) => last_error.clear(),
+            Err(error) => last_error = error,
+        }
+        if attempt + 1 == REQUEST_ATTEMPTS {
+            if !last_error.is_empty() {
+                log(&format!("12306 请求失败（{url}）：{last_error}"));
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(500 * (attempt as u64 + 1))).await;
+        }
+    }
+    String::new()
+}
+
 fn request_text(url: &str) -> Result<String, String> {
     let response = http_client::shared()
         .get(url)
@@ -175,6 +256,20 @@ fn request_text(url: &str) -> Result<String, String> {
         .map_err(|error| format!("请求失败：{error}"))?;
     response
         .text()
+        .map(|text| text.trim_start_matches('\u{feff}').to_string())
+        .map_err(|error| format!("读取响应失败：{error}"))
+}
+
+async fn request_text_async(url: &str) -> Result<String, String> {
+    let response = http_client::shared_async()
+        .get(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        .send()
+        .await
+        .map_err(|error| format!("请求失败：{error}"))?;
+    response
+        .text()
+        .await
         .map(|text| text.trim_start_matches('\u{feff}').to_string())
         .map_err(|error| format!("读取响应失败：{error}"))
 }
@@ -269,6 +364,26 @@ mod tests {
             fetch_train_numbers_with(&codes, "2026-12-07", 1, &mut log, &mut fetch, &mut sleep);
         assert!(found.is_empty());
         assert_eq!(calls, vec!["G1"]);
+    }
+
+    #[test]
+    fn query_planner_keeps_prefix_order_and_budget() {
+        let codes = ["G1", "G2", "G10", "G99"].map(str::to_string);
+        let mut query = TrainNumberQuery::new(&codes, "2026-12-07", 4);
+        let mut keywords = Vec::new();
+        while let Some(url) = query.next_url() {
+            let keyword = url.split("keyword=").nth(1).unwrap().to_string();
+            let text = match keyword.as_str() {
+                "G1" => response(&[("G1", "24000000G10L"), ("G10", "5l00000G1010")]),
+                "G2" => response(&[("G2", "24000000G20K")]),
+                _ => response(&[]),
+            };
+            query.record(&text);
+            keywords.push(keyword);
+        }
+        assert_eq!(keywords, vec!["G1", "G2", "G9", "G99"]);
+        assert_eq!(query.queried, 4);
+        assert_eq!(query.budget, 0);
     }
 
     #[test]

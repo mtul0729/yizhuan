@@ -14,7 +14,7 @@ pub mod update_runner;
 pub use account_runner::AccountRunner;
 pub use online_runner::OnlineRunner;
 pub use search_ports::{SearchPorts, SearchSettings, SyncStatus};
-pub use snapshot_runner::{SnapshotSyncRequest, SnapshotSyncRunner};
+pub use snapshot_runner::{AsyncSnapshotSyncRunner, SnapshotSyncRequest, SnapshotSyncRunner};
 pub use state::{AppState, AppStateBuilder, ServerOptions};
 pub use update_runner::{UpdateReport, UpdateRequest, UpdateRunner};
 

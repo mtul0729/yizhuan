@@ -14,7 +14,7 @@ use crate::account_runner::{AccountRunner, LocalAccountRunner};
 use crate::online_runner::{LocalOnlineRunner, OnlineRunner};
 use crate::search_ports::{LocalSearchPorts, SearchPorts, SearchSettings};
 use crate::snapshot_runner::{
-    LocalSnapshotSyncRunner, SERVICE_SNAPSHOT_TTL_MS, SnapshotSyncRunner,
+    AsyncSnapshotSyncRunner, LocalSnapshotSyncRunner, SERVICE_SNAPSHOT_TTL_MS,
 };
 use crate::update_runner::{LocalUpdateRunner, UpdateRunner};
 
@@ -75,7 +75,7 @@ pub struct AppState {
     pub options: ServerOptions,
     pub data: RwLock<Option<Arc<LoadedData>>>,
     pub write_lock: Mutex<()>,
-    pub snapshot_sync: Arc<dyn SnapshotSyncRunner>,
+    pub snapshot_sync: Arc<dyn AsyncSnapshotSyncRunner>,
     pub snapshot_sync_busy: AtomicBool,
     pub snapshot_write: bool,
     pub update: Arc<dyn UpdateRunner>,
@@ -109,7 +109,7 @@ impl AppState {
 
 pub struct AppStateBuilder {
     options: ServerOptions,
-    snapshot: Option<Arc<dyn SnapshotSyncRunner>>,
+    snapshot: Option<Arc<dyn AsyncSnapshotSyncRunner>>,
     update: Option<Arc<dyn UpdateRunner>>,
     online: Option<Arc<dyn OnlineRunner>>,
     account: Option<Arc<dyn AccountRunner>>,
@@ -119,7 +119,7 @@ pub struct AppStateBuilder {
 }
 
 impl AppStateBuilder {
-    pub fn snapshot(mut self, runner: Arc<dyn SnapshotSyncRunner>) -> Self {
+    pub fn snapshot(mut self, runner: Arc<dyn AsyncSnapshotSyncRunner>) -> Self {
         self.snapshot = Some(runner);
         self
     }
@@ -165,6 +165,7 @@ impl AppStateBuilder {
                 options.data_dir.clone(),
                 options.cache_dir.clone(),
                 SERVICE_SNAPSHOT_TTL_MS,
+                Arc::new(crate::blocking::ServiceBlockingBridge),
             ))
         });
         let update = self.update.unwrap_or_else(|| {

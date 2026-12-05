@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -12,7 +14,7 @@ use train_core::{
     ServiceDayStatus, SnapshotPlanEntry, SnapshotPlanResult, SnapshotPlanState,
     SnapshotRefreshFailure, SnapshotSyncReport, SnapshotWindow,
 };
-use train_service::{AppState, ServerOptions, SnapshotSyncRequest, SnapshotSyncRunner, app};
+use train_service::{AppState, AsyncSnapshotSyncRunner, ServerOptions, SnapshotSyncRequest, app};
 
 struct TempTree(PathBuf);
 
@@ -25,7 +27,7 @@ impl Drop for TempTree {
 struct FakeRunner {
     report: Mutex<Option<Result<SnapshotSyncReport, String>>>,
     calls: Mutex<Vec<SnapshotSyncRequest>>,
-    gate: Option<Arc<(Mutex<bool>, Condvar)>>,
+    gate: Option<Arc<(AtomicBool, tokio::sync::Notify)>>,
 }
 
 impl FakeRunner {
@@ -49,43 +51,46 @@ impl FakeRunner {
         Arc::new(Self {
             report: Mutex::new(Some(Ok(report))),
             calls: Mutex::new(Vec::new()),
-            gate: Some(Arc::new((Mutex::new(false), Condvar::new()))),
+            gate: Some(Arc::new((
+                AtomicBool::new(false),
+                tokio::sync::Notify::new(),
+            ))),
         })
     }
 
     fn release(&self) {
         let Some(gate) = &self.gate else { return };
-        let (lock, condvar) = &**gate;
-        *lock.lock().unwrap() = true;
-        condvar.notify_all();
+        let (open, notify) = &**gate;
+        open.store(true, Ordering::SeqCst);
+        notify.notify_waiters();
     }
 }
 
-impl SnapshotSyncRunner for FakeRunner {
+#[async_trait]
+impl AsyncSnapshotSyncRunner for FakeRunner {
     fn has(&self, _service_date: &str) -> bool {
         false
     }
 
-    fn sync(&self, request: &SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
-        self.calls.lock().unwrap().push(request.clone());
+    async fn sync(&self, request: SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
+        self.calls.lock().unwrap().push(request);
         if let Some(gate) = &self.gate {
-            let (lock, condvar) = &**gate;
-            let mut open = lock.lock().unwrap();
-            while !*open {
-                open = condvar.wait(open).unwrap();
+            let (open, notify) = &**gate;
+            while !open.load(Ordering::SeqCst) {
+                notify.notified().await;
             }
         }
         self.report.lock().unwrap().take().unwrap()
     }
 }
 
-fn test_state(label: &str, runner: Arc<dyn SnapshotSyncRunner>) -> (Arc<AppState>, TempTree) {
+fn test_state(label: &str, runner: Arc<dyn AsyncSnapshotSyncRunner>) -> (Arc<AppState>, TempTree) {
     test_state_with(label, runner, true)
 }
 
 fn test_state_with(
     label: &str,
-    runner: Arc<dyn SnapshotSyncRunner>,
+    runner: Arc<dyn AsyncSnapshotSyncRunner>,
     snapshot_write: bool,
 ) -> (Arc<AppState>, TempTree) {
     let nonce = SystemTime::now()

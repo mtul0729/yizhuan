@@ -409,10 +409,9 @@ pub(crate) async fn sync(ctx: &Ctx<'_>) -> Response {
         budget: budget as usize,
         now_ms: now_millis(),
     };
-    match crate::blocking::run(move || runner.sync(&request)).await {
-        Ok(Ok(report)) => http::ok(&SyncReportDto::from(report)),
-        Ok(Err(message)) => sync_error(message),
-        Err(error) => sync_error(format!("同步任务失败：{error}")),
+    match runner.sync(request).await {
+        Ok(report) => http::ok(&SyncReportDto::from(report)),
+        Err(message) => sync_error(message),
     }
 }
 

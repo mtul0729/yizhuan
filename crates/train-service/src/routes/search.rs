@@ -16,7 +16,7 @@ use train_host::search_run::{
 use super::{Ctx, api_error, error_response};
 use crate::http::{self, HttpError, SEARCH_LIMIT};
 use crate::search_ports::SearchSettings;
-use crate::snapshot_runner::SnapshotSyncRunner;
+use crate::snapshot_runner::AsyncSnapshotSyncRunner;
 
 #[derive(Clone)]
 pub(crate) struct SearchPayload {
@@ -92,7 +92,7 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
 
 async fn run_search(
     payload: SearchPayload,
-    snapshot: std::sync::Arc<dyn SnapshotSyncRunner>,
+    snapshot: std::sync::Arc<dyn AsyncSnapshotSyncRunner>,
     failures: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     ports: std::sync::Arc<dyn SearchPorts>,
     settings: &SearchSettings,

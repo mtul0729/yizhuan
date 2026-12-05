@@ -72,6 +72,16 @@ pub trait SnapshotSyncRunner: Send + Sync {
     fn sync(&self, request: &SnapshotSyncRequest) -> Result<SnapshotSyncReport, String>;
 }
 
+/// 服务端使用的异步快照入口；`has`/`is_fresh` 由调用方放到阻塞桥执行。
+#[async_trait::async_trait]
+pub trait AsyncSnapshotSyncRunner: Send + Sync {
+    fn has(&self, service_date: &str) -> bool;
+    fn is_fresh(&self, service_date: &str, _now_ms: i64) -> bool {
+        self.has(service_date)
+    }
+    async fn sync(&self, request: SnapshotSyncRequest) -> Result<SnapshotSyncReport, String>;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncStatus {
     Noop,
@@ -339,6 +349,82 @@ pub fn prepare_snapshot(
     }
 }
 
+/// 异步版快照准备：SQLite 检查走阻塞桥，联网同步直接 `await`。
+pub async fn prepare_snapshot_async(
+    runner: Arc<dyn AsyncSnapshotSyncRunner>,
+    failures: Arc<Mutex<HashMap<String, i64>>>,
+    retry_ms: i64,
+    service_date: &str,
+    days: i32,
+    budget: usize,
+    bridge: Arc<dyn BlockingBridge>,
+) -> SyncOutcome {
+    if service_date.is_empty() {
+        return SyncOutcome::noop();
+    }
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let fresh = {
+        let runner = Arc::clone(&runner);
+        let service_date = service_date.to_string();
+        blocking_run(bridge.as_ref(), move || {
+            runner.is_fresh(&service_date, now_ms)
+        })
+        .await
+        .unwrap_or(false)
+    };
+    if fresh {
+        return SyncOutcome {
+            status: SyncStatus::Fresh,
+            notice: String::new(),
+            report: None,
+        };
+    }
+    if let Some(failed_at) = failures.lock().unwrap().get(service_date).copied()
+        && now_ms - failed_at < retry_ms
+    {
+        return failed_outcome(service_date);
+    }
+    let request = SnapshotSyncRequest {
+        travel_date: service_date.to_string(),
+        days,
+        budget,
+        now_ms,
+    };
+    match runner.sync(request).await {
+        Ok(report) => {
+            let has = {
+                let runner = Arc::clone(&runner);
+                let service_date = service_date.to_string();
+                blocking_run(bridge.as_ref(), move || runner.has(&service_date))
+                    .await
+                    .unwrap_or(false)
+            };
+            if has {
+                failures.lock().unwrap().remove(service_date);
+                SyncOutcome {
+                    status: SyncStatus::Synced,
+                    notice: String::new(),
+                    report: Some(report),
+                }
+            } else {
+                failures
+                    .lock()
+                    .unwrap()
+                    .insert(service_date.to_string(), now_ms);
+                failed_outcome(service_date)
+            }
+        }
+        Err(error) => {
+            eprintln!("快照同步失败 {service_date}：{error}");
+            failures
+                .lock()
+                .unwrap()
+                .insert(service_date.to_string(), now_ms);
+            failed_outcome(service_date)
+        }
+    }
+}
+
 fn failed_outcome(service_date: &str) -> SyncOutcome {
     SyncOutcome {
         status: SyncStatus::Failed,
@@ -353,7 +439,7 @@ fn station_name(data: &LoadedData, id: Option<usize>, fallback: &str) -> String 
 }
 
 pub struct AsyncSnapshotSyncConfig {
-    pub runner: Arc<dyn SnapshotSyncRunner>,
+    pub runner: Arc<dyn AsyncSnapshotSyncRunner>,
     pub failures: Arc<Mutex<HashMap<String, i64>>>,
     pub retry_ms: i64,
     pub budget: usize,
@@ -398,6 +484,21 @@ where
         + Send
         + 'static,
 {
+    let sync_outcome = match request.sync.as_ref() {
+        Some(sync) => Some(
+            prepare_snapshot_async(
+                Arc::clone(&sync.runner),
+                Arc::clone(&sync.failures),
+                sync.retry_ms,
+                request.service_date.as_deref().unwrap_or(""),
+                request.max_arrival_days,
+                sync.budget,
+                Arc::clone(&request.bridge),
+            )
+            .await,
+        ),
+        None => None,
+    };
     let initial_task = {
         let bridge = Arc::clone(&request.bridge);
         let data_dir = request.data_dir.clone();
@@ -407,23 +508,7 @@ where
         let from = request.from.clone();
         let to = request.to.clone();
         let station_policy = request.station_policy;
-        let sync_config = request.sync.as_ref().map(|sync| AsyncSnapshotSyncConfig {
-            runner: Arc::clone(&sync.runner),
-            failures: Arc::clone(&sync.failures),
-            retry_ms: sync.retry_ms,
-            budget: sync.budget,
-        });
         blocking_run(bridge.as_ref(), move || -> Result<InitialRun<O>> {
-            let sync_outcome = sync_config.map(|sync| {
-                prepare_snapshot(
-                    sync.runner.as_ref(),
-                    sync.failures.as_ref(),
-                    sync.retry_ms,
-                    service_date.as_deref().unwrap_or(""),
-                    max_arrival_days,
-                    sync.budget,
-                )
-            });
             let initial = load_search_data(
                 &data_dir,
                 service_date.as_deref(),
@@ -489,10 +574,18 @@ where
     };
     let mut verifier = request.ports.as_ref().and_then(|ports| ports.verifier());
     let direct_allowed = match (sync.as_ref(), service_date) {
-        (Some(sync), Some(date)) if sync.status == SyncStatus::Failed => request
-            .sync
-            .as_ref()
-            .is_some_and(|config| config.runner.has(date)),
+        (Some(sync), Some(date)) if sync.status == SyncStatus::Failed => {
+            match request.sync.as_ref() {
+                Some(config) => {
+                    let runner = Arc::clone(&config.runner);
+                    let date = date.to_string();
+                    blocking_run(request.bridge.as_ref(), move || runner.has(&date))
+                        .await
+                        .unwrap_or(false)
+                }
+                None => false,
+            }
+        }
         (Some(sync), _) => sync.status != SyncStatus::Failed,
         (None, _) => true,
     };

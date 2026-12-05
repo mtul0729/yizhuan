@@ -1,11 +1,14 @@
 //! 快照同步执行器：路由只做校验和并发保护，联网与写库在这里完成。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use async_trait::async_trait;
 use train_core::{
     DEFAULT_SNAPSHOT_MAX_ATTEMPTS, SnapshotSyncReport, SnapshotSynchronizer, TrainStopStore,
     is_fresh,
 };
+use train_host::blocking::{BlockingBridge, run as blocking_run};
 use train_host::lulutong_update::LuLuTongMaterializer;
 use train_host::snapshots::{
     DEFAULT_IDENTITY_BUDGET, IdentityFiller, SqliteSnapshotLedger, resolve_snapshot_db,
@@ -14,25 +17,35 @@ use train_host::snapshots::{
 /// HTTP 侧默认的同步新鲜度，与 TypeScript `snapshotTtlMs` 默认值一致。
 pub const SERVICE_SNAPSHOT_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 
-pub use train_host::search_run::{SnapshotSyncRequest, SnapshotSyncRunner};
+pub use train_host::search_run::{
+    AsyncSnapshotSyncRunner, SnapshotSyncRequest, SnapshotSyncRunner,
+};
 
 pub struct LocalSnapshotSyncRunner {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     ttl_ms: i64,
+    bridge: Arc<dyn BlockingBridge>,
 }
 
 impl LocalSnapshotSyncRunner {
-    pub fn new(data_dir: PathBuf, cache_dir: PathBuf, ttl_ms: i64) -> Self {
+    pub fn new(
+        data_dir: PathBuf,
+        cache_dir: PathBuf,
+        ttl_ms: i64,
+        bridge: Arc<dyn BlockingBridge>,
+    ) -> Self {
         Self {
             data_dir,
             cache_dir,
             ttl_ms,
+            bridge,
         }
     }
 }
 
-impl SnapshotSyncRunner for LocalSnapshotSyncRunner {
+#[async_trait]
+impl AsyncSnapshotSyncRunner for LocalSnapshotSyncRunner {
     fn has(&self, service_date: &str) -> bool {
         let db_path = resolve_snapshot_db(&self.data_dir, None);
         SqliteSnapshotLedger::open(&db_path)
@@ -54,30 +67,56 @@ impl SnapshotSyncRunner for LocalSnapshotSyncRunner {
         is_fresh(day.as_ref(), now_ms, self.ttl_ms)
     }
 
-    fn sync(&self, request: &SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
+    async fn sync(&self, request: SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
+        let data_dir = self.data_dir.clone();
+        let cache_dir = self.cache_dir.clone();
+        let ttl_ms = self.ttl_ms;
+        let bridge = Arc::clone(&self.bridge);
+        let now_ms = request.now_ms;
+        let report = blocking_run(bridge.as_ref(), move || {
+            sync_window(&data_dir, &cache_dir, ttl_ms, &request)
+        })
+        .await??;
         let db_path = resolve_snapshot_db(&self.data_dir, None);
-        let mut ledger = SqliteSnapshotLedger::open(&db_path).map_err(|error| error.to_string())?;
         let identity = IdentityFiller::new(
-            db_path.clone(),
+            db_path,
             self.cache_dir.clone(),
             DEFAULT_IDENTITY_BUDGET,
             |line| eprintln!("[snapshots] {line}"),
-        );
-        let materializer = LuLuTongMaterializer::new(
-            self.cache_dir.clone(),
-            self.data_dir.clone(),
-            request.now_ms,
-            false,
-            |line| eprintln!("[snapshots] {line}"),
-        );
-        let mut sync = SnapshotSynchronizer::new(&mut ledger, materializer)
-            .with_limits(self.ttl_ms, DEFAULT_SNAPSHOT_MAX_ATTEMPTS)
-            .with_identity_filler(identity);
-        sync.sync_window(
-            &request.travel_date,
-            request.days,
-            request.budget,
-            request.now_ms,
         )
+        .with_blocking_bridge(Arc::clone(&self.bridge));
+        let identities = identity
+            .fill_async(&report.refreshed, now_ms)
+            .await
+            .map_err(|error| format!("补车次身份失败：{error}"))?;
+        Ok(SnapshotSyncReport {
+            identities,
+            ..report
+        })
     }
+}
+
+fn sync_window(
+    data_dir: &Path,
+    cache_dir: &Path,
+    ttl_ms: i64,
+    request: &SnapshotSyncRequest,
+) -> Result<SnapshotSyncReport, String> {
+    let db_path = resolve_snapshot_db(data_dir, None);
+    let mut ledger = SqliteSnapshotLedger::open(&db_path).map_err(|error| error.to_string())?;
+    let materializer = LuLuTongMaterializer::new(
+        cache_dir.to_path_buf(),
+        data_dir.to_path_buf(),
+        request.now_ms,
+        false,
+        |line| eprintln!("[snapshots] {line}"),
+    );
+    let mut sync = SnapshotSynchronizer::new(&mut ledger, materializer)
+        .with_limits(ttl_ms, DEFAULT_SNAPSHOT_MAX_ATTEMPTS);
+    sync.sync_window(
+        &request.travel_date,
+        request.days,
+        request.budget,
+        request.now_ms,
+    )
 }

@@ -18,8 +18,8 @@ use train_core::{
 use train_host::search_discovery::{AsyncQueryDiscoveryPort, QueryDiscoveryPort};
 use train_host::snapshots::open_snapshots_db;
 use train_service::{
-    AppState, SearchPorts, SearchSettings, ServerOptions, SnapshotSyncRequest, SnapshotSyncRunner,
-    app,
+    AppState, AsyncSnapshotSyncRunner, SearchPorts, SearchSettings, ServerOptions,
+    SnapshotSyncRequest, app,
 };
 
 struct TempTree(PathBuf);
@@ -90,12 +90,13 @@ impl FakeRunner {
     }
 }
 
-impl SnapshotSyncRunner for FakeRunner {
+#[async_trait]
+impl AsyncSnapshotSyncRunner for FakeRunner {
     fn has(&self, _service_date: &str) -> bool {
         *self.present.lock().unwrap()
     }
 
-    fn sync(&self, request: &SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
+    async fn sync(&self, request: SnapshotSyncRequest) -> Result<SnapshotSyncReport, String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.fail {
             return Err("脚本化同步失败".to_string());
