@@ -1,0 +1,138 @@
+//! CLI 集成测试：直接运行构建出的 `yizhuan` 二进制，覆盖参数与 JSON 契约。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_yizhuan-rs")
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("canonicalize repo root")
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "yizhuan-cli-{name}-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&path).expect("create temp dir");
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_fixture(dir: &Path) {
+    fs::write(
+        dir.join("列车时刻表.txt"),
+        "离线数据版本：20260101\n开行日期：2026/01/01\n共计1趟\n\n\
+         G1\n北京南\t06:30\t06:30\n上海虹桥\t12:00\t12:00\n",
+    )
+    .unwrap();
+    fs::write(dir.join("全国火车站列表.txt"), "北京南\n上海虹桥\n南京南\n").unwrap();
+    fs::write(
+        dir.join("火车站经纬度.txt"),
+        "北京南\t116.3\t39.8\n上海虹桥\t121.3\t31.2\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("同城车站.txt"),
+        "车站1\t车站2\t间隔分钟\n北京南\t上海虹桥\t45\n",
+    )
+    .unwrap();
+    fs::write(dir.join("手动停靠站.txt"), "G1\t南京南\t10:00\t10:05\t0\n").unwrap();
+    fs::write(dir.join("站台信息.txt"), "G1\t北京南\t13\n").unwrap();
+}
+
+#[test]
+fn version_and_help_use_the_package_version() {
+    let version = Command::new(binary()).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        env!("CARGO_PKG_VERSION")
+    );
+
+    let help = Command::new(binary())
+        .arg("update")
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("--apply"));
+    assert!(text.contains("--dry-run"));
+}
+
+#[test]
+fn data_check_reads_tracked_seed_data() {
+    let output = Command::new(binary())
+        .args(["data-check", "--json", "--data-dir"])
+        .arg(repo_root().join("data/base"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["ok"], true);
+    assert!(payload["trainCount"].as_u64().unwrap() > 1000);
+    assert!(payload["stationCount"].as_u64().unwrap() > 1000);
+}
+
+#[test]
+fn provenance_records_all_source_kinds() {
+    let dir = TempDir::new("provenance");
+    write_fixture(&dir.0);
+    let db = dir.0.join("snapshots.db");
+
+    let first = Command::new(binary())
+        .args(["provenance", "--json", "--all", "--data-dir"])
+        .arg(&dir.0)
+        .arg("--db")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert!(payload["total"].as_u64().unwrap() > 5);
+    let kinds: Vec<&str> = payload["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["kind"].as_str())
+        .collect();
+    for kind in ["city-link", "manual-stop", "station", "platform"] {
+        assert!(kinds.contains(&kind), "缺少来源类型 {kind}：{kinds:?}");
+    }
+
+    let second = Command::new(binary())
+        .args(["provenance", "--json", "--all", "--data-dir"])
+        .arg(&dir.0)
+        .arg("--db")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(second.status.success());
+    let again: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(again["total"], payload["total"]);
+}

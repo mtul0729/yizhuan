@@ -46,6 +46,12 @@ pub(crate) enum Command {
     Online(OnlineArgs),
     /// 盘点日期快照与按需同步账本
     Snapshots(SnapshotsArgs),
+    /// 从路路通离线包更新时刻表；默认 dry-run，--apply 才写入
+    Update(UpdateArgs),
+    /// 生成或校验数据清单
+    DataCheck(DataCheckArgs),
+    /// 盘点派生数据来源与优先级
+    Provenance(ProvenanceArgs),
 }
 
 #[derive(Debug, Args)]
@@ -187,6 +193,87 @@ pub(crate) struct OnlineArgs {
 pub(crate) struct SnapshotsArgs {
     #[command(subcommand)]
     pub(crate) command: SnapshotsCommand,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct UpdateArgs {
+    /// 数据目录；默认本机 state，不更新仓库种子
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
+    /// 开行日期 YYYY-MM-DD；默认本地今天
+    #[arg(long)]
+    pub(crate) date: Option<String>,
+    /// 真正写入；默认只做 dry-run
+    #[arg(long)]
+    pub(crate) apply: bool,
+    /// 只做 dry-run（默认行为）
+    #[arg(long = "dry-run", conflicts_with = "apply")]
+    pub(crate) dry_run: bool,
+    /// 从 12306 补录临客
+    #[arg(long = "with-temp", conflicts_with = "no_temp")]
+    pub(crate) with_temp: bool,
+    /// 不补录临客
+    #[arg(long = "no-temp")]
+    pub(crate) no_temp: bool,
+    /// 不自动新建车站
+    #[arg(long = "no-new-stations", alias = "no-add-stations")]
+    pub(crate) no_new_stations: bool,
+    /// 路路通离线包缓存目录；默认 update 缓存目录
+    #[arg(long)]
+    pub(crate) cache_dir: Option<PathBuf>,
+    /// 快照数据库；默认数据目录下 snapshots.db
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+    /// 把进度写到 stderr
+    #[arg(long)]
+    pub(crate) verbose: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DataCheckArgs {
+    /// 数据目录；默认仓库种子
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 清单缺失时按当前数据生成
+    #[arg(long = "write-manifest")]
+    pub(crate) write_manifest: bool,
+    /// 把警告也视为失败
+    #[arg(long)]
+    pub(crate) strict: bool,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ProvenanceArgs {
+    /// 数据目录；默认仓库种子
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 快照数据库；默认数据目录下 snapshots.db
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 只看某种来源类型
+    #[arg(long)]
+    pub(crate) kind: Option<String>,
+    /// 只看某个来源
+    #[arg(long)]
+    pub(crate) source: Option<String>,
+    /// 只看某个键
+    #[arg(long)]
+    pub(crate) key: Option<String>,
+    /// 非 JSON 输出最多显示多少条
+    #[arg(long, default_value_t = 50)]
+    pub(crate) limit: usize,
+    /// 显示全部明细
+    #[arg(long)]
+    pub(crate) all: bool,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 #[derive(Debug, Subcommand)]
