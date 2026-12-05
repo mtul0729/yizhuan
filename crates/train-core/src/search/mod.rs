@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::seat_rules::SeatRules;
@@ -310,8 +311,15 @@ pub fn search_set_with_report(
     }
 }
 
-/// 单次候选集合查询最多使用的起点搜索线程数；限制标签存储的峰值内存。
-const SET_SEARCH_MAX_WORKERS: usize = 8;
+/// 单次候选集合查询可用的起点搜索线程数。
+///
+/// 使用标准库读取操作系统允许的并行度（包含超线程，并遵守 cgroup 配额），
+/// 不写死线程数；实际线程数还会被起点数量限制。
+pub fn search_max_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+}
 
 struct OriginRun {
     origin: usize,
@@ -400,23 +408,25 @@ fn search_origins(
             .map(|&origin| timed_origin(data, index, origin, destinations, opt))
             .collect();
     }
-    let workers = std::thread::available_parallelism()
-        .map(|value| value.get())
-        .unwrap_or(1)
-        .min(origins.len())
-        .min(SET_SEARCH_MAX_WORKERS);
+    let workers = search_max_workers().min(origins.len());
     if workers <= 1 {
         return origins
             .iter()
             .map(|&origin| timed_origin(data, index, origin, destinations, opt))
             .collect();
     }
+    let next_slot = AtomicUsize::new(0);
     let mut indexed: Vec<(usize, OriginRun)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
-            .map(|worker| {
+            .map(|_| {
+                let next_slot = &next_slot;
                 scope.spawn(move || {
                     let mut results = Vec::new();
-                    for slot in (worker..origins.len()).step_by(workers) {
+                    loop {
+                        let slot = next_slot.fetch_add(1, Ordering::Relaxed);
+                        if slot >= origins.len() {
+                            break;
+                        }
                         results.push((
                             slot,
                             timed_origin(data, index, origins[slot], destinations, opt),
@@ -478,7 +488,7 @@ fn search_internal(
     } else {
         opt.depart_earliest
     };
-    let root = store.push_root(start);
+    let root = store.push_root(start, opt);
     add_label(
         &store,
         &mut rounds[0],

@@ -8,7 +8,7 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 use train_core::{
     SearchOptions, SearchRequest, SearchResult, SearchSetExecution, SearchSetReport,
-    resolve_station, search_set_with_report,
+    resolve_station, search_max_workers, search_set_with_report,
 };
 use train_host::data::{
     filter_city_index, load_city_index, load_search_data, resolve_snapshot_cache_dir,
@@ -311,7 +311,7 @@ fn main() -> Result<()> {
             logical_cpus: std::thread::available_parallelism()
                 .map(|value| value.get())
                 .unwrap_or(1),
-            max_workers: 8,
+            max_workers: search_max_workers(),
             build: if cfg!(debug_assertions) {
                 "debug".to_string()
             } else {

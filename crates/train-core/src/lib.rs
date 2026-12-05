@@ -90,7 +90,7 @@ pub use product_search::{
 };
 pub use search::{
     OriginSearchTiming, SearchOptions, SearchResult, SearchSetExecution, SearchSetReport,
-    direct_search, resolve_station, search_set_with_report, search_with_stats,
+    direct_search, resolve_station, search_max_workers, search_set_with_report, search_with_stats,
 };
 pub use search_modes::{
     DESKTOP_PROFILE, MOBILE_PROFILE, PerfProfile, TightTransfers, build_multi_options,

@@ -17,7 +17,12 @@ const INDEX_ACTIVE_STATION_LIMIT: usize = 64;
 const NO_LABEL: LabelId = LabelId::MAX;
 const NO_TRAIN: u32 = u32::MAX;
 const NO_STATION: u32 = u32::MAX;
+const NO_STATION16: u16 = u16::MAX;
 const FLAG_FROM_START: u8 = 1;
+/// 仍可能到达合法终点的标签才有资格做中间站支配比较。
+const FLAG_ELIGIBLE: u8 = 2;
+/// 已构成完整行程、且满足出发/到达窗口的标签才能做终点支配比较。
+const FLAG_ELIGIBLE_TERMINAL: u8 = 4;
 
 pub(super) type LabelId = u32;
 
@@ -33,6 +38,7 @@ struct Label {
     city_to: u32,
     board_idx: u32,
     alight_idx: u32,
+    to_station: u16,
     trips: u16,
     high_speed_legs: u16,
     city_source: u8,
@@ -56,6 +62,10 @@ impl Label {
 
     fn city_to(&self) -> Option<usize> {
         (self.city_to != NO_STATION).then_some(self.city_to as usize)
+    }
+
+    fn to_station(&self) -> Option<usize> {
+        (self.to_station != NO_STATION16).then_some(self.to_station as usize)
     }
 
     fn city_source(&self) -> Option<CityLinkSource> {
@@ -136,15 +146,22 @@ impl<'a> SearchContext<'a> {
 }
 
 impl LabelStore {
-    fn push(&mut self, label: Label) -> LabelId {
+    fn push(&mut self, mut label: Label, opt: &SearchOptions) -> LabelId {
+        let reachable = label_can_reach_feasible_final(&label, opt);
+        if reachable {
+            label.flags |= FLAG_ELIGIBLE;
+            if label_meets_terminal_window(&label, opt) {
+                label.flags |= FLAG_ELIGIBLE_TERMINAL;
+            }
+        }
         let id = LabelId::try_from(self.labels.len()).expect("标签池超过 u32 上限");
         self.labels.push(label);
         id
     }
 
-    pub(super) fn push_root(&mut self, start: i32) -> LabelId {
+    pub(super) fn push_root(&mut self, start: i32, opt: &SearchOptions) -> LabelId {
         let label = root_label(start);
-        self.push(label)
+        self.push(label, opt)
     }
 
     fn get(&self, id: LabelId) -> &Label {
@@ -162,6 +179,7 @@ fn root_label(start: i32) -> Label {
         train_id: NO_TRAIN,
         board_idx: 0,
         alight_idx: 0,
+        to_station: NO_STATION16,
         day_offset: 0,
         city_from: NO_STATION,
         city_to: NO_STATION,
@@ -220,6 +238,7 @@ pub(super) fn expand_round(
                     train_id: train_id as u32,
                     board_idx: board as u32,
                     alight_idx: index as u32,
+                    to_station: station as u16,
                     day_offset: best_day * 1440,
                     city_from: NO_STATION,
                     city_to: NO_STATION,
@@ -229,9 +248,9 @@ pub(super) fn expand_round(
                     high_speed_legs: pred.high_speed_legs
                         + u16::from(opt.high_speed_types.contains(&train.type_char)),
                 };
-                let blocked = station == origin || chain_has_station(store, pred_id, station, data);
+                let blocked = station == origin || chain_has_station(store, pred_id, station);
                 if !blocked && label_can_be_added(store, cur, cur_terminal, station, &label, ctx) {
-                    let label_id = store.push(label);
+                    let label_id = store.push(label, opt);
                     add_label(store, cur, cur_terminal, station, label_id, ctx);
                 }
             }
@@ -246,7 +265,7 @@ pub(super) fn expand_round(
             let mut pick1_day = i32::MAX;
             for &candidate in candidates {
                 let candidate_label = store.get(candidate);
-                if !transfer_allowed(store, candidate, station, data, opt) {
+                if !transfer_allowed(store, candidate, station, opt) {
                     continue;
                 }
                 if candidate_label.is_from_start() && train.stops[index].dep >= first_board_limit {
@@ -280,7 +299,7 @@ pub(super) fn expand_round(
                 let mut replacement: Option<LabelId> = None;
                 for &candidate in candidates {
                     let candidate_label = store.get(candidate);
-                    if !transfer_allowed(store, candidate, station, data, opt) {
+                    if !transfer_allowed(store, candidate, station, opt) {
                         continue;
                     }
                     if candidate_label.is_from_start()
@@ -402,8 +421,7 @@ pub(super) fn expand_city(
                         } else {
                             opt.min_transfer_minutes
                         };
-                    let blocked =
-                        link.to == origin || chain_has_station(store, label_id, link.to, data);
+                    let blocked = link.to == origin || chain_has_station(store, label_id, link.to);
                     let label = Label {
                         arr,
                         first_dep,
@@ -412,6 +430,7 @@ pub(super) fn expand_city(
                         train_id: NO_TRAIN,
                         board_idx: 0,
                         alight_idx: 0,
+                        to_station: link.to as u16,
                         day_offset: 0,
                         city_from: station as u32,
                         city_to: link.to as u32,
@@ -423,7 +442,7 @@ pub(super) fn expand_city(
                     if !blocked
                         && label_can_be_added(store, labels, terminal_labels, link.to, &label, ctx)
                     {
-                        let id = store.push(label);
+                        let id = store.push(label, opt);
                         if add_label(store, labels, terminal_labels, link.to, id, ctx) {
                             changed = true;
                         }
@@ -441,7 +460,6 @@ fn transfer_allowed(
     store: &LabelStore,
     candidate: LabelId,
     board_station: usize,
-    data: &Timetable,
     opt: &SearchOptions,
 ) -> bool {
     if !opt.restrict_transfers || opt.transfer_stations.is_empty() {
@@ -452,7 +470,7 @@ fn transfer_allowed(
         return true;
     }
     let alight = match label.train_id() {
-        Some(train_id) => Some(data.trains[train_id].stops[label.alight_idx as usize].station),
+        Some(_) => label.to_station(),
         None => label.city_from(),
     };
     if alight.is_some_and(|station| opt.transfer_stations.contains(&station)) {
@@ -515,7 +533,7 @@ fn insert_label(
     let list = &mut sets[station];
     for &existing_id in list.iter() {
         let existing = store.get(existing_id);
-        if !label_can_dominate(existing, terminal, opt) {
+        if !label_is_eligible(existing, terminal) {
             continue;
         }
         if existing.arr <= label.arr
@@ -527,7 +545,7 @@ fn insert_label(
     }
     list.retain(|&existing_id| {
         let existing = store.get(existing_id);
-        !(label_can_dominate(existing, terminal, opt)
+        !(label_is_eligible(existing, terminal)
             && label.arr <= existing.arr
             && label.first_dep >= existing.first_dep
             && label.trips <= existing.trips)
@@ -587,7 +605,7 @@ fn would_insert(
     }
     !sets[station].iter().any(|&existing_id| {
         let existing = store.get(existing_id);
-        label_can_dominate(existing, terminal, opt)
+        label_is_eligible(existing, terminal)
             && existing.arr <= label.arr
             && existing.first_dep >= label.first_dep
             && existing.trips <= label.trips
@@ -596,15 +614,28 @@ fn would_insert(
 
 /// 标签是否有资格参与支配比较。
 ///
-/// 中间标签只需要仍有可能到达合法终点；终点标签已经构成完整行程，必须直接
-/// 满足出发 / 到达时间窗与到达日上限，否则不能淘汰合法候选。
+/// 入池时已把资格算进 `flags`，这里只做位判断，避免在支配扫描里反复计算
+/// 时间窗和 `div_euclid`。
+fn label_is_eligible(label: &Label, terminal: bool) -> bool {
+    let flag = if terminal {
+        FLAG_ELIGIBLE_TERMINAL
+    } else {
+        FLAG_ELIGIBLE
+    };
+    label.flags & flag != 0
+}
+
+/// 计算尚未入池的新标签是否有资格参与支配比较。
 fn label_can_dominate(label: &Label, terminal: bool, opt: &SearchOptions) -> bool {
     if !label_can_reach_feasible_final(label, opt) {
         return false;
     }
-    if !terminal {
-        return true;
-    }
+    !terminal || label_meets_terminal_window(label, opt)
+}
+
+/// 终点标签已经构成完整行程，必须直接满足出发 / 到达时间窗与到达日上限，
+/// 否则不能淘汰合法候选。
+fn label_meets_terminal_window(label: &Label, opt: &SearchOptions) -> bool {
     label.first_dep > NO_DEPART
         && pass_arrival(label.arr, label.first_dep, opt)
         && label.arr.div_euclid(1440) <= opt.max_arrival_days
@@ -782,20 +813,11 @@ fn is_better_label(store: &LabelStore, candidate: LabelId, current: LabelId) -> 
     candidate_label.first_dep > current_label.first_dep
 }
 
-fn chain_has_station(
-    store: &LabelStore,
-    mut label_id: LabelId,
-    station: usize,
-    data: &Timetable,
-) -> bool {
+fn chain_has_station(store: &LabelStore, mut label_id: LabelId, station: usize) -> bool {
     let mut guard = 0;
     while guard < 48 {
         let label = store.get(label_id);
-        if let Some(train_id) = label.train_id() {
-            if data.trains[train_id].stops[label.alight_idx as usize].station == station {
-                return true;
-            }
-        } else if label.city_to() == Some(station) {
+        if label.to_station() == Some(station) {
             return true;
         }
         let Some(pred) = label.pred() else {
