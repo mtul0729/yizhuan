@@ -6,17 +6,21 @@ description: 用驿转（yizhuan）CLI 把模糊的中国铁路出行想法收�
 # 驿转出行规划
 
 把模糊意图变成 2–4 个可比较的铁路方案。CLI 是事实来源，你负责追问、拆段和取舍。
+本 skill 随公开仓库分发，位于 `.agents/skills/yizhuan-travel/`；在仓库根目录启动
+Codex 会自动发现，不需要另外安装。
 
 ## 找到 CLI
 
-按顺序试，取第一个可用的入口：
+优先用当前仓库里的 CLI，避免误用系统里的旧版本。按顺序试，取第一个可用的入口：
 
-1. `yizhuan --version`
-2. 在 yizhuan 仓库根目录：`bun run cli --version`
+1. 若当前在 yizhuan 仓库根目录（存在 `packages/cli/src/main.ts`）：首次先
+   `bun install`，再运行 `bun run cli --version`
+2. `yizhuan --version`
 3. `packages/cli/dist/yizhuan --version`
 
+仓库 CLI 需要 Bun 1.4+；没有 `bun` 时先让用户安装 Bun，不要改用其他数据源。
 下文用 `yizhuan` 代指实际入口。凡是要引用给用户的时刻、车次、票价，都用
-`--json` 调用。三者都找不到时先问用户仓库或数据目录的位置，不要换用其他数据源。
+`--json` 调用。三者都找不到时先问用户仓库或数据目录的位置。
 
 先看数据状态：
 

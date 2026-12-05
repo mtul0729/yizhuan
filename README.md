@@ -109,6 +109,8 @@ Windows PowerShell 5.1。
 - `packages/ui-web/server/online/`：12306 只读在线增强；接口常量、样本契约、
   超时 / 缓存 / 限流集中维护。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
+- `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划 skill；在仓库根目录
+  启动 Codex 即自动发现。
 - `data/base/`：冻结的演示 / 测试种子；日期快照统一存 `<数据目录>/snapshots.db`，
   用种子目录读数据时改存本机 state。
 
@@ -263,18 +265,25 @@ bun run cli update --apply  # 写入；自动快照，校验失败回滚
 
 ## Agent skill（skills + CLI）
 
-`skills/yizhuan-travel/` 是面向 agent 的出行规划 skill：agent 负责追问、站点消歧、
-拆段和取舍，CLI 负责提供时刻表、换乘和票价事实。适合从一个模糊的出行想法开始，
-例如“下周末去杭州，别太折腾”或“成都去敦煌，路上住一晚也行”。
+`.agents/skills/yizhuan-travel/` 是面向 agent 的出行规划 skill：agent 负责追问、
+站点消歧、拆段和取舍，CLI 负责提供时刻表、换乘和票价事实。适合从一个模糊的出行
+想法开始，例如“下周末去杭州，别太折腾”或“成都去敦煌，路上住一晚也行”。
 
-把 skill 链接到所用 agent 的 skills 目录即可。在克隆后的仓库根目录执行，
-以 Codex 为例：
+Codex 会从当前目录向上扫描 `.agents/skills/`，所以在仓库根目录打开 agent 即可自动
+发现，不需要安装：
 
 ```bash
-ln -s "$PWD/skills/yizhuan-travel" "${CODEX_HOME:-$HOME/.codex}/skills/yizhuan-travel"
+git clone https://github.com/mtul0729/yizhuan.git
+cd yizhuan
+bun install
 ```
 
-skill 优先调用 `PATH` 上的 `yizhuan`，找不到时回退到 `bun run cli`。它不会另起一套
+然后在仓库根目录启动 Codex，直接说需求，例如“帮我规划下周末北京去杭州，别太折腾”。
+其他支持项目级 `.agents/skills/` 的客户端同理；只支持个人 skill 目录的客户端，
+把 `.agents/skills/yizhuan-travel` 链接到它自己的 skills 目录。
+
+仓库 CLI 需要 Bun 1.4+。skill 优先调用当前仓库的 `bun run cli`，避免误用系统里的
+旧版本；找不到时才回退到 `yizhuan` 或 `packages/cli/dist/yizhuan`。它不会另起一套
 搜索逻辑，所有时刻表事实仍由本仓库 CLI 给出。
 
 ## 搜索算法
