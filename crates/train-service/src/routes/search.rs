@@ -9,13 +9,16 @@ use train_core::{
     DESKTOP_PROFILE, MAX_CANDIDATE_NAMES, MOBILE_PROFILE, SearchExtras, SearchMode, SearchOptions,
     SearchOutcome, SearchRequest, is_iso_date, resolve_station, search_product, search_product_set,
 };
-use train_host::search_run::{SearchPorts, SearchRunRequest, SnapshotSyncConfig, StationPolicy};
+use train_host::search_run::{
+    AsyncSearchRunRequest, AsyncSnapshotSyncConfig, SearchPorts, StationPolicy,
+};
 
 use super::{Ctx, api_error, error_response};
 use crate::http::{self, HttpError, SEARCH_LIMIT};
 use crate::search_ports::SearchSettings;
 use crate::snapshot_runner::SnapshotSyncRunner;
 
+#[derive(Clone)]
 pub(crate) struct SearchPayload {
     pub(crate) from: String,
     pub(crate) to: String,
@@ -74,41 +77,30 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     let settings = ctx.state.search_settings.clone();
     let data_dir = ctx.state.options.data_dir.clone();
     let cache_dir = ctx.state.options.cache_dir.clone();
-    let result = crate::blocking::run(move || {
-        run_search(
-            payload,
-            snapshot.as_ref(),
-            &failures,
-            ports.as_ref(),
-            &settings,
-            &data_dir,
-            &cache_dir,
-        )
-    })
+    let result = run_search(
+        payload, snapshot, failures, ports, &settings, data_dir, cache_dir,
+    )
     .await;
     match result {
-        Ok(Ok(response)) => http::ok(&response),
-        Ok(Err(error)) => match error.downcast_ref::<CandidateInputError>() {
+        Ok(response) => http::ok(&response),
+        Err(error) => match error.downcast_ref::<CandidateInputError>() {
             Some(candidate) => api_error(HttpError::bad_request(candidate.0.clone())),
             None => error_response(error, "search"),
         },
-        Err(error) => error_response(anyhow::Error::new(error), "search"),
     }
 }
 
-fn run_search(
+async fn run_search(
     payload: SearchPayload,
-    snapshot: &dyn SnapshotSyncRunner,
-    failures: &std::sync::Mutex<std::collections::HashMap<String, i64>>,
-    ports: &dyn SearchPorts,
+    snapshot: std::sync::Arc<dyn SnapshotSyncRunner>,
+    failures: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
+    ports: std::sync::Arc<dyn SearchPorts>,
     settings: &SearchSettings,
-    data_dir: &std::path::Path,
-    cache_dir: &std::path::Path,
+    data_dir: std::path::PathBuf,
+    cache_dir: std::path::PathBuf,
 ) -> anyhow::Result<SearchResponse> {
-    let request = SearchRequest::from_json(&payload.options)?;
-    let max_arrival_days = request.max_arrival_days;
-    let service_date = payload.travel_date.clone();
-    let date = (!service_date.is_empty()).then_some(service_date.as_str());
+    let max_arrival_days = SearchRequest::from_json(&payload.options)?.max_arrival_days;
+    let service_date = (!payload.travel_date.is_empty()).then(|| payload.travel_date.clone());
     let profile = if payload.mobile {
         MOBILE_PROFILE
     } else {
@@ -121,25 +113,31 @@ fn run_search(
         can_network: true,
         verify_online: true,
     };
-    let run = train_host::search_run::run(
-        SearchRunRequest {
+    let payload = std::sync::Arc::new(payload);
+    let prepare_payload = std::sync::Arc::clone(&payload);
+    let prepare_cache_dir = cache_dir.clone();
+    let search_payload = std::sync::Arc::clone(&payload);
+    let run = train_host::search_run::run_async(
+        AsyncSearchRunRequest {
             data_dir,
             db: None,
-            service_date: date,
+            service_date,
             max_arrival_days,
-            from: &payload.from,
-            to: &payload.to,
+            from: payload.from.clone(),
+            to: payload.to.clone(),
             station_policy: StationPolicy::Optional,
             discovery_budget: settings.discovery_budget,
             ports: Some(ports),
-            sync: Some(SnapshotSyncConfig {
+            sync: Some(AsyncSnapshotSyncConfig {
                 runner: snapshot,
                 failures,
                 retry_ms: settings.sync_retry_ms,
                 budget: settings.snapshot_budget,
             }),
+            bridge: std::sync::Arc::new(crate::blocking::ServiceBlockingBridge),
         },
-        |loaded, _context| {
+        move |loaded, _context| {
+            let request = SearchRequest::from_json(&prepare_payload.options)?;
             let mut options = request.resolve(&loaded.timetable)?;
             options.bed_rules = Some(loaded.seat_rules.clone());
             let known: HashSet<String> = loaded
@@ -149,12 +147,12 @@ fn run_search(
                 .map(|station| station.name.clone())
                 .collect();
             let city_index = train_host::data::filter_city_index(
-                train_host::data::load_city_index(cache_dir),
+                train_host::data::load_city_index(&prepare_cache_dir),
                 &known,
             );
             for (names, side) in [
-                (&payload.origin_candidates, "出发"),
-                (&payload.destination_candidates, "目的"),
+                (&prepare_payload.origin_candidates, "出发"),
+                (&prepare_payload.destination_candidates, "目的"),
             ] {
                 if let Some(names) = names {
                     validate_candidates(&loaded.timetable, &city_index, names, side)
@@ -166,17 +164,27 @@ fn run_search(
                 city_index,
             })
         },
-        |data, prepared, context| {
+        move |data, prepared, context| {
             let PreparedSearch {
                 options,
                 city_index,
             } = prepared;
             let mut options = options.clone();
-            let origin =
-                effective_candidates(&payload.from, &payload.origin_candidates, city_index);
-            let destination =
-                effective_candidates(&payload.to, &payload.destination_candidates, city_index);
-            if origin_uses_city_semantics(&payload.from, &payload.origin_candidates, city_index) {
+            let origin = effective_candidates(
+                &search_payload.from,
+                &search_payload.origin_candidates,
+                city_index,
+            );
+            let destination = effective_candidates(
+                &search_payload.to,
+                &search_payload.destination_candidates,
+                city_index,
+            );
+            if origin_uses_city_semantics(
+                &search_payload.from,
+                &search_payload.origin_candidates,
+                city_index,
+            ) {
                 options.include_same_city_at_start = false;
             }
             let verifier = context
@@ -186,16 +194,17 @@ fn run_search(
             match (origin, destination) {
                 (None, None) => Ok(search_product(
                     data,
-                    &payload.from,
-                    &payload.to,
+                    &search_payload.from,
+                    &search_payload.to,
                     &options,
                     profile,
                     &extras,
                     verifier,
                 )),
                 (origin, destination) => {
-                    let origin = origin.unwrap_or_else(|| vec![payload.from.clone()]);
-                    let destination = destination.unwrap_or_else(|| vec![payload.to.clone()]);
+                    let origin = origin.unwrap_or_else(|| vec![search_payload.from.clone()]);
+                    let destination =
+                        destination.unwrap_or_else(|| vec![search_payload.to.clone()]);
                     Ok(search_product_set(
                         data,
                         &origin,
@@ -209,7 +218,8 @@ fn run_search(
                 }
             }
         },
-    )?;
+    )
+    .await?;
     Ok(SearchResponse {
         outcome: run.outcome,
         discovery_notice: run.discovery_notice,

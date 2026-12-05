@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use tokio::sync::Semaphore;
+use train_host::blocking::{BlockingBridge, BoxFuture};
 
 static LIMIT: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(limit()));
 
@@ -24,6 +25,15 @@ where
 {
     let _permit = LIMIT.acquire().await.expect("blocking semaphore 不会关闭");
     tokio::task::spawn_blocking(task).await
+}
+
+/// 把服务的进程级有界池暴露给宿主异步编排。
+pub struct ServiceBlockingBridge;
+
+impl BlockingBridge for ServiceBlockingBridge {
+    fn run(&self, task: Box<dyn FnOnce() + Send + 'static>) -> BoxFuture<Result<(), String>> {
+        Box::pin(async move { run(task).await.map_err(|error| error.to_string()) })
+    }
 }
 
 #[cfg(test)]

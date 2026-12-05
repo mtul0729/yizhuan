@@ -4,17 +4,22 @@
 //! 日期窗口装载、站点解析、按查询补全以及 stale/notice 合并。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Mutex;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use train_core::{
-    SnapshotSyncReport, StoppedVerifier, Timetable, discovery_notice, resolve_station,
+    DEFAULT_TRANSFER_MAX_HUBS, DEFAULT_TRANSFER_MAX_JOURNEYS, SnapshotSyncReport, StoppedVerifier,
+    Timetable, collect_transfer_targets, discovery_notice, resolve_station,
 };
 
+use crate::blocking::{BlockingBridge, run as blocking_run};
 use crate::data::{LoadedData, load_search_data};
-use crate::search::{DiscoveryRequest, SearchJourneys, run_search_with_discovery_policy};
-use crate::search_discovery::QueryDiscoveryPort;
+use crate::search::{
+    DiscoveryRequest, SearchJourneys, log_discovery_result, run_search_with_discovery_policy,
+};
+use crate::search_discovery::{AsyncQueryDiscoveryPort, QueryDiscoveryPort};
 
 pub const DEFAULT_SERVICE_SNAPSHOT_BUDGET: usize = 2;
 pub const DEFAULT_SEARCH_SYNC_RETRY_MS: i64 = 10 * 60 * 1000;
@@ -100,6 +105,14 @@ pub trait SearchPorts: Send + Sync {
         from_id: usize,
         to_id: usize,
     ) -> Option<Box<dyn QueryDiscoveryPort + Send>>;
+    fn discovery_async(
+        &self,
+        _service_date: &str,
+        _from_id: usize,
+        _to_id: usize,
+    ) -> Option<Box<dyn AsyncQueryDiscoveryPort + Send>> {
+        None
+    }
     fn verifier(&self) -> Option<Box<dyn StoppedVerifier + Send>>;
 }
 
@@ -337,6 +350,327 @@ fn failed_outcome(service_date: &str) -> SyncOutcome {
 fn station_name(data: &LoadedData, id: Option<usize>, fallback: &str) -> String {
     id.map(|id| data.timetable.station_name(id).to_string())
         .unwrap_or_else(|| fallback.to_string())
+}
+
+pub struct AsyncSnapshotSyncConfig {
+    pub runner: Arc<dyn SnapshotSyncRunner>,
+    pub failures: Arc<Mutex<HashMap<String, i64>>>,
+    pub retry_ms: i64,
+    pub budget: usize,
+}
+
+/// 异步搜索入口使用自有输入，便于把装载、准备与搜索放到阻塞桥。
+pub struct AsyncSearchRunRequest {
+    pub data_dir: PathBuf,
+    pub db: Option<PathBuf>,
+    pub service_date: Option<String>,
+    pub max_arrival_days: i32,
+    pub from: String,
+    pub to: String,
+    pub station_policy: StationPolicy,
+    pub discovery_budget: usize,
+    pub ports: Option<Arc<dyn SearchPorts>>,
+    pub sync: Option<AsyncSnapshotSyncConfig>,
+    pub bridge: Arc<dyn BlockingBridge>,
+}
+
+struct InitialRun<O> {
+    data: LoadedData,
+    prepared: O,
+    from_name: String,
+    to_name: String,
+    initial_from: Option<usize>,
+    initial_to: Option<usize>,
+    sync: Option<SyncOutcome>,
+}
+
+/// 服务端搜索编排：网络与补全直接 `await`，装载、准备和搜索走阻塞桥。
+pub async fn run_async<D, O, P, S>(
+    request: AsyncSearchRunRequest,
+    prepare: P,
+    search: S,
+) -> Result<SearchRunResult<D>>
+where
+    D: SearchJourneys + Send + 'static,
+    O: Send + 'static,
+    P: for<'a, 'b> FnOnce(&LoadedData, &SearchRunContext<'a, 'b>) -> Result<O> + Send + 'static,
+    S: for<'a, 'b> FnMut(&'a Timetable, &mut O, &mut SearchRunContext<'a, 'b>) -> Result<D>
+        + Send
+        + 'static,
+{
+    let initial_task = {
+        let bridge = Arc::clone(&request.bridge);
+        let data_dir = request.data_dir.clone();
+        let db = request.db.clone();
+        let service_date = request.service_date.clone();
+        let max_arrival_days = request.max_arrival_days;
+        let from = request.from.clone();
+        let to = request.to.clone();
+        let station_policy = request.station_policy;
+        let sync_config = request.sync.as_ref().map(|sync| AsyncSnapshotSyncConfig {
+            runner: Arc::clone(&sync.runner),
+            failures: Arc::clone(&sync.failures),
+            retry_ms: sync.retry_ms,
+            budget: sync.budget,
+        });
+        blocking_run(bridge.as_ref(), move || -> Result<InitialRun<O>> {
+            let sync_outcome = sync_config.map(|sync| {
+                prepare_snapshot(
+                    sync.runner.as_ref(),
+                    sync.failures.as_ref(),
+                    sync.retry_ms,
+                    service_date.as_deref().unwrap_or(""),
+                    max_arrival_days,
+                    sync.budget,
+                )
+            });
+            let initial = load_search_data(
+                &data_dir,
+                service_date.as_deref(),
+                db.as_deref(),
+                max_arrival_days,
+            )?;
+            let initial_from = resolve_station(&initial.timetable, &from);
+            let initial_to = resolve_station(&initial.timetable, &to);
+            if station_policy == StationPolicy::Required {
+                if initial_from.is_none() {
+                    bail!("找不到出发站：{}", from.trim());
+                }
+                if initial_to.is_none() {
+                    bail!("找不到目的站：{}", to.trim());
+                }
+            }
+            let from_name = station_name(&initial, initial_from, &from);
+            let to_name = station_name(&initial, initial_to, &to);
+            let context = SearchRunContext {
+                from_name: &from_name,
+                to_name: &to_name,
+                initial_from,
+                initial_to,
+                verifier: None,
+            };
+            let prepared = prepare(&initial, &context)?;
+            Ok(InitialRun {
+                data: initial,
+                prepared,
+                from_name,
+                to_name,
+                initial_from,
+                initial_to,
+                sync: sync_outcome,
+            })
+        })
+        .await
+        .map_err(anyhow::Error::msg)??
+    };
+
+    let InitialRun {
+        mut data,
+        prepared,
+        from_name,
+        to_name,
+        initial_from,
+        initial_to,
+        sync,
+    } = initial_task;
+    let service_date = request.service_date.as_deref();
+    let can_discover = service_date.is_some()
+        && matches!((initial_from, initial_to), (Some(from), Some(to)) if from != to);
+    let mut discovery = if can_discover {
+        request.ports.as_ref().and_then(|ports| {
+            ports.discovery_async(
+                service_date.unwrap_or_default(),
+                initial_from.unwrap_or_default(),
+                initial_to.unwrap_or_default(),
+            )
+        })
+    } else {
+        None
+    };
+    let mut verifier = request.ports.as_ref().and_then(|ports| ports.verifier());
+    let direct_allowed = match (sync.as_ref(), service_date) {
+        (Some(sync), Some(date)) if sync.status == SyncStatus::Failed => request
+            .sync
+            .as_ref()
+            .is_some_and(|config| config.runner.has(date)),
+        (Some(sync), _) => sync.status != SyncStatus::Failed,
+        (None, _) => true,
+    };
+    let mut pending = 0usize;
+
+    if direct_allowed
+        && let (Some(discovery), Some(service_date)) = (discovery.as_mut(), service_date)
+    {
+        match discovery.direct(service_date, &from_name, &to_name).await {
+            Ok(result) => {
+                pending += result.remaining;
+                log_discovery_result("按查询补全", &result);
+                if result.created + result.updated > 0 {
+                    match reload_async(&request).await {
+                        Ok(next) => data = next,
+                        Err(error) => eprintln!("补全后重新载入失败（不影响搜索）：{error}"),
+                    }
+                }
+            }
+            Err(error) => eprintln!("按查询补全失败（不影响搜索）：{error}"),
+        }
+    }
+
+    let search = Arc::new(Mutex::new(search));
+    let (mut data, mut outcome, prepared, verifier) = search_once(
+        &request,
+        Arc::clone(&search),
+        data,
+        prepared,
+        verifier.take(),
+        &from_name,
+        &to_name,
+        initial_from,
+        initial_to,
+    )
+    .await?;
+
+    if let (Some(discovery), Some(service_date)) = (discovery.as_mut(), service_date) {
+        let planning_count = outcome.journeys().len();
+        if (1..=DEFAULT_TRANSFER_MAX_JOURNEYS).contains(&planning_count) {
+            let per_hub_budget = request
+                .discovery_budget
+                .div_ceil(DEFAULT_TRANSFER_MAX_HUBS)
+                .max(1);
+            let targets = {
+                let station_name = |id: usize| data.timetable.station_name(id).to_string();
+                collect_transfer_targets(
+                    outcome.journeys(),
+                    &station_name,
+                    DEFAULT_TRANSFER_MAX_HUBS,
+                )
+            };
+            let exclude = vec![from_name.clone()];
+            match discovery
+                .transfer(&targets, &to_name, per_hub_budget, &exclude)
+                .await
+            {
+                Ok(transfer) => {
+                    pending += transfer.remaining;
+                    for result in &transfer.results {
+                        log_discovery_result("按查询补全换乘段", result);
+                    }
+                    let mut plans_after = planning_count;
+                    if transfer.changed {
+                        match reload_async(&request).await {
+                            Ok(next) => {
+                                let (next_data, next_outcome, _, _) = search_once(
+                                    &request,
+                                    Arc::clone(&search),
+                                    next,
+                                    prepared,
+                                    verifier,
+                                    &from_name,
+                                    &to_name,
+                                    initial_from,
+                                    initial_to,
+                                )
+                                .await?;
+                                data = next_data;
+                                outcome = next_outcome;
+                                plans_after = outcome.journeys().len();
+                            }
+                            Err(error) => eprintln!("补全后重新载入失败（不影响搜索）：{error}"),
+                        }
+                    }
+                    if !transfer.results.is_empty()
+                        && let Err(error) = discovery
+                            .record_plan_effect(
+                                service_date,
+                                &from_name,
+                                &to_name,
+                                planning_count,
+                                plans_after,
+                            )
+                            .await
+                    {
+                        eprintln!("换乘段规划效果写入失败（不影响搜索）：{error}");
+                    }
+                }
+                Err(error) => eprintln!("换乘段补全失败（不影响搜索）：{error}"),
+            }
+        }
+    }
+
+    let mut outcome = outcome;
+    if let Some(sync) = &sync {
+        outcome.merge_stale_notice(&sync.notice);
+    }
+    Ok(SearchRunResult {
+        data,
+        outcome,
+        from_name,
+        to_name,
+        discovery_notice: discovery_notice(pending as i64),
+        sync: sync.unwrap_or_else(SyncOutcome::noop),
+    })
+}
+
+async fn reload_async(request: &AsyncSearchRunRequest) -> Result<LoadedData> {
+    let bridge = Arc::clone(&request.bridge);
+    let data_dir = request.data_dir.clone();
+    let db = request.db.clone();
+    let service_date = request.service_date.clone();
+    let max_arrival_days = request.max_arrival_days;
+    blocking_run(bridge.as_ref(), move || {
+        load_search_data(
+            &data_dir,
+            service_date.as_deref(),
+            db.as_deref(),
+            max_arrival_days,
+        )
+    })
+    .await
+    .map_err(anyhow::Error::msg)?
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn search_once<D, O, S>(
+    request: &AsyncSearchRunRequest,
+    search: Arc<Mutex<S>>,
+    data: LoadedData,
+    prepared: O,
+    verifier: Option<Box<dyn StoppedVerifier + Send>>,
+    from_name: &str,
+    to_name: &str,
+    initial_from: Option<usize>,
+    initial_to: Option<usize>,
+) -> Result<(LoadedData, D, O, Option<Box<dyn StoppedVerifier + Send>>)>
+where
+    D: Send + 'static,
+    O: Send + 'static,
+    S: for<'a, 'b> FnMut(&'a Timetable, &mut O, &mut SearchRunContext<'a, 'b>) -> Result<D>
+        + Send
+        + 'static,
+{
+    let bridge = Arc::clone(&request.bridge);
+    let from_name = from_name.to_string();
+    let to_name = to_name.to_string();
+    blocking_run(bridge.as_ref(), move || -> Result<_> {
+        let mut search = search.lock().map_err(|_| anyhow!("搜索闭包锁已中毒"))?;
+        let mut prepared = prepared;
+        let mut verifier = verifier;
+        let outcome = {
+            let mut context = SearchRunContext {
+                from_name: &from_name,
+                to_name: &to_name,
+                initial_from,
+                initial_to,
+                verifier: verifier
+                    .as_mut()
+                    .map(|value| value.as_mut() as &mut dyn StoppedVerifier),
+            };
+            search(&data.timetable, &mut prepared, &mut context)?
+        };
+        Ok((data, outcome, prepared, verifier))
+    })
+    .await
+    .map_err(anyhow::Error::msg)?
 }
 
 #[cfg(test)]

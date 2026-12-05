@@ -41,6 +41,34 @@ pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<Strin
     Ok(Vec::new())
 }
 
+/// 异步版单趟停站请求；重试次数、退避与降级行为与同步版一致。
+pub async fn fetch_train_stops_async(
+    train_no: &str,
+    service_date: &str,
+) -> Result<Vec<String>, String> {
+    if train_no.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!(
+        "{DETAIL_URL}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
+        encode_query(train_no.trim()),
+        encode_query(service_date)
+    );
+    let mut last_error = String::new();
+    for attempt in 0..REQUEST_ATTEMPTS {
+        match request_text_async(&url).await {
+            Ok(text) if !text.trim().is_empty() => return Ok(parse_train_stops_json(&text)),
+            Ok(_) => last_error = "12306 返回空响应".to_string(),
+            Err(error) => last_error = error,
+        }
+        if attempt + 1 < REQUEST_ATTEMPTS {
+            tokio::time::sleep(Duration::from_millis(500 * (attempt as u64 + 1))).await;
+        }
+    }
+    eprintln!("12306 停站请求失败：{last_error}");
+    Ok(Vec::new())
+}
+
 fn request_text(url: &str) -> Result<String, String> {
     let response = http_client::shared()
         .get(url)
@@ -49,6 +77,20 @@ fn request_text(url: &str) -> Result<String, String> {
         .map_err(|error| format!("请求失败：{error}"))?;
     response
         .text()
+        .map(|text| text.trim_start_matches('\u{feff}').to_string())
+        .map_err(|error| format!("读取响应失败：{error}"))
+}
+
+async fn request_text_async(url: &str) -> Result<String, String> {
+    let response = http_client::shared_async()
+        .get(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        .send()
+        .await
+        .map_err(|error| format!("请求失败：{error}"))?;
+    response
+        .text()
+        .await
         .map(|text| text.trim_start_matches('\u{feff}').to_string())
         .map_err(|error| format!("读取响应失败：{error}"))
 }

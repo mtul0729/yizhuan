@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -12,9 +13,9 @@ use tower::ServiceExt;
 
 use train_core::{
     DiscoverTransferOptions, DiscoverTransferResult, DiscoverWindowResult, SnapshotPlanResult,
-    SnapshotSyncReport, SnapshotWindow, StoppedVerifier,
+    SnapshotSyncReport, SnapshotWindow, StoppedVerifier, TransferTarget,
 };
-use train_host::search_discovery::QueryDiscoveryPort;
+use train_host::search_discovery::{AsyncQueryDiscoveryPort, QueryDiscoveryPort};
 use train_host::snapshots::open_snapshots_db;
 use train_service::{
     AppState, SearchPorts, SearchSettings, ServerOptions, SnapshotSyncRequest, SnapshotSyncRunner,
@@ -180,6 +181,62 @@ impl QueryDiscoveryPort for FakeDiscovery {
     }
 }
 
+#[async_trait]
+impl AsyncQueryDiscoveryPort for FakeDiscovery {
+    async fn direct(
+        &mut self,
+        service_date: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<DiscoverWindowResult, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(DiscoverWindowResult {
+            service_date: service_date.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            reason: "测试".to_string(),
+            cached: false,
+            queried: 0,
+            candidates: self.remaining,
+            missing: self.remaining,
+            remaining: self.remaining,
+            attempted: 0,
+            created: 0,
+            updated: 0,
+            unchanged: 0,
+            failed: 0,
+            budget_skipped: self.remaining,
+            request_failed: false,
+            skipped: Vec::new(),
+        })
+    }
+
+    async fn transfer(
+        &mut self,
+        _targets: &[TransferTarget],
+        _to: &str,
+        _per_hub_budget: usize,
+        _exclude: &[String],
+    ) -> Result<DiscoverTransferResult, String> {
+        Ok(DiscoverTransferResult {
+            changed: false,
+            remaining: 0,
+            results: Vec::new(),
+        })
+    }
+
+    async fn record_plan_effect(
+        &mut self,
+        _service_date: &str,
+        _from: &str,
+        _to: &str,
+        _plans_before: usize,
+        _plans_after: usize,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 struct FakeVerifier {
     stopped: HashSet<String>,
 }
@@ -215,6 +272,18 @@ impl SearchPorts for FakePorts {
         _from_id: usize,
         _to_id: usize,
     ) -> Option<Box<dyn QueryDiscoveryPort + Send>> {
+        Some(Box::new(FakeDiscovery {
+            remaining: self.discovery_remaining,
+            calls: self.discovery_calls.clone(),
+        }))
+    }
+
+    fn discovery_async(
+        &self,
+        _service_date: &str,
+        _from_id: usize,
+        _to_id: usize,
+    ) -> Option<Box<dyn AsyncQueryDiscoveryPort + Send>> {
         Some(Box::new(FakeDiscovery {
             remaining: self.discovery_remaining,
             calls: self.discovery_calls.clone(),

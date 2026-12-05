@@ -41,6 +41,24 @@ pub fn fetch_station_board(
     )
 }
 
+/// 异步版车站大屏请求；重试、限速与解析规则与同步版一致。
+pub async fn fetch_station_board_async(
+    runtime_dir: &Path,
+    service_date: &str,
+    station_names: &[String],
+    log: &(dyn Fn(&str) + Send + Sync),
+) -> Result<StationBoardResult, String> {
+    let mut builder = StationBoardBuilder::new(runtime_dir, service_date).await?;
+    let mut log = |line: &str| log(line);
+    while let Some((telecode, body)) = builder.next(station_names) {
+        let response = post_with_retry_async(STATION_URL, &body).await;
+        builder.ingest(&telecode, &response);
+        builder.log_progress(&mut log);
+        tokio::time::sleep(Duration::from_millis(STATION_SPACING_MS)).await;
+    }
+    Ok(builder.finish(station_names, &mut log))
+}
+
 fn fetch_station_board_with(
     runtime_dir: &Path,
     service_date: &str,
@@ -49,89 +67,151 @@ fn fetch_station_board_with(
     fetch: &mut dyn FnMut(&str, &str) -> Result<String, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> Result<StationBoardResult, String> {
-    let telecodes = read_telecodes(runtime_dir);
-    let day = service_date.trim().replace('-', "");
-    let mut found: HashMap<String, DiscoveredTrain> = HashMap::new();
-    let mut by_station: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut used = HashSet::new();
-    let mut queried = 0usize;
-
-    for name in station_names {
-        if used.len() >= MAX_STATIONS {
-            break;
-        }
-        let Some(telecode) = station_telecode(&telecodes, name) else {
-            continue;
-        };
-        if !used.insert(telecode.clone()) {
-            continue;
-        }
-        let body = format!("train_start_date={day}&train_station_code={telecode}");
+    let mut builder =
+        StationBoardBuilder::from_telecodes(read_telecodes(runtime_dir), service_date);
+    while let Some((telecode, body)) = builder.next(station_names) {
         let response = post_with_retry(STATION_URL, &body, fetch, sleep);
-        queried += 1;
-        if let Some(data) = extract_data_array(&response) {
-            let station_codes = by_station.entry(telecode.clone()).or_default();
-            for object in data {
-                let code = json_string(object.get("station_train_code"));
-                let code = base_code(&code);
-                if code.is_empty() {
-                    continue;
-                }
-                station_codes.insert(code.clone());
-                let train = found
-                    .entry(code.clone())
-                    .or_insert_with(|| DiscoveredTrain {
-                        code,
-                        ..DiscoveredTrain::default()
-                    });
-                if train.train_no.is_empty() {
-                    train.train_no = json_string(object.get("train_no"));
-                }
-                if train.from.is_empty() {
-                    train.from = clean_station(json_string(object.get("start_station_name")));
-                }
-                if train.to.is_empty() {
-                    train.to = clean_station(json_string(object.get("end_station_name")));
-                }
-            }
-        }
-        if queried.is_multiple_of(30) {
-            log(&format!(
-                "车站大屏已查 {queried} 站，发现 {} 趟车 ...",
-                found.len()
-            ));
-        }
+        builder.ingest(&telecode, &response);
+        builder.log_progress(log);
         sleep(STATION_SPACING_MS);
     }
+    Ok(builder.finish(station_names, log))
+}
 
-    let mut by_station_name = HashMap::new();
-    for name in station_names {
-        let codes = station_telecode(&telecodes, name)
-            .and_then(|telecode| by_station.get(telecode))
-            .cloned();
-        if let Some(codes) = codes {
-            by_station_name.insert(name.clone(), codes);
+struct StationBoardBuilder {
+    telecodes: HashMap<String, String>,
+    day: String,
+    next_name: usize,
+    found: HashMap<String, DiscoveredTrain>,
+    by_station: HashMap<String, HashSet<String>>,
+    used: HashSet<String>,
+    queried: usize,
+}
+
+impl StationBoardBuilder {
+    async fn new(runtime_dir: &Path, service_date: &str) -> Result<Self, String> {
+        let telecodes = read_telecodes_async(runtime_dir).await;
+        Ok(Self::from_telecodes(telecodes, service_date))
+    }
+
+    fn from_telecodes(telecodes: HashMap<String, String>, service_date: &str) -> Self {
+        Self {
+            telecodes,
+            day: service_date.trim().replace('-', ""),
+            next_name: 0,
+            found: HashMap::new(),
+            by_station: HashMap::new(),
+            used: HashSet::new(),
+            queried: 0,
         }
     }
 
-    let mut trains: Vec<DiscoveredTrain> = found.into_values().collect();
-    trains.sort_by(|left, right| left.code.cmp(&right.code));
-    if !trains.is_empty() {
-        log(&format!(
-            "12306 车站大屏共发现 {} 趟车（查询 {queried} 站）",
-            trains.len()
-        ));
+    fn next(&mut self, station_names: &[String]) -> Option<(String, String)> {
+        while self.next_name < station_names.len() {
+            if self.used.len() >= MAX_STATIONS {
+                return None;
+            }
+            let name = &station_names[self.next_name];
+            self.next_name += 1;
+            let Some(telecode) = station_telecode(&self.telecodes, name) else {
+                continue;
+            };
+            if !self.used.insert(telecode.clone()) {
+                continue;
+            }
+            self.queried += 1;
+            let body = format!(
+                "train_start_date={}&train_station_code={telecode}",
+                self.day
+            );
+            return Some((telecode.clone(), body));
+        }
+        None
     }
-    Ok(StationBoardResult {
-        trains,
-        queried,
-        by_station_name,
-    })
+
+    fn ingest(&mut self, telecode: &str, response: &str) {
+        let Some(data) = extract_data_array(response) else {
+            return;
+        };
+        let station_codes = self.by_station.entry(telecode.to_string()).or_default();
+        for object in data {
+            let code = json_string(object.get("station_train_code"));
+            let code = base_code(&code);
+            if code.is_empty() {
+                continue;
+            }
+            station_codes.insert(code.clone());
+            let train = self
+                .found
+                .entry(code.clone())
+                .or_insert_with(|| DiscoveredTrain {
+                    code,
+                    ..DiscoveredTrain::default()
+                });
+            if train.train_no.is_empty() {
+                train.train_no = json_string(object.get("train_no"));
+            }
+            if train.from.is_empty() {
+                train.from = clean_station(json_string(object.get("start_station_name")));
+            }
+            if train.to.is_empty() {
+                train.to = clean_station(json_string(object.get("end_station_name")));
+            }
+        }
+    }
+
+    fn log_progress<F: FnMut(&str) + ?Sized>(&self, log: &mut F) {
+        if self.queried.is_multiple_of(30) {
+            log(&format!(
+                "车站大屏已查 {} 站，发现 {} 趟车 ...",
+                self.queried,
+                self.found.len()
+            ));
+        }
+    }
+
+    fn finish<F: FnMut(&str) + ?Sized>(
+        self,
+        station_names: &[String],
+        log: &mut F,
+    ) -> StationBoardResult {
+        let mut by_station_name = HashMap::new();
+        for name in station_names {
+            let codes = station_telecode(&self.telecodes, name)
+                .and_then(|telecode| self.by_station.get(telecode))
+                .cloned();
+            if let Some(codes) = codes {
+                by_station_name.insert(name.clone(), codes);
+            }
+        }
+        let mut trains: Vec<DiscoveredTrain> = self.found.into_values().collect();
+        trains.sort_by(|left, right| left.code.cmp(&right.code));
+        if !trains.is_empty() {
+            log(&format!(
+                "12306 车站大屏共发现 {} 趟车（查询 {} 站）",
+                trains.len(),
+                self.queried
+            ));
+        }
+        StationBoardResult {
+            trains,
+            queried: self.queried,
+            by_station_name,
+        }
+    }
 }
 
 fn read_telecodes(runtime_dir: &Path) -> HashMap<String, String> {
     let path = runtime_dir.join("station_name.js");
     fs::read_to_string(path)
+        .map(|text| parse_station_name_index(&text))
+        .unwrap_or_default()
+}
+
+async fn read_telecodes_async(runtime_dir: &Path) -> HashMap<String, String> {
+    let path = runtime_dir.join("station_name.js");
+    tokio::fs::read_to_string(path)
+        .await
         .map(|text| parse_station_name_index(&text))
         .unwrap_or_default()
 }
@@ -160,25 +240,39 @@ fn post_with_retry(
     sleep: &mut dyn FnMut(u64),
 ) -> String {
     for attempt in 0..REQUEST_ATTEMPTS {
-        match fetch(url, body) {
-            Ok(text) => {
-                if text.contains("\"data\":") {
-                    return text;
-                }
-                if text.contains("M0003") && attempt + 1 < REQUEST_ATTEMPTS {
-                    sleep(400);
-                    continue;
-                }
-                return text;
-            }
-            Err(_) => {
-                if attempt + 1 < REQUEST_ATTEMPTS {
-                    sleep(400 * (attempt as u64 + 1));
-                }
-            }
+        match retry_step(&fetch(url, body), attempt) {
+            RetryStep::Return(text) => return text,
+            RetryStep::Retry(delay_ms) => sleep(delay_ms),
         }
     }
     String::new()
+}
+
+async fn post_with_retry_async(url: &str, body: &str) -> String {
+    for attempt in 0..REQUEST_ATTEMPTS {
+        match retry_step(&request_text_async(url, body).await, attempt) {
+            RetryStep::Return(text) => return text,
+            RetryStep::Retry(delay_ms) => tokio::time::sleep(Duration::from_millis(delay_ms)).await,
+        }
+    }
+    String::new()
+}
+
+enum RetryStep {
+    Return(String),
+    Retry(u64),
+}
+
+fn retry_step(result: &Result<String, String>, attempt: usize) -> RetryStep {
+    match result {
+        Ok(text) if text.contains("\"data\":") => RetryStep::Return(text.clone()),
+        Ok(text) if text.contains("M0003") && attempt + 1 < REQUEST_ATTEMPTS => {
+            RetryStep::Retry(400)
+        }
+        Ok(text) => RetryStep::Return(text.clone()),
+        Err(_) if attempt + 1 < REQUEST_ATTEMPTS => RetryStep::Retry(400 * (attempt as u64 + 1)),
+        Err(_) => RetryStep::Return(String::new()),
+    }
 }
 
 fn extract_data_array(text: &str) -> Option<Vec<Value>> {
@@ -265,6 +359,31 @@ fn request_text(url: &str, body: &str) -> Result<String, String> {
         .map_err(|error| format!("请求失败：{error}"))?;
     response
         .text()
+        .map(|text| text.trim_start_matches('\u{feff}').to_string())
+        .map_err(|error| format!("读取响应失败：{error}"))
+}
+
+async fn request_text_async(url: &str, body: &str) -> Result<String, String> {
+    let response = http_client::shared_async()
+        .post(url)
+        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded; charset=UTF-8",
+        )
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
+        )
+        .header("Referer", "https://www.12306.cn/")
+        .header("Accept", "application/json, text/plain, */*")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|error| format!("请求失败：{error}"))?;
+    response
+        .text()
+        .await
         .map(|text| text.trim_start_matches('\u{feff}').to_string())
         .map_err(|error| format!("读取响应失败：{error}"))
 }

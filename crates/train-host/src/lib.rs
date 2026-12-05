@@ -4,6 +4,7 @@
 //! 能力注入核心，供 CLI、本机服务与移动端外壳复用。
 
 pub mod account;
+pub mod blocking;
 pub mod data;
 mod http_client;
 mod lulutong_main_data;
