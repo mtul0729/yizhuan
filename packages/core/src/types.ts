@@ -8,7 +8,7 @@ export interface CityLink {
   to: number;
   minutes: number;
   source?: CityLinkSource;
-  /** 来源优先级；运行时由 CityLinkBuilder 填充。 */
+  /** 来源优先级；由装载层按来源填充。 */
   sourcePriority?: number;
   /** 本次载入 / 推导时间，ISO 字符串。 */
   checkedAt?: string;

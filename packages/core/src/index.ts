@@ -26,7 +26,6 @@ export {
 export { AppSettings } from './settings';
 export type { PlatformBridge } from './bridge';
 
-export { TimetableData, TimetableLoader, isValidCoordinate } from './timetable';
 export {
   DATA_MANIFEST_SCHEMA_VERSION,
   parseDataManifest,
@@ -108,8 +107,6 @@ export type {
   DerivedProvenanceKind,
   DerivedProvenanceRecord,
 } from './provenance';
-export { CityLinkBuilder } from './cityLink';
-export { ManualStopStore } from './manualStops';
 export { PlatformStore } from './platform';
 
 export type {

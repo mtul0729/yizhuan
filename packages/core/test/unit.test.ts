@@ -87,8 +87,7 @@ describe('设置与历史上限', () => {
 describe('核心零平台依赖', () => {
   it('算法与数据层不直接引用 window/wx/electron/fs', () => {
     const algorithmFiles = [
-      'types.ts', 'text.ts', 'timetable.ts', 'cityLink.ts',
-      'manualStops.ts', 'platform.ts',
+      'types.ts', 'text.ts', 'platform.ts',
       'serviceCalendar.ts', 'luLuTong.ts',
     ];
     const forbidden = /\b(window|wx|electron)\b|require\s*\(\s*['"]fs['"]\s*\)|from\s+['"](?:node:)?fs['"]/;
