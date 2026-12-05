@@ -15,7 +15,7 @@ pub struct OnlineRunOptions<'a> {
 }
 
 /// 构建查询并执行一次在线增强；打印格式与 TypeScript CLI 对齐。
-pub fn run(options: OnlineRunOptions<'_>) -> Result<()> {
+pub async fn run(options: OnlineRunOptions<'_>) -> Result<()> {
     let query = parse_online_query(options.train, options.date, options.from, options.to)
         .map_err(|error| anyhow!(error))?;
     let mut client = OnlineClient::new(HttpTransport, ClientOptions::default());
@@ -23,12 +23,14 @@ pub fn run(options: OnlineRunOptions<'_>) -> Result<()> {
         client = client.with_cache(cache);
     }
     if options.seat_change {
-        let result = client.seat_change(
-            &query,
-            options
-                .stops
-                .unwrap_or_else(|| SeatStops::Loaded(Vec::new())),
-        );
+        let result = client
+            .seat_change(
+                &query,
+                options
+                    .stops
+                    .unwrap_or_else(|| SeatStops::Loaded(Vec::new())),
+            )
+            .await;
         if options.json {
             println!("{}", serde_json::to_string_pretty(&result)?);
         } else {
@@ -43,7 +45,7 @@ pub fn run(options: OnlineRunOptions<'_>) -> Result<()> {
             }
         }
     } else {
-        let result = client.query(&query);
+        let result = client.query(&query).await;
         if options.json {
             println!("{}", serde_json::to_string_pretty(&result)?);
         } else {

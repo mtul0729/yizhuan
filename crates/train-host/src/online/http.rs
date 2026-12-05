@@ -1,7 +1,26 @@
 use std::time::Duration;
 
+use async_trait::async_trait;
 use crate::http_client;
 use anyhow::Result;
+use tokio::sync::Mutex as AsyncMutex;
+use tokio::time::Instant;
+
+/// 12306 的保守请求下限：进程内所有真实出站请求共享。
+const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
+
+static LAST_REQUEST_START: AsyncMutex<Option<Instant>> = AsyncMutex::const_new(None);
+
+async fn pace_request() {
+    let mut last_start = LAST_REQUEST_START.lock().await;
+    if let Some(previous) = *last_start {
+        let elapsed = previous.elapsed();
+        if elapsed < MIN_REQUEST_INTERVAL {
+            tokio::time::sleep(MIN_REQUEST_INTERVAL - elapsed).await;
+        }
+    }
+    *last_start = Some(Instant::now());
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -78,19 +97,22 @@ impl HttpResponse {
     }
 }
 
-/// HTTP 细节可注入，离线测试不需要真实服务。
+/// 异步 HTTP 细节可注入，离线测试不需要真实服务。
+#[async_trait]
 pub trait OnlineTransport: Send + Sync {
-    fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String>;
+    async fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String>;
 }
 
 pub struct HttpTransport;
 
+#[async_trait]
 impl OnlineTransport for HttpTransport {
-    fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+    async fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        pace_request().await;
         let client = if request.follow_redirects {
-            http_client::shared()
+            http_client::shared_async()
         } else {
-            http_client::shared_no_redirect()
+            http_client::shared_async_no_redirect()
         };
         let method = match request.method {
             HttpMethod::Get => reqwest::Method::GET,
@@ -103,8 +125,8 @@ impl OnlineTransport for HttpTransport {
             outgoing = outgoing.header(name, value);
         }
         let response = match &request.body {
-            Some(body) => outgoing.body(body.clone()).send(),
-            None => outgoing.send(),
+            Some(body) => outgoing.body(body.clone()).send().await,
+            None => outgoing.send().await,
         };
         let response = response.map_err(transport_message)?;
         let status = response.status().as_u16();
@@ -117,6 +139,7 @@ impl OnlineTransport for HttpTransport {
         }
         let body = response
             .text()
+            .await
             .map_err(|error| format!("读取 12306 响应失败：{error}"))?;
         Ok(HttpResponse {
             status,

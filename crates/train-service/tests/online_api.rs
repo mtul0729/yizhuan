@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use async_trait::async_trait;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -82,8 +83,9 @@ impl FakeRunner {
     }
 }
 
+#[async_trait]
 impl OnlineRunner for FakeRunner {
-    fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
+    async fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
         self.calls.lock().unwrap().push(query.clone());
         let mapped = self.results.lock().unwrap().remove(query);
         mapped
@@ -91,7 +93,7 @@ impl OnlineRunner for FakeRunner {
             .unwrap_or_else(|| panic!("query 结果未配置：{query:?}"))
     }
 
-    fn seat_change(
+    async fn seat_change(
         &self,
         query: &OnlineQuery,
         stops: SeatStops,

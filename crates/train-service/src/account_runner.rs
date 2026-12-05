@@ -1,21 +1,23 @@
 //! 账号执行器：路由只做本机 / 同源校验与响应拼装。
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
 
+use async_trait::async_trait;
 use train_core::ParsedUpcomingTrips;
 use train_host::account::{
     AccountClient, AccountError, AccountOptions, AccountQrPoll, AccountQrStart, AccountStatus,
 };
 use train_host::online::HttpTransport;
+use tokio::sync::Mutex;
 
 /// 可注入的账号入口；测试用它替换真实 12306 访问。
+#[async_trait]
 pub trait AccountRunner: Send + Sync {
-    fn status(&self) -> AccountStatus;
-    fn start_qr(&self) -> Result<AccountQrStart, String>;
-    fn poll_qr(&self, id: &str) -> Result<AccountQrPoll, String>;
-    fn logout(&self);
-    fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError>;
+    async fn status(&self) -> AccountStatus;
+    async fn start_qr(&self) -> Result<AccountQrStart, String>;
+    async fn poll_qr(&self, id: &str) -> Result<AccountQrPoll, String>;
+    async fn logout(&self);
+    async fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError>;
 }
 
 pub struct LocalAccountRunner {
@@ -31,31 +33,27 @@ impl LocalAccountRunner {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, AccountClient<HttpTransport>> {
-        self.client
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
 }
 
+#[async_trait]
 impl AccountRunner for LocalAccountRunner {
-    fn status(&self) -> AccountStatus {
-        self.lock().status()
+    async fn status(&self) -> AccountStatus {
+        self.client.lock().await.status()
     }
 
-    fn start_qr(&self) -> Result<AccountQrStart, String> {
-        self.lock().start_qr()
+    async fn start_qr(&self) -> Result<AccountQrStart, String> {
+        self.client.lock().await.start_qr().await
     }
 
-    fn poll_qr(&self, id: &str) -> Result<AccountQrPoll, String> {
-        self.lock().poll_qr(id)
+    async fn poll_qr(&self, id: &str) -> Result<AccountQrPoll, String> {
+        self.client.lock().await.poll_qr(id).await
     }
 
-    fn logout(&self) {
-        self.lock().logout();
+    async fn logout(&self) {
+        self.client.lock().await.logout();
     }
 
-    fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError> {
-        self.lock().upcoming_trips()
+    async fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError> {
+        self.client.lock().await.upcoming_trips().await
     }
 }

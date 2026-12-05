@@ -188,9 +188,11 @@ impl<T: OnlineTransport> AccountClient<T> {
         self.clear_account();
     }
 
-    pub fn start_qr(&mut self) -> Result<AccountQrStart, String> {
+    pub async fn start_qr(&mut self) -> Result<AccountQrStart, String> {
         self.prune_pending();
-        let payload = self.post(CREATE_QR, &[("appid", "otn")], LOGIN_PAGE, None, false)?;
+        let payload = self
+            .post(CREATE_QR, &[("appid", "otn")], LOGIN_PAGE, None, false)
+            .await?;
         let code = number_code(&payload, "result_code");
         if !code.is_empty() && code != "0" {
             return Err(non_empty_or(message_of(&payload), "12306 生成二维码失败"));
@@ -220,7 +222,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         })
     }
 
-    pub fn poll_qr(&mut self, id: &str) -> Result<AccountQrPoll, String> {
+    pub async fn poll_qr(&mut self, id: &str) -> Result<AccountQrPoll, String> {
         let Some(position) = self.pending.iter().position(|(key, _)| key == id) else {
             return Ok(AccountQrPoll {
                 status: AccountQrStatus::Expired,
@@ -237,13 +239,15 @@ impl<T: OnlineTransport> AccountClient<T> {
             });
         }
         let uuid = self.pending[position].1.uuid.clone();
-        let payload = self.post(
-            CHECK_QR,
-            &[("uuid", uuid.as_str()), ("appid", "otn")],
-            LOGIN_PAGE,
-            None,
-            false,
-        )?;
+        let payload = self
+            .post(
+                CHECK_QR,
+                &[("uuid", uuid.as_str()), ("appid", "otn")],
+                LOGIN_PAGE,
+                None,
+                false,
+            )
+            .await?;
         let code = number_code(&payload, "result_code");
         match code.as_str() {
             "0" => Ok(AccountQrPoll {
@@ -266,7 +270,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             }
             "2" => {
                 self.pending.remove(position);
-                match self.exchange_ticket() {
+                match self.exchange_ticket().await {
                     Ok(account) => Ok(AccountQrPoll {
                         status: AccountQrStatus::Confirmed,
                         message: "登录成功".to_string(),
@@ -290,9 +294,10 @@ impl<T: OnlineTransport> AccountClient<T> {
         }
     }
 
-    pub fn upcoming_trips(&mut self) -> Result<ParsedUpcomingTrips, AccountError> {
-        self.ensure_logged_in()?;
+    pub async fn upcoming_trips(&mut self) -> Result<ParsedUpcomingTrips, AccountError> {
+        self.ensure_logged_in().await?;
         self.post(QUERY_NO_COMPLETE, &[], ORDER_REFERER, None, true)
+            .await
             .map_err(AccountError::Failed)?;
         let start = self.beijing_date(0);
         let end = self.beijing_date(30);
@@ -309,17 +314,18 @@ impl<T: OnlineTransport> AccountClient<T> {
                 None,
                 true,
             )
+            .await
             .map_err(AccountError::Failed)?;
         Ok(parse_upcoming_orders(&Value::Object(payload)))
     }
 
-    fn ensure_logged_in(&mut self) -> Result<(), AccountError> {
+    async fn ensure_logged_in(&mut self) -> Result<(), AccountError> {
         self.status();
         if !self.logged_in {
             return Err(AccountError::LoginRequired("请先登录 12306".to_string()));
         }
         if self.needs_resume {
-            let _ = self.exchange_ticket();
+            let _ = self.exchange_ticket().await;
         }
         if !self.logged_in {
             return Err(AccountError::LoginRequired(
@@ -328,6 +334,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         }
         let payload = self
             .post(CHECK_USER, &[], ORDER_REFERER, None, false)
+            .await
             .map_err(|error| AccountError::Failed(format!("12306 登录状态核验失败：{error}")))?;
         let data = object_of(payload.get("data"));
         if data.get("flag").is_some_and(|value| {
@@ -344,18 +351,18 @@ impl<T: OnlineTransport> AccountClient<T> {
         Ok(())
     }
 
-    fn exchange_ticket(&mut self) -> Result<AccountStatus, String> {
+    async fn exchange_ticket(&mut self) -> Result<AccountStatus, String> {
         let generation = self.generation;
         let timeout = Some(Duration::from_millis(self.options.timeout_ms.max(20_000)));
         let mut last_error = String::new();
         for attempt in 0..2 {
-            let result = self.exchange_ticket_once(generation, timeout);
+            let result = self.exchange_ticket_once(generation, timeout).await;
             match result {
                 Ok(status) => return Ok(status),
                 Err(error) => {
                     last_error = error;
                     if attempt == 0 {
-                        std::thread::sleep(Duration::from_millis(400));
+                    tokio::time::sleep(Duration::from_millis(400)).await;
                     }
                 }
             }
@@ -363,12 +370,14 @@ impl<T: OnlineTransport> AccountClient<T> {
         Err(last_error)
     }
 
-    fn exchange_ticket_once(
+    async fn exchange_ticket_once(
         &mut self,
         generation: u64,
         timeout: Option<Duration>,
     ) -> Result<AccountStatus, String> {
-        let first = self.post(UAMTK, &[("appid", "otn")], LOGIN_PAGE, timeout, false)?;
+        let first = self
+            .post(UAMTK, &[("appid", "otn")], LOGIN_PAGE, timeout, false)
+            .await?;
         let ticket = ["newapptk", "apptk", "tk"]
             .iter()
             .find_map(|key| first_string(&first, &[*key]))
@@ -382,7 +391,8 @@ impl<T: OnlineTransport> AccountClient<T> {
             "https://kyfw.12306.cn/otn/passport?redirect=/otn/login/userLogin",
             timeout,
             false,
-        )?;
+        )
+        .await?;
         let code = number_code(&second, "result_code");
         if !code.is_empty() && code != "0" {
             return Err(non_empty_or(message_of(&second), "12306 登录票据无效"));
@@ -402,7 +412,7 @@ impl<T: OnlineTransport> AccountClient<T> {
         Ok(self.status())
     }
 
-    fn post(
+    async fn post(
         &mut self,
         url: &str,
         form: &[(&str, &str)],
@@ -437,7 +447,7 @@ impl<T: OnlineTransport> AccountClient<T> {
             timeout: timeout.unwrap_or_else(|| self.timeout()),
             follow_redirects: true,
         };
-        let response = self.transport.request(&request)?;
+        let response = self.transport.request(&request).await?;
         self.absorb_cookies(&response);
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 接口返回 HTTP {}", response.status));

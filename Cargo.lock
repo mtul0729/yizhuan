@@ -2187,6 +2187,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "tokio",
  "train-core",
  "train-host",
 ]
@@ -2220,6 +2221,7 @@ name = "train-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "form_urlencoded",
  "hex",
  "jiff",
@@ -2229,6 +2231,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "train-core",
  "zip",
 ]
@@ -2238,6 +2241,7 @@ name = "train-service"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "form_urlencoded",
  "http-body-util",

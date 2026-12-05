@@ -16,6 +16,7 @@ edition = "2024"
 
 [workspace.dependencies]
 anyhow = "1"
+async-trait = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }

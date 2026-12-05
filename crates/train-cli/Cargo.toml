@@ -14,6 +14,7 @@ ctrlc = "3"
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 train-core = { path = "../train-core" }
 train-host = { path = "../train-host" }
 

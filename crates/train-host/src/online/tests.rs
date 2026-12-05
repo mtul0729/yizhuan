@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use train_core::{OnlineQuery, OnlineSeatStop};
 
 const STATION_FIXTURE: &str =
@@ -24,8 +25,9 @@ struct MockTransport {
     handler: Handler,
 }
 
+#[async_trait]
 impl OnlineTransport for MockTransport {
-    fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+    async fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
         self.calls.lock().unwrap().push(request.clone());
         (self.handler)(request)
     }
@@ -59,7 +61,6 @@ fn now() -> i64 {
 
 fn options() -> ClientOptions {
     ClientOptions {
-        min_interval_ms: 0,
         now: Arc::new(now),
         ..ClientOptions::default()
     }
@@ -155,10 +156,10 @@ fn stops(list: &[(&str, i32)]) -> Vec<OnlineSeatStop> {
         .collect()
 }
 
-#[test]
-fn queries_availability_with_session_prices_and_punctuality() {
+#[tokio::test]
+async fn queries_availability_with_session_prices_and_punctuality() {
     let (client, calls) = mock_client(fixture_handler);
-    let result = client.query(&query("2026-12-05"));
+    let result = client.query(&query("2026-12-05")).await;
 
     assert_eq!(result.fetched_at, "2023-11-14T22:13:20.000Z");
     assert_eq!(result.availability.status, "ok");
@@ -212,15 +213,40 @@ fn queries_availability_with_session_prices_and_punctuality() {
     );
 }
 
-#[test]
-fn price_failure_only_adds_warning() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_cold_queries_share_station_table_and_session_init() {
+    let (client, calls) = mock_client(|request| {
+        if request.url.contains("station_name.js") {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        fixture_handler(request)
+    });
+    let client = Arc::new(client);
+    let first = client.clone();
+    let second = client.clone();
+    let (first, second) = tokio::join!(
+        tokio::spawn(async move { first.query(&query("2026-12-05")).await }),
+        tokio::spawn(async move { second.query(&query("2026-12-05")).await }),
+    );
+    let first = first.unwrap();
+    let second = second.unwrap();
+
+    assert_eq!(first.availability.status, "ok");
+    assert_eq!(second.availability.status, "ok");
+    let calls = calls.lock().unwrap();
+    assert_eq!(count_requests(&calls, "station_name.js"), 1);
+    assert_eq!(count_requests(&calls, "leftTicket/init"), 1);
+}
+
+#[tokio::test]
+async fn price_failure_only_adds_warning() {
     let (client, _) = mock_client(|request| {
         if request.url.contains("queryTicketPrice") {
             return Ok(response(500, "upstream error"));
         }
         fixture_handler(request)
     });
-    let result = client.query(&query("2026-12-05"));
+    let result = client.query(&query("2026-12-05")).await;
 
     assert_eq!(result.availability.status, "ok");
     assert_eq!(result.punctuality.status, "ok");
@@ -238,15 +264,15 @@ fn price_failure_only_adds_warning() {
     assert_eq!(second.discount, Some(6.3));
 }
 
-#[test]
-fn missing_train_is_not_found_but_punctuality_still_runs() {
+#[tokio::test]
+async fn missing_train_is_not_found_but_punctuality_still_runs() {
     let (client, calls) = mock_client(|request| {
         if request.url.contains("leftTicket/query") {
             return Ok(response(200, r#"{"data":{"result":[]}}"#));
         }
         fixture_handler(request)
     });
-    let result = client.query(&query("2026-12-05"));
+    let result = client.query(&query("2026-12-05")).await;
 
     assert_eq!(result.availability.status, "unavailable");
     assert_eq!(result.availability.reason.as_deref(), Some("notFound"));
@@ -261,15 +287,15 @@ fn missing_train_is_not_found_but_punctuality_still_runs() {
     );
 }
 
-#[test]
-fn upstream_failure_degrades_availability_only() {
+#[tokio::test]
+async fn upstream_failure_degrades_availability_only() {
     let (client, _) = mock_client(|request| {
         if request.url.contains("station_name.js") {
             return Ok(response(404, "not found"));
         }
         fixture_handler(request)
     });
-    let result = client.query(&query("2026-12-05"));
+    let result = client.query(&query("2026-12-05")).await;
 
     assert_eq!(result.availability.status, "unavailable");
     assert_eq!(result.availability.reason.as_deref(), Some("error"));
@@ -280,8 +306,8 @@ fn upstream_failure_degrades_availability_only() {
     assert_eq!(result.punctuality.status, "ok");
 }
 
-#[test]
-fn follows_http_redirect_and_retries_once() {
+#[tokio::test]
+async fn follows_http_redirect_and_retries_once() {
     let redirects = Arc::new(AtomicUsize::new(0));
     let redirects_for_handler = redirects.clone();
     let (client, calls) = mock_client(move |request| {
@@ -298,7 +324,7 @@ fn follows_http_redirect_and_retries_once() {
         }
         fixture_handler(request)
     });
-    let result = client.query(&query("2026-12-05"));
+    let result = client.query(&query("2026-12-05")).await;
 
     assert_eq!(redirects.load(Ordering::SeqCst), 1);
     assert_eq!(result.availability.status, "ok");
@@ -312,8 +338,8 @@ fn follows_http_redirect_and_retries_once() {
     );
 }
 
-#[test]
-fn follows_c_url_and_retries_once() {
+#[tokio::test]
+async fn follows_c_url_and_retries_once() {
     let redirects = Arc::new(AtomicUsize::new(0));
     let redirects_for_handler = redirects.clone();
     let (client, _) = mock_client(move |request| {
@@ -329,7 +355,7 @@ fn follows_c_url_and_retries_once() {
         }
         fixture_handler(request)
     });
-    let result = client.query(&query("2026-12-05"));
+    let result = client.query(&query("2026-12-05")).await;
 
     assert_eq!(redirects.load(Ordering::SeqCst), 1);
     assert_eq!(result.availability.status, "ok");
@@ -339,35 +365,39 @@ fn follows_c_url_and_retries_once() {
     );
 }
 
-#[test]
-fn persisted_cache_avoids_upstream_requests() {
+#[tokio::test]
+async fn persisted_cache_avoids_upstream_requests() {
     let cache = MemoryCache::default();
     let (client, calls) = mock_client(fixture_handler);
     let first = client
         .with_cache(Box::new(cache.clone()))
-        .query(&query("2026-12-05"));
+        .query(&query("2026-12-05"))
+        .await;
     assert!(!calls.lock().unwrap().is_empty());
 
     let (offline, offline_calls) = mock_client(|_| Err("命中持久缓存时不应请求上游".to_string()));
     let second = offline
         .with_cache(Box::new(cache))
-        .query(&query("2026-12-05"));
+        .query(&query("2026-12-05"))
+        .await;
     assert_eq!(first, second);
     assert!(offline_calls.lock().unwrap().is_empty());
 }
 
-#[test]
-fn seat_change_returns_at_most_two_options() {
+#[tokio::test]
+async fn seat_change_returns_at_most_two_options() {
     let (client, calls) = mock_client(fixture_handler);
-    let result = client.seat_change(
-        &query("2026-12-05"),
-        SeatStops::Loaded(stops(&[
-            ("北京南", 0),
-            ("郑州", 0),
-            ("上海", 0),
-            ("上海虹桥", 0),
-        ])),
-    );
+    let result = client
+        .seat_change(
+            &query("2026-12-05"),
+            SeatStops::Loaded(stops(&[
+                ("北京南", 0),
+                ("郑州", 0),
+                ("上海", 0),
+                ("上海虹桥", 0),
+            ])),
+        )
+        .await;
 
     assert_eq!(result.status, "ok");
     assert_eq!(result.options.len(), 2);
@@ -380,13 +410,15 @@ fn seat_change_returns_at_most_two_options() {
     assert_eq!(count_requests(&calls, "zwdch/query"), 0);
 }
 
-#[test]
-fn seat_change_uses_next_day_for_cross_midnight_stops() {
+#[tokio::test]
+async fn seat_change_uses_next_day_for_cross_midnight_stops() {
     let (client, calls) = mock_client(fixture_handler);
-    let result = client.seat_change(
-        &query("2026-12-05"),
-        SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 1), ("上海虹桥", 2)])),
-    );
+    let result = client
+        .seat_change(
+            &query("2026-12-05"),
+            SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 1), ("上海虹桥", 2)])),
+        )
+        .await;
 
     assert_eq!(result.status, "ok");
     assert_eq!(result.options.len(), 1);
@@ -399,8 +431,8 @@ fn seat_change_uses_next_day_for_cross_midnight_stops() {
     );
 }
 
-#[test]
-fn seat_change_reports_no_seats_without_upstream_failure() {
+#[tokio::test]
+async fn seat_change_reports_no_seats_without_upstream_failure() {
     let no_seats = ticket_payload_without_available_seats();
     let (client, _) = mock_client(move |request| {
         if request.url.contains("leftTicket/query") {
@@ -408,10 +440,12 @@ fn seat_change_reports_no_seats_without_upstream_failure() {
         }
         fixture_handler(request)
     });
-    let result = client.seat_change(
-        &query("2026-12-05"),
-        SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 0), ("上海虹桥", 0)])),
-    );
+    let result = client
+        .seat_change(
+            &query("2026-12-05"),
+            SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 0), ("上海虹桥", 0)])),
+        )
+        .await;
 
     assert_eq!(result.status, "ok");
     assert_eq!(
@@ -421,18 +455,20 @@ fn seat_change_reports_no_seats_without_upstream_failure() {
     assert!(result.options.is_empty());
 }
 
-#[test]
-fn seat_change_marks_all_failed_queries_unavailable() {
+#[tokio::test]
+async fn seat_change_marks_all_failed_queries_unavailable() {
     let (client, calls) = mock_client(|request| {
         if request.url.contains("leftTicket/query") {
             return Ok(response(404, "not found"));
         }
         fixture_handler(request)
     });
-    let result = client.seat_change(
-        &query("2026-12-05"),
-        SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 0), ("上海虹桥", 0)])),
-    );
+    let result = client
+        .seat_change(
+            &query("2026-12-05"),
+            SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 0), ("上海虹桥", 0)])),
+        )
+        .await;
 
     assert_eq!(result.status, "unavailable");
     assert_eq!(
@@ -445,13 +481,15 @@ fn seat_change_marks_all_failed_queries_unavailable() {
     );
 }
 
-#[test]
-fn seat_change_reports_missing_or_unusable_stops() {
+#[tokio::test]
+async fn seat_change_reports_missing_or_unusable_stops() {
     let (direct_client, direct_calls) = mock_client(fixture_handler);
-    let direct = direct_client.seat_change(
-        &query("2026-12-05"),
-        SeatStops::Loaded(stops(&[("北京南", 0), ("上海虹桥", 0)])),
-    );
+    let direct = direct_client
+        .seat_change(
+            &query("2026-12-05"),
+            SeatStops::Loaded(stops(&[("北京南", 0), ("上海虹桥", 0)])),
+        )
+        .await;
     assert_eq!(direct.status, "unavailable");
     assert_eq!(
         direct.message.as_deref(),
@@ -459,20 +497,24 @@ fn seat_change_reports_missing_or_unusable_stops() {
     );
 
     let (missing_client, missing_calls) = mock_client(fixture_handler);
-    let missing = missing_client.seat_change(
-        &query("2026-12-06"),
-        SeatStops::Loaded(stops(&[("北京南", 0)])),
-    );
+    let missing = missing_client
+        .seat_change(
+            &query("2026-12-06"),
+            SeatStops::Loaded(stops(&[("北京南", 0)])),
+        )
+        .await;
     assert_eq!(
         missing.message.as_deref(),
         Some("时刻表里没有这趟车的停站数据")
     );
 
     let (failed_client, failed_calls) = mock_client(fixture_handler);
-    let failed = failed_client.seat_change(
-        &query("2026-12-07"),
-        SeatStops::Failed("读取失败".to_string()),
-    );
+    let failed = failed_client
+        .seat_change(
+            &query("2026-12-07"),
+            SeatStops::Failed("读取失败".to_string()),
+        )
+        .await;
     assert_eq!(failed.message.as_deref(), Some("读取停站失败：读取失败"));
     assert!(direct_calls.lock().unwrap().is_empty());
     assert!(missing_calls.lock().unwrap().is_empty());

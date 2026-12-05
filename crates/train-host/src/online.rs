@@ -1,10 +1,11 @@
 //! 12306 在线增强外壳：网络、Cookie 与缓存留在 CLI，解析与展示复用核心。
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::Result;
+use tokio::sync::Mutex as AsyncMutex;
 use train_core::{
     OnlineAvailability, OnlineEnhancementResult, OnlinePunctuality, OnlineQuery, OnlineSeatStop,
     SeatChangeOption, SeatChangeResult, SeatChangeSegment, SeatDiscount, TicketPrice, TicketSeat,
@@ -45,7 +46,6 @@ pub struct ClientOptions {
     pub cache_ttl_ms: i64,
     pub persist_ttl_ms: i64,
     pub price_ttl_ms: i64,
-    pub min_interval_ms: i64,
     pub now: std::sync::Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -56,7 +56,6 @@ impl Default for ClientOptions {
             cache_ttl_ms: 60_000,
             persist_ttl_ms: 5 * 60_000,
             price_ttl_ms: 6 * 60 * 60_000,
-            min_interval_ms: 500,
             now: std::sync::Arc::new(|| jiff::Timestamp::now().as_millisecond()),
         }
     }
@@ -117,13 +116,14 @@ struct CacheEntry<T> {
 pub struct OnlineClient<T: OnlineTransport> {
     transport: T,
     options: ClientOptions,
-    cache: Option<Box<dyn OnlineCache>>,
-    stations: RefCell<Option<CacheEntry<HashMap<String, String>>>>,
-    session: RefCell<Option<TicketSession>>,
-    query_cache: RefCell<HashMap<String, CacheEntry<OnlineEnhancementResult>>>,
-    seat_cache: RefCell<HashMap<String, CacheEntry<SeatChangeResult>>>,
-    price_cache: RefCell<HashMap<String, CacheEntry<Vec<TicketPrice>>>>,
-    last_start: Cell<i64>,
+    cache: Mutex<Option<Box<dyn OnlineCache>>>,
+    stations: Mutex<Option<CacheEntry<HashMap<String, String>>>>,
+    session: Mutex<Option<TicketSession>>,
+    query_cache: Mutex<HashMap<String, CacheEntry<OnlineEnhancementResult>>>,
+    seat_cache: Mutex<HashMap<String, CacheEntry<SeatChangeResult>>>,
+    price_cache: Mutex<HashMap<String, CacheEntry<Vec<TicketPrice>>>>,
+    station_init: AsyncMutex<()>,
+    session_init: AsyncMutex<()>,
 }
 
 impl<T: OnlineTransport> OnlineClient<T> {
@@ -131,18 +131,19 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Self {
             transport,
             options,
-            cache: None,
-            stations: RefCell::new(None),
-            session: RefCell::new(None),
-            query_cache: RefCell::new(HashMap::new()),
-            seat_cache: RefCell::new(HashMap::new()),
-            price_cache: RefCell::new(HashMap::new()),
-            last_start: Cell::new(0),
+            cache: Mutex::new(None),
+            stations: Mutex::new(None),
+            session: Mutex::new(None),
+            query_cache: Mutex::new(HashMap::new()),
+            seat_cache: Mutex::new(HashMap::new()),
+            price_cache: Mutex::new(HashMap::new()),
+            station_init: AsyncMutex::new(()),
+            session_init: AsyncMutex::new(()),
         }
     }
 
-    pub fn with_cache(mut self, cache: Box<dyn OnlineCache>) -> Self {
-        self.cache = Some(cache);
+    pub fn with_cache(self, cache: Box<dyn OnlineCache>) -> Self {
+        *lock(&self.cache) = Some(cache);
         self
     }
 
@@ -150,19 +151,11 @@ impl<T: OnlineTransport> OnlineClient<T> {
         (self.options.now)()
     }
 
-    fn throttle(&self) {
-        let wait = self.last_start.get() + self.options.min_interval_ms - self.now();
-        if wait > 0 {
-            std::thread::sleep(Duration::from_millis(wait as u64));
-        }
-        self.last_start.set(self.now());
+    async fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.transport.request(request).await
     }
 
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        self.transport.request(request)
-    }
-
-    fn get_with_retry(
+    async fn get_with_retry(
         &self,
         url: &str,
         headers: &[(&str, &str)],
@@ -174,15 +167,15 @@ impl<T: OnlineTransport> OnlineClient<T> {
             for (name, value) in headers {
                 request = request.header(name, value);
             }
-            match self.send(&request) {
+            match self.send(&request).await {
                 Ok(response) if response.status >= 500 && attempt == 0 => {
                     last_error = format!("12306 接口返回 HTTP {}", response.status);
-                    std::thread::sleep(Duration::from_millis(250));
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 }
                 Ok(response) => return Ok(response),
                 Err(error) if attempt == 0 => {
                     last_error = error;
-                    std::thread::sleep(Duration::from_millis(250));
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 }
                 Err(error) => return Err(error),
             }
@@ -190,14 +183,31 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Err(last_error)
     }
 
-    fn station_table(&self) -> Result<HashMap<String, String>, String> {
-        if let Some(entry) = self.stations.borrow().as_ref()
-            && entry.expires_at > self.now()
-        {
-            return Ok(entry.value.clone());
+    async fn station_table(&self) -> Result<HashMap<String, String>, String> {
+        let cached = {
+            let stations = lock(&self.stations);
+            stations
+                .as_ref()
+                .filter(|entry| entry.expires_at > self.now())
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(table) = cached {
+            return Ok(table);
+        }
+        let _init = self.station_init.lock().await;
+        let cached = {
+            let stations = lock(&self.stations);
+            stations
+                .as_ref()
+                .filter(|entry| entry.expires_at > self.now())
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(table) = cached {
+            return Ok(table);
         }
         let response =
-            self.get_with_retry(STATION_NAMES, &[("accept", "*/*")], self.options.timeout())?;
+            self.get_with_retry(STATION_NAMES, &[("accept", "*/*")], self.options.timeout())
+                .await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 站名表返回 HTTP {}", response.status));
         }
@@ -205,26 +215,42 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if table.is_empty() {
             return Err("12306 站名表格式无法识别".to_string());
         }
-        *self.stations.borrow_mut() = Some(CacheEntry {
+        *lock(&self.stations) = Some(CacheEntry {
             expires_at: self.now() + STATION_CACHE_TTL_MS,
             value: table.clone(),
         });
         Ok(table)
     }
 
-    fn station_code(&self, name: &str) -> Result<String, String> {
-        let table = self.station_table()?;
+    async fn station_code(&self, name: &str) -> Result<String, String> {
+        let table = self.station_table().await?;
         let trimmed = name.trim();
         find_station_code(&table, trimmed)
             .map(str::to_string)
             .ok_or_else(|| format!("12306 站名表里没有「{trimmed}」"))
     }
 
-    fn session(&self) -> Result<TicketSession, String> {
-        if let Some(session) = self.session.borrow().as_ref()
-            && session.expires_at > self.now()
-        {
-            return Ok(session.clone());
+    async fn session(&self) -> Result<TicketSession, String> {
+        let cached = {
+            let session = lock(&self.session);
+            session
+                .as_ref()
+                .filter(|session| session.expires_at > self.now())
+                .cloned()
+        };
+        if let Some(session) = cached {
+            return Ok(session);
+        }
+        let _init = self.session_init.lock().await;
+        let cached = {
+            let session = lock(&self.session);
+            session
+                .as_ref()
+                .filter(|session| session.expires_at > self.now())
+                .cloned()
+        };
+        if let Some(session) = cached {
+            return Ok(session);
         }
         let response = self.get_with_retry(
             LEFT_TICKET_INIT,
@@ -233,7 +259,8 @@ impl<T: OnlineTransport> OnlineClient<T> {
                 ("user-agent", ONLINE_USER_AGENT),
             ],
             self.options.timeout(),
-        )?;
+        )
+        .await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 余票会话初始化返回 HTTP {}", response.status));
         }
@@ -243,17 +270,18 @@ impl<T: OnlineTransport> OnlineClient<T> {
             path: normalize_left_ticket_path(declared_path.as_deref().unwrap_or("")),
             expires_at: self.now() + SESSION_TTL_MS,
         };
-        *self.session.borrow_mut() = Some(session.clone());
+        *lock(&self.session) = Some(session.clone());
         Ok(session)
     }
 
-    fn lookup(&self, query: &OnlineQuery) -> Result<Option<TicketLookup>, String> {
-        let from_code = self.station_code(&query.from)?;
-        let to_code = self.station_code(&query.to)?;
-        let mut session = self.session()?;
-        let (payload, warnings) =
-            self.fetch_left_ticket_payload(&mut session, &query.date, &from_code, &to_code, true)?;
-        *self.session.borrow_mut() = Some(session);
+    async fn lookup(&self, query: &OnlineQuery) -> Result<Option<TicketLookup>, String> {
+        let from_code = self.station_code(&query.from).await?;
+        let to_code = self.station_code(&query.to).await?;
+        let mut session = self.session().await?;
+        let (payload, warnings) = self
+            .fetch_left_ticket_payload(&mut session, &query.date, &from_code, &to_code, true)
+            .await?;
+        *lock(&self.session) = Some(session);
         let Some(parsed) = parse_ticket_payload(&payload, &query.train)? else {
             return Ok(None);
         };
@@ -270,7 +298,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn fetch_left_ticket_payload(
+    async fn fetch_left_ticket_payload(
         &self,
         session: &mut TicketSession,
         date: &str,
@@ -295,7 +323,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if !session.cookie.is_empty() {
             request = request.header("cookie", &session.cookie);
         }
-        let response = self.send(&request)?;
+        let response = self.send(&request).await?;
         if (300..400).contains(&response.status) {
             let next = normalize_left_ticket_path(
                 response
@@ -306,8 +334,14 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             if allow_redirect && next != session.path {
                 session.path = next.clone();
-                let (payload, warnings) =
-                    self.fetch_left_ticket_payload(session, date, from_code, to_code, false)?;
+                let (payload, warnings) = Box::pin(self.fetch_left_ticket_payload(
+                    session,
+                    date,
+                    from_code,
+                    to_code,
+                    false,
+                ))
+                .await?;
                 return Ok((
                     payload,
                     prepend_warning(format!("12306 余票接口已切换到 {next}"), warnings),
@@ -329,8 +363,14 @@ impl<T: OnlineTransport> OnlineClient<T> {
             let next = normalize_left_ticket_path(next_url);
             if next != session.path {
                 session.path = next.clone();
-                let (payload, warnings) =
-                    self.fetch_left_ticket_payload(session, date, from_code, to_code, false)?;
+                let (payload, warnings) = Box::pin(self.fetch_left_ticket_payload(
+                    session,
+                    date,
+                    from_code,
+                    to_code,
+                    false,
+                ))
+                .await?;
                 return Ok((
                     payload,
                     prepend_warning(format!("12306 余票接口已切换到 {next}"), warnings),
@@ -340,7 +380,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Ok((payload, Vec::new()))
     }
 
-    fn price(&self, input: &TicketPriceInput) -> Result<Vec<TicketPrice>, String> {
+    async fn price(&self, input: &TicketPriceInput) -> Result<Vec<TicketPrice>, String> {
         if input.train_no.is_empty()
             || input.from_station_no.is_empty()
             || input.to_station_no.is_empty()
@@ -349,15 +389,20 @@ impl<T: OnlineTransport> OnlineClient<T> {
             return Err("余票行缺少车次内部编号、站序或席别编码".to_string());
         }
         let key = price_cache_key(input);
-        if let Some(entry) = self.price_cache.borrow().get(&key)
-            && entry.expires_at > self.now()
-        {
-            return Ok(entry.value.clone());
+        let cached = {
+            let price_cache = lock(&self.price_cache);
+            price_cache
+                .get(&key)
+                .filter(|entry| entry.expires_at > self.now())
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(prices) = cached {
+            return Ok(prices);
         }
         if let Some(value) = self.cache_get("online-price", &key)
             && let Ok(prices) = serde_json::from_str::<Vec<TicketPrice>>(&value)
         {
-            self.price_cache.borrow_mut().insert(
+            lock(&self.price_cache).insert(
                 key.clone(),
                 CacheEntry {
                     expires_at: self.now() + self.options.price_ttl_ms,
@@ -383,14 +428,14 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if !input.cookie.is_empty() {
             request = request.header("cookie", &input.cookie);
         }
-        let response = self.send(&request)?;
+        let response = self.send(&request).await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 票价接口返回 HTTP {}", response.status));
         }
         let payload: serde_json::Value = serde_json::from_str(&response.body)
             .map_err(|_| "12306 票价接口返回了非 JSON 数据".to_string())?;
         let prices = parse_ticket_price_payload(&payload)?;
-        self.price_cache.borrow_mut().insert(
+        lock(&self.price_cache).insert(
             key.clone(),
             CacheEntry {
                 expires_at: self.now() + self.options.price_ttl_ms,
@@ -403,14 +448,14 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Ok(prices)
     }
 
-    fn punctuality(&self, query: &OnlineQuery) -> OnlinePunctuality {
-        match self.query_punctuality(query) {
+    async fn punctuality(&self, query: &OnlineQuery) -> OnlinePunctuality {
+        match self.query_punctuality(query).await {
             Ok(punctuality) => punctuality,
             Err(message) => unavailable_punctuality(&safe_message(&message)),
         }
     }
 
-    fn query_punctuality(&self, query: &OnlineQuery) -> Result<OnlinePunctuality, String> {
+    async fn query_punctuality(&self, query: &OnlineQuery) -> Result<OnlinePunctuality, String> {
         let station = query.from.trim();
         let body = format!(
             "cxlx=1&cz={}&cc={}&czEn={}&randCode=",
@@ -431,7 +476,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
             )
             .header("user-agent", ONLINE_USER_AGENT)
             .header("x-requested-with", "XMLHttpRequest");
-        let response = self.send(&request)?;
+        let response = self.send(&request).await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 正晚点接口返回 HTTP {}", response.status));
         }
@@ -440,9 +485,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Ok(parse_train_status_payload(&payload))
     }
 
-    fn lookup_availability(&self, query: &OnlineQuery) -> TicketLookupResult {
+    async fn lookup_availability(&self, query: &OnlineQuery) -> TicketLookupResult {
         let mut warnings = Vec::new();
-        let lookup = match self.lookup(query) {
+        let lookup = match self.lookup(query).await {
             Ok(Some(lookup)) => lookup,
             Ok(None) => {
                 return TicketLookupResult {
@@ -463,9 +508,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
         };
         warnings.extend(lookup.warnings);
         let mut items = lookup.items;
-        let cookie = self
-            .session
-            .borrow()
+        let cookie = lock(&self.session)
             .as_ref()
             .map_or_else(String::new, |session| session.cookie.clone());
         match self.price(&TicketPriceInput {
@@ -475,7 +518,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
             to_station_no: lookup.to_station_no,
             seat_types: lookup.seat_types,
             cookie,
-        }) {
+        })
+        .await
+        {
             Ok(prices) => attach_prices(&mut items, &prices),
             Err(error) => warnings.push(format!("票价未查询：{}", safe_message(&error))),
         }
@@ -494,17 +539,22 @@ impl<T: OnlineTransport> OnlineClient<T> {
         }
     }
 
-    pub fn query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
+    pub async fn query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
         let key = online_query_key(query);
-        if let Some(entry) = self.query_cache.borrow().get(&key)
-            && entry.expires_at > self.now()
-        {
-            return entry.value.clone();
+        let cached = {
+            let query_cache = lock(&self.query_cache);
+            query_cache
+                .get(&key)
+                .filter(|entry| entry.expires_at > self.now())
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(result) = cached {
+            return result;
         }
         if let Some(value) = self.cache_get("online-result", &key)
             && let Ok(result) = serde_json::from_str::<OnlineEnhancementResult>(&value)
         {
-            self.query_cache.borrow_mut().insert(
+            lock(&self.query_cache).insert(
                 key.clone(),
                 CacheEntry {
                     expires_at: self.now() + self.options.cache_ttl_ms,
@@ -513,9 +563,8 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             return result;
         }
-        self.throttle();
-        let result = self.run_query(query);
-        self.query_cache.borrow_mut().insert(
+        let result = self.run_query(query).await;
+        lock(&self.query_cache).insert(
             key.clone(),
             CacheEntry {
                 expires_at: self.now() + self.options.cache_ttl_ms,
@@ -530,9 +579,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
         result
     }
 
-    fn run_query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
-        let lookup = self.lookup_availability(query);
-        let punctuality = self.punctuality(query);
+    async fn run_query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
+        let (lookup, punctuality) =
+            tokio::join!(self.lookup_availability(query), self.punctuality(query));
         OnlineEnhancementResult {
             train: query.train.clone(),
             date: query.date.clone(),
@@ -543,17 +592,22 @@ impl<T: OnlineTransport> OnlineClient<T> {
         }
     }
 
-    pub fn seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
+    pub async fn seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
         let key = online_query_key(query);
-        if let Some(entry) = self.seat_cache.borrow().get(&key)
-            && entry.expires_at > self.now()
-        {
-            return entry.value.clone();
+        let cached = {
+            let seat_cache = lock(&self.seat_cache);
+            seat_cache
+                .get(&key)
+                .filter(|entry| entry.expires_at > self.now())
+                .map(|entry| entry.value.clone())
+        };
+        if let Some(result) = cached {
+            return result;
         }
         if let Some(value) = self.cache_get("online-seat-change", &key)
             && let Ok(result) = serde_json::from_str::<SeatChangeResult>(&value)
         {
-            self.seat_cache.borrow_mut().insert(
+            lock(&self.seat_cache).insert(
                 key.clone(),
                 CacheEntry {
                     expires_at: self.now() + self.options.cache_ttl_ms,
@@ -562,9 +616,8 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             return result;
         }
-        self.throttle();
-        let result = self.run_seat_change(query, stops);
-        self.seat_cache.borrow_mut().insert(
+        let result = self.run_seat_change(query, stops).await;
+        lock(&self.seat_cache).insert(
             key.clone(),
             CacheEntry {
                 expires_at: self.now() + self.options.cache_ttl_ms,
@@ -584,7 +637,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
         result
     }
 
-    fn run_seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
+    async fn run_seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
         let base = SeatChangeResult {
             train: query.train.clone(),
             date: query.date.clone(),
@@ -631,23 +684,20 @@ impl<T: OnlineTransport> OnlineClient<T> {
         let mut found = Vec::new();
         let mut queries = 0usize;
         let mut unavailable = 0usize;
-        let mut last_segment_at = 0i64;
         for change in candidates {
             let second_date = add_days_iso(&query.date, change.day_offset - from_day_offset);
             if self.now() - started > SEAT_CHANGE_BUDGET_MS {
                 warnings.push("查询达到时间上限，已提前结束".to_string());
                 break;
             }
-            let first = paced_lookup(
-                self,
-                &mut last_segment_at,
-                OnlineQuery {
+            let first = self
+                .lookup_availability(&OnlineQuery {
                     train: query.train.clone(),
                     date: query.date.clone(),
                     from: query.from.clone(),
                     to: change.station.clone(),
-                },
-            );
+                })
+                .await;
             queries += 1;
             if first.availability.status != "ok" {
                 unavailable += 1;
@@ -657,16 +707,14 @@ impl<T: OnlineTransport> OnlineClient<T> {
             {
                 continue;
             }
-            let second = paced_lookup(
-                self,
-                &mut last_segment_at,
-                OnlineQuery {
+            let second = self
+                .lookup_availability(&OnlineQuery {
                     train: query.train.clone(),
                     date: second_date.clone(),
                     from: change.station.clone(),
                     to: query.to.clone(),
-                },
-            );
+                })
+                .await;
             queries += 1;
             if second.availability.status != "ok" {
                 unavailable += 1;
@@ -744,27 +792,18 @@ impl<T: OnlineTransport> OnlineClient<T> {
     }
 
     fn cache_get(&self, namespace: &str, key: &str) -> Option<String> {
-        self.cache.as_ref()?.get(namespace, key)
+        lock(&self.cache).as_ref()?.get(namespace, key)
     }
 
     fn cache_set(&self, namespace: &str, key: &str, value: &str, ttl_ms: i64) {
-        if let Some(cache) = &self.cache {
+        if let Some(cache) = lock(&self.cache).as_ref() {
             cache.set(namespace, key, value, ttl_ms);
         }
     }
 }
 
-fn paced_lookup<T: OnlineTransport>(
-    client: &OnlineClient<T>,
-    last_segment_at: &mut i64,
-    segment: OnlineQuery,
-) -> TicketLookupResult {
-    let wait = *last_segment_at + client.options.min_interval_ms - client.now();
-    if wait > 0 {
-        std::thread::sleep(Duration::from_millis(wait as u64));
-    }
-    *last_segment_at = client.now();
-    client.lookup_availability(&segment)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

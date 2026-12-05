@@ -61,7 +61,7 @@ pub(crate) async fn status(ctx: &Ctx<'_>, method: &Method) -> Response {
     if let Some(response) = require_method(method, Method::GET) {
         return response;
     }
-    http::ok(&ctx.state.account.status())
+    http::ok(&ctx.state.account.status().await)
 }
 
 pub(crate) async fn trips(ctx: &Ctx<'_>, method: &Method) -> Response {
@@ -71,16 +71,14 @@ pub(crate) async fn trips(ctx: &Ctx<'_>, method: &Method) -> Response {
     if let Some(response) = require_method(method, Method::GET) {
         return response;
     }
-    if !ctx.state.account.status().logged_in {
+    if !ctx.state.account.status().await.logged_in {
         return http::ok(&baseline(Some("尚未登录 12306".to_string())));
     }
 
     let account = ctx.state.account.clone();
     let online = ctx.state.online.clone();
-    let result =
-        tokio::task::spawn_blocking(move || analyze_trips(account.as_ref(), online.as_ref())).await;
-    match result {
-        Ok(Ok(risk)) => {
+    match analyze_trips(account.as_ref(), online.as_ref()).await {
+        Ok(risk) => {
             let message = if risk.trips.is_empty() {
                 Some("没有查到未出行行程".to_string())
             } else {
@@ -98,13 +96,9 @@ pub(crate) async fn trips(ctx: &Ctx<'_>, method: &Method) -> Response {
                 coverage: Some(risk.coverage),
             })
         }
-        Ok(Err(AccountError::LoginRequired(message))) => http::ok(&baseline(Some(message))),
-        Ok(Err(AccountError::Failed(message))) => {
+        Err(AccountError::LoginRequired(message)) => http::ok(&baseline(Some(message))),
+        Err(AccountError::Failed(message)) => {
             eprintln!("yizhuan account trips: {message}");
-            http::ok(&error_baseline())
-        }
-        Err(error) => {
-            eprintln!("yizhuan account trips: {error}");
             http::ok(&error_baseline())
         }
     }
@@ -121,17 +115,10 @@ pub(crate) async fn qr(ctx: &Ctx<'_>, method: &Method) -> Response {
         return http::json(StatusCode::FORBIDDEN, &json!({ "error": "只接受同源请求" }));
     }
     let runner = ctx.state.account.clone();
-    match tokio::task::spawn_blocking(move || runner.start_qr()).await {
-        Ok(Ok(payload)) => http::ok(&payload),
-        Ok(Err(message)) => {
+    match runner.start_qr().await {
+        Ok(payload) => http::ok(&payload),
+        Err(message) => {
             eprintln!("yizhuan account qr: {message}");
-            http::json(
-                StatusCode::BAD_GATEWAY,
-                &json!({ "error": "12306 登录暂时不可用" }),
-            )
-        }
-        Err(error) => {
-            eprintln!("yizhuan account qr: {error}");
             http::json(
                 StatusCode::BAD_GATEWAY,
                 &json!({ "error": "12306 登录暂时不可用" }),
@@ -183,17 +170,10 @@ pub(crate) async fn poll(ctx: &Ctx<'_>, method: &Method, body: Body) -> Response
         return http::json(StatusCode::BAD_REQUEST, &json!({ "error": "id 不合法" }));
     }
     let runner = ctx.state.account.clone();
-    match tokio::task::spawn_blocking(move || runner.poll_qr(&id)).await {
-        Ok(Ok(payload)) => http::ok(&payload),
-        Ok(Err(message)) => {
+    match runner.poll_qr(&id).await {
+        Ok(payload) => http::ok(&payload),
+        Err(message) => {
             eprintln!("yizhuan account poll: {message}");
-            http::json(
-                StatusCode::BAD_GATEWAY,
-                &json!({ "error": "12306 扫码状态暂时不可用" }),
-            )
-        }
-        Err(error) => {
-            eprintln!("yizhuan account poll: {error}");
             http::json(
                 StatusCode::BAD_GATEWAY,
                 &json!({ "error": "12306 扫码状态暂时不可用" }),
@@ -240,8 +220,8 @@ pub(crate) async fn logout(ctx: &Ctx<'_>, method: &Method) -> Response {
     if !http::same_origin(ctx.headers) {
         return http::json(StatusCode::FORBIDDEN, &json!({ "error": "只接受同源请求" }));
     }
-    ctx.state.account.logout();
-    http::ok(&ctx.state.account.status())
+    ctx.state.account.logout().await;
+    http::ok(&ctx.state.account.status().await)
 }
 
 fn local_guard(ctx: &Ctx<'_>, with_disclaimer: bool) -> Option<Response> {
@@ -301,11 +281,11 @@ fn now_iso() -> String {
         .to_string()
 }
 
-fn analyze_trips(
+async fn analyze_trips(
     account: &dyn AccountRunner,
     online: &dyn OnlineRunner,
 ) -> Result<TripRiskResult, AccountError> {
-    let parsed = account.upcoming_trips()?;
+    let parsed = account.upcoming_trips().await?;
     let mut warnings = parsed.warnings.clone();
     let mut checks: HashMap<String, AccountTripCheck> = HashMap::new();
     let unique_keys: HashSet<String> = parsed
@@ -334,7 +314,7 @@ fn analyze_trips(
             from: trip.from.clone(),
             to: trip.to.clone(),
         };
-        match online.query(&query) {
+        match online.query(&query).await {
             Ok(result) => {
                 let service = if result.availability.status == "ok" {
                     "running".to_string()

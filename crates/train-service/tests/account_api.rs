@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode};
+use async_trait::async_trait;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -76,12 +77,13 @@ impl FakeAccount {
     }
 }
 
+#[async_trait]
 impl AccountRunner for FakeAccount {
-    fn status(&self) -> AccountStatus {
+    async fn status(&self) -> AccountStatus {
         FakeAccount::status(self)
     }
 
-    fn start_qr(&self) -> Result<AccountQrStart, String> {
+    async fn start_qr(&self) -> Result<AccountQrStart, String> {
         self.qr.lock().unwrap().take().unwrap_or_else(|| {
             Ok(AccountQrStart {
                 id: "qr-id".to_string(),
@@ -91,7 +93,7 @@ impl AccountRunner for FakeAccount {
         })
     }
 
-    fn poll_qr(&self, id: &str) -> Result<AccountQrPoll, String> {
+    async fn poll_qr(&self, id: &str) -> Result<AccountQrPoll, String> {
         self.poll_ids.lock().unwrap().push(id.to_string());
         self.poll.lock().unwrap().take().unwrap_or_else(|| {
             Ok(AccountQrPoll {
@@ -102,11 +104,11 @@ impl AccountRunner for FakeAccount {
         })
     }
 
-    fn logout(&self) {
+    async fn logout(&self) {
         *self.logged_in.lock().unwrap() = false;
     }
 
-    fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError> {
+    async fn upcoming_trips(&self) -> Result<ParsedUpcomingTrips, AccountError> {
         self.trips.lock().unwrap().take().unwrap_or_else(|| {
             Ok(ParsedUpcomingTrips {
                 trips: vec![sample_trip()],
@@ -141,8 +143,9 @@ impl FakeOnline {
     }
 }
 
+#[async_trait]
 impl OnlineRunner for FakeOnline {
-    fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
+    async fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
         self.calls.lock().unwrap().push(query.clone());
         self.results
             .lock()
@@ -151,7 +154,7 @@ impl OnlineRunner for FakeOnline {
             .expect("在线核验结果未配置")
     }
 
-    fn seat_change(
+    async fn seat_change(
         &self,
         _query: &OnlineQuery,
         _stops: SeatStops,

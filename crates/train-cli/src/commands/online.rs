@@ -44,7 +44,10 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
     } else {
         None
     };
-    online::run(online::OnlineRunOptions {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(online::run(online::OnlineRunOptions {
         train: &train,
         date: &date,
         from,
@@ -53,5 +56,5 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
         stops,
         cache,
         json: args.json,
-    })
+    }))
 }

@@ -17,6 +17,7 @@ path = "src/bin/yizhuan-launcher.rs"
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 form_urlencoded.workspace = true
 jiff.workspace = true

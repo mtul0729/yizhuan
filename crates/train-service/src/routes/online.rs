@@ -14,6 +14,7 @@ use super::{Ctx, api_error};
 use crate::http::{self, HttpError};
 
 const ONLINE_BATCH_MAX_BYTES: usize = 64 * 1024;
+const ONLINE_BATCH_CONCURRENCY: usize = 4;
 
 #[derive(Serialize)]
 struct OnlineBatchSegment {
@@ -38,14 +39,10 @@ pub(crate) async fn train(ctx: &Ctx<'_>) -> Response {
     };
     let fallback = query.clone();
     let runner = ctx.state.online.clone();
-    match tokio::task::spawn_blocking(move || runner.query(&query)).await {
-        Ok(Ok(result)) => http::ok(&result),
-        Ok(Err(message)) => {
+    match runner.query(&query).await {
+        Ok(result) => http::ok(&result),
+        Err(message) => {
             eprintln!("yizhuan online: {message}");
-            http::ok(&degraded_online(&fallback, "在线增强暂时不可用"))
-        }
-        Err(error) => {
-            eprintln!("yizhuan online: {error}");
             http::ok(&degraded_online(&fallback, "在线增强暂时不可用"))
         }
     }
@@ -78,29 +75,42 @@ pub(crate) async fn journey(ctx: &Ctx<'_>, body: Body) -> Response {
         Ok(queries) => queries,
         Err(message) => return api_error(HttpError::bad_request(message)),
     };
-    let mut handles = Vec::with_capacity(queries.len());
-    for query in queries {
-        let runner = ctx.state.online.clone();
-        let input = query.clone();
-        handles.push((
-            query,
-            tokio::task::spawn_blocking(move || runner.query(&input)),
-        ));
-    }
-    let mut segments = Vec::with_capacity(handles.len());
-    for (query, handle) in handles {
-        let result = match handle.await {
-            Ok(Ok(result)) => result,
-            Ok(Err(message)) => {
-                eprintln!("yizhuan online batch: {message}");
-                degraded_online(&query, "在线增强暂时不可用")
-            }
-            Err(error) => {
-                eprintln!("yizhuan online batch: {error}");
-                degraded_online(&query, "在线增强暂时不可用")
-            }
+    let count = queries.len();
+    let mut slots: Vec<Option<OnlineBatchSegment>> = (0..count).map(|_| None).collect();
+    let mut indexed = queries.into_iter().enumerate();
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut inflight = 0usize;
+    loop {
+        while inflight < ONLINE_BATCH_CONCURRENCY {
+            let Some((index, query)) = indexed.next() else {
+                break;
+            };
+            let runner = ctx.state.online.clone();
+            let input = query.clone();
+            tasks.spawn(async move {
+                let result = match runner.query(&input).await {
+                    Ok(result) => result,
+                    Err(message) => {
+                        eprintln!("yizhuan online batch: {message}");
+                        degraded_online(&input, "在线增强暂时不可用")
+                    }
+                };
+                (index, OnlineBatchSegment { query, result })
+            });
+            inflight += 1;
+        }
+        let Some(joined) = tasks.join_next().await else {
+            break;
         };
-        segments.push(OnlineBatchSegment { query, result });
+        inflight -= 1;
+        match joined {
+            Ok((index, segment)) => slots[index] = Some(segment),
+            Err(error) => eprintln!("yizhuan online batch task: {error}"),
+        }
+    }
+    let mut segments = Vec::with_capacity(count);
+    for segment in slots.into_iter().flatten() {
+        segments.push(segment);
     }
     http::ok(&OnlineBatchResponse { segments })
 }
@@ -132,14 +142,10 @@ pub(crate) async fn seat_change(ctx: &Ctx<'_>) -> Response {
         Err(error) => SeatStops::Failed(error.to_string()),
     };
     let runner = ctx.state.online.clone();
-    match tokio::task::spawn_blocking(move || runner.seat_change(&query, stops)).await {
-        Ok(Ok(result)) => http::ok(&result),
-        Ok(Err(message)) => {
+    match runner.seat_change(&query, stops).await {
+        Ok(result) => http::ok(&result),
+        Err(message) => {
             eprintln!("yizhuan seat-change: {message}");
-            http::ok(&degraded_seat_change(&fallback, "车内换座查询暂时不可用"))
-        }
-        Err(error) => {
-            eprintln!("yizhuan seat-change: {error}");
             http::ok(&degraded_seat_change(&fallback, "车内换座查询暂时不可用"))
         }
     }

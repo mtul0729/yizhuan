@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::*;
@@ -34,8 +35,9 @@ impl MockTransport {
     }
 }
 
+#[async_trait]
 impl OnlineTransport for MockTransport {
-    fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+    async fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
         self.inner.requests.lock().unwrap().push(request.clone());
         let (status, headers, body) = self
             .inner
@@ -98,8 +100,8 @@ fn login_steps() -> Vec<Step> {
     ]
 }
 
-#[test]
-fn qr_login_confirms_and_persists_session() {
+#[tokio::test]
+async fn qr_login_confirms_and_persists_session() {
     let path = temp_session_path();
     let mock = MockTransport::with_steps(login_steps());
     let mut client = AccountClient::new(
@@ -111,17 +113,17 @@ fn qr_login_confirms_and_persists_session() {
         },
     );
 
-    let qr = client.start_qr().unwrap();
+    let qr = client.start_qr().await.unwrap();
     assert!(qr.image.starts_with("data:image/png;base64,"));
     assert_eq!(
-        client.poll_qr(&qr.id).unwrap().status,
+        client.poll_qr(&qr.id).await.unwrap().status,
         AccountQrStatus::Pending
     );
     assert_eq!(
-        client.poll_qr(&qr.id).unwrap().status,
+        client.poll_qr(&qr.id).await.unwrap().status,
         AccountQrStatus::Scanned
     );
-    let confirmed = client.poll_qr(&qr.id).unwrap();
+    let confirmed = client.poll_qr(&qr.id).await.unwrap();
     assert_eq!(confirmed.status, AccountQrStatus::Confirmed);
     assert_eq!(confirmed.account.unwrap().username, "张三");
     assert!(path.is_file());
@@ -162,8 +164,8 @@ fn qr_login_confirms_and_persists_session() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-#[test]
-fn upcoming_trips_checks_login_before_reading_orders() {
+#[tokio::test]
+async fn upcoming_trips_checks_login_before_reading_orders() {
     let mock = MockTransport::with_steps(vec![
         json_step(json!({ "data": { "flag": true } })),
         empty_step(),
@@ -197,7 +199,7 @@ fn upcoming_trips_checks_login_before_reading_orders() {
     client.logged_in_at = (client.options.now)();
     client.cookies.insert("JSESSIONID".into(), "test".into());
 
-    let parsed = client.upcoming_trips().unwrap();
+    let parsed = client.upcoming_trips().await.unwrap();
     assert_eq!(parsed.trips.len(), 1);
     let serialized = serde_json::to_string(&parsed).unwrap();
     assert!(!serialized.contains("张三"));
@@ -216,8 +218,8 @@ fn upcoming_trips_checks_login_before_reading_orders() {
     assert!(body.contains("queryType=2"));
 }
 
-#[test]
-fn unknown_or_expired_qr_is_reported_expired() {
+#[tokio::test]
+async fn unknown_or_expired_qr_is_reported_expired() {
     let mock = MockTransport::with_steps(vec![json_step(json!({
         "result_code": "0",
         "uuid": "qr-uuid",
@@ -230,15 +232,15 @@ fn unknown_or_expired_qr_is_reported_expired() {
             ..AccountOptions::default()
         },
     );
-    let qr = client.start_qr().unwrap();
+    let qr = client.start_qr().await.unwrap();
     assert_eq!(
-        client.poll_qr("missing").unwrap().status,
+        client.poll_qr("missing").await.unwrap().status,
         AccountQrStatus::Expired
     );
     let later = Arc::new(|| 1_700_000_030_000);
     client.options.now = later;
     assert_eq!(
-        client.poll_qr(&qr.id).unwrap().status,
+        client.poll_qr(&qr.id).await.unwrap().status,
         AccountQrStatus::Expired
     );
 }

@@ -1,8 +1,8 @@
 //! 在线增强执行器：路由只做校验，12306 访问与缓存留在本执行器。
 
 use std::path::Path;
-use std::sync::Mutex;
 
+use async_trait::async_trait;
 use train_core::{OnlineEnhancementResult, OnlineQuery, SeatChangeResult};
 use train_host::online::{
     ClientOptions, HttpTransport, OnlineClient, SeatStops, SqliteOnlineCache,
@@ -10,9 +10,10 @@ use train_host::online::{
 use train_host::snapshots::resolve_snapshot_db;
 
 /// 可注入的在线查询入口；测试用它替换真实 12306 访问。
+#[async_trait]
 pub trait OnlineRunner: Send + Sync {
-    fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String>;
-    fn seat_change(
+    async fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String>;
+    async fn seat_change(
         &self,
         query: &OnlineQuery,
         stops: SeatStops,
@@ -20,7 +21,7 @@ pub trait OnlineRunner: Send + Sync {
 }
 
 pub struct LocalOnlineRunner {
-    client: Mutex<OnlineClient<HttpTransport>>,
+    client: OnlineClient<HttpTransport>,
 }
 
 impl LocalOnlineRunner {
@@ -33,30 +34,21 @@ impl LocalOnlineRunner {
         {
             client = client.with_cache(Box::new(cache));
         }
-        Self {
-            client: Mutex::new(client),
-        }
+        Self { client }
     }
 }
 
+#[async_trait]
 impl OnlineRunner for LocalOnlineRunner {
-    fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
-        let client = self
-            .client
-            .lock()
-            .map_err(|_| "在线查询锁已损坏".to_string())?;
-        Ok(client.query(query))
+    async fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
+        Ok(self.client.query(query).await)
     }
 
-    fn seat_change(
+    async fn seat_change(
         &self,
         query: &OnlineQuery,
         stops: SeatStops,
     ) -> Result<SeatChangeResult, String> {
-        let client = self
-            .client
-            .lock()
-            .map_err(|_| "在线查询锁已损坏".to_string())?;
-        Ok(client.seat_change(query, stops))
+        Ok(self.client.seat_change(query, stops).await)
     }
 }
