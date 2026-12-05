@@ -41,11 +41,15 @@ pub(super) struct LabelStore {
 #[derive(Clone, Copy)]
 pub(super) struct SearchContext<'a> {
     opt: &'a SearchOptions,
+    terminal_targets: &'a [bool],
 }
 
 impl<'a> SearchContext<'a> {
-    pub(super) fn new(opt: &'a SearchOptions) -> Self {
-        Self { opt }
+    pub(super) fn new(opt: &'a SearchOptions, terminal_targets: &'a [bool]) -> Self {
+        Self {
+            opt,
+            terminal_targets,
+        }
     }
 }
 
@@ -355,6 +359,8 @@ pub(super) fn add_label(
     label_id: LabelId,
     ctx: SearchContext<'_>,
 ) -> bool {
+    // 只有目的站（含同城到达站）的终点集合会被拼装读取；其余站写入终点标签
+    // 只会白占内存并拖慢目的站列表的支配扫描。
     let intermediate = insert_label(
         store,
         sets,
@@ -364,15 +370,17 @@ pub(super) fn add_label(
         false,
         ctx,
     );
-    let terminal = insert_label(
-        store,
-        terminal_sets,
-        station,
-        label_id,
-        MAX_TERMINAL_LABELS,
-        true,
-        ctx,
-    );
+    let is_terminal = ctx.terminal_targets.get(station).copied().unwrap_or(false);
+    let terminal = is_terminal
+        && insert_label(
+            store,
+            terminal_sets,
+            station,
+            label_id,
+            MAX_TERMINAL_LABELS,
+            true,
+            ctx,
+        );
     intermediate || terminal
 }
 

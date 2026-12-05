@@ -415,7 +415,15 @@ fn search_internal(
         };
     }
     let max_rounds = opt.max_transfers.min(3) + 1;
-    let ctx = SearchContext::new(opt);
+    let mut terminal_targets = vec![false; data.stations.len()];
+    for &station in to {
+        for candidate in destination_stations(data, station, opt.include_same_city_at_destination) {
+            if let Some(target) = terminal_targets.get_mut(candidate) {
+                *target = true;
+            }
+        }
+    }
+    let ctx = SearchContext::new(opt, &terminal_targets);
     let mut store = LabelStore::default();
     let mut rounds: Vec<Vec<Vec<engine::LabelId>>> = (0..=max_rounds)
         .map(|_| vec![Vec::new(); data.stations.len()])
