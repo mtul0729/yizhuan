@@ -324,6 +324,53 @@ fn terminal_labels_are_not_capped() {
 }
 
 #[test]
+fn max_labels_caps_intermediate_station() {
+    let mut text = String::from("开行日期：2026/11/26\n");
+    for index in 0..14 {
+        let depart = format_hm(6 * 60 + index * 10);
+        let arrive = format_hm(7 * 60 + index * 10);
+        text.push_str(&format!(
+            "G{}\n甲\t{depart}\t{depart}\n乙\t{arrive}\t{arrive}\n\n",
+            index + 100
+        ));
+        let transfer_depart = format_hm(7 * 60 + 5 + index * 10);
+        let transfer_arrive = format_hm(12 * 60 + index * 5);
+        text.push_str(&format!(
+            "G{}\n乙\t{transfer_depart}\t{transfer_depart}\n丙\t{transfer_arrive}\t{transfer_arrive}\n\n",
+            index + 200
+        ));
+    }
+
+    let mut data = Timetable::default();
+    data.parse_text(&text, "", 0);
+    data.assign_groups();
+    let base = SearchOptions {
+        max_transfers: 1,
+        min_transfer_minutes: 5,
+        ..SearchOptions::default()
+    };
+
+    let limited = SearchOptions {
+        max_labels: 3,
+        ..base.clone()
+    };
+    let journeys = super::search(&data, station(&data, "甲"), station(&data, "丙"), &limited);
+    assert_eq!(journeys.len(), 3);
+
+    let unlimited = SearchOptions {
+        max_labels: 50,
+        ..base
+    };
+    let journeys = super::search(
+        &data,
+        station(&data, "甲"),
+        station(&data, "丙"),
+        &unlimited,
+    );
+    assert_eq!(journeys.len(), 14);
+}
+
+#[test]
 fn same_city_start_boards_at_linked_station() {
     let mut data = Timetable::default();
     data.parse_text(
