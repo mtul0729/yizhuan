@@ -115,8 +115,8 @@ pub(crate) struct DirectArgs {
     #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧车次
-    #[arg(long = "exclude-soft-sleeper")]
-    pub(crate) exclude_all_soft_sleeper: bool,
+    #[arg(long)]
+    pub(crate) exclude_soft_sleeper: bool,
     /// 最多返回方案数
     #[arg(long, default_value_t = 50)]
     pub(crate) top: usize,
@@ -573,8 +573,8 @@ pub(crate) struct MultiArgs {
     #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧车次
-    #[arg(long = "exclude-soft-sleeper")]
-    pub(crate) exclude_all_soft_sleeper: bool,
+    #[arg(long)]
+    pub(crate) exclude_soft_sleeper: bool,
     /// 最多返回方案数
     #[arg(long, default_value_t = 50)]
     pub(crate) top: usize,
@@ -643,8 +643,8 @@ pub(crate) struct SplitArgs {
     #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧车次
-    #[arg(long = "exclude-soft-sleeper")]
-    pub(crate) exclude_all_soft_sleeper: bool,
+    #[arg(long)]
+    pub(crate) exclude_soft_sleeper: bool,
     /// 最多返回方案数
     #[arg(long, default_value_t = 50)]
     pub(crate) top: usize,

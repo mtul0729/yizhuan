@@ -145,8 +145,8 @@ pub(crate) struct SearchArgs {
     #[arg(long)]
     pub(crate) exclude_no_hard_seat: bool,
     /// 排除全软卧
-    #[arg(long = "exclude-soft-sleeper")]
-    pub(crate) exclude_all_soft_sleeper: bool,
+    #[arg(long)]
+    pub(crate) exclude_soft_sleeper: bool,
     /// 联网核验 12306 停运车（默认开启）
     #[arg(long)]
     pub(crate) verify: bool,

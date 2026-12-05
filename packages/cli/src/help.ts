@@ -1,65 +1,7 @@
-/** CLI 帮助文本：总览与各子命令。 */
-import { DEFAULT_TYPES, VERSION } from './cliSupport';
+/** CLI 帮助文本：总览与 TS 侧数据管理子命令；查询命令交给 Rust clap。 */
+import { VERSION } from './cliSupport';
 
 export function printHelp(topic?: string): void {
-  if (topic === 'search') {
-    process.stdout.write(`用法：yizhuan search <出发站> <目的站> [选项]
-
-时间与筛选：
-  --depart HH:MM          最早出发（默认 00:00）
-  --depart-before HH:MM   最晚出发（默认 23:59）
-  --arrive-after HH:MM    最早到达
-  --arrive-before HH:MM   最晚到达
-  --same-day              只保留出发当天到达（配合 --arrive-before）
-  --next-day              只保留次日到达（配合 --arrive-before）
-  --any-time              出发时间不限
-  --max-transfers N       最多中转次数（0–3，默认 3）
-  --min-transfer N        最小换乘分钟（默认 15）
-  --top N                 最多返回方案数（默认 50）
-  --types G,D             车型；all 表示不限（默认 ${DEFAULT_TYPES}）
-  --ban "G1-99 K"         禁用车次或区间
-  --transfer-station 站名 只允许在这些站换乘，可逗号分隔
-  --must-pass 站名        必须经过这些站，可逗号分隔
-  --same-city             出发站包含同城站
-  --exclude-no-hard-seat  排除全列无硬座
-  --exclude-soft-sleeper  排除全软卧
-
-搜索模式：
-  --mode normal|multi|split   默认 normal
-  --slack N                   紧凑换乘可少等分钟（默认 0）
-  --profile desktop|mobile    多换乘束宽与时间预算，默认 desktop
-  --overnight                 多换乘允许隔夜衔接（默认关；单次等待上限 12 小时、总时长 48 小时）
-
-日期与联网：
-  --date YYYY-MM-DD       乘车日期，默认今天；按该日期加载时刻表快照
-  --dates D1,D2,...       一次比较多个乘车日；结果按日期分组
-  --verify                联网核验 12306 停运车（默认开启）
-  --no-verify             跳过 12306 核验，只用离线快照
-  --sync                  查询前按需刷新该日期窗口的本地快照
-  --sync-budget N         单次最多刷新几个服务日（默认 4，0–16）
-
-输出：
-  --json                  结构化 JSON
-  --data-dir <目录>       指定时刻表目录
-  --verbose               数据目录、耗时等调试信息（写 stderr）
-`);
-    return;
-  }
-  if (topic === 'stations') {
-    process.stdout.write(`用法：yizhuan stations [关键字] [--limit N]
-
-按关键字搜索站名；不传关键字时列出前 N 个站，默认 30。
-`);
-    return;
-  }
-  if (topic === 'info') {
-    process.stdout.write('用法：yizhuan info\n\n显示数据目录、版本、开行日期、车站与车次数量。\n');
-    return;
-  }
-  if (topic === 'stops') {
-    process.stdout.write('用法：yizhuan stops <车次>\n\n显示某车次的全部停靠站、时刻与站台。\n');
-    return;
-  }
   if (topic === 'hubs') {
     process.stdout.write(`用法：yizhuan hubs <出发站> <目的站> [选项]
 

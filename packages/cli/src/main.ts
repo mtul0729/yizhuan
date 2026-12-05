@@ -29,7 +29,12 @@ async function run(argv: string[]): Promise<void> {
   }
   const args = parseArgv(argv);
   if (args.command === 'help') {
-    printHelp(args.positionals[0]);
+    const topic = args.positionals[0];
+    if (topic && RUST_COMMANDS.has(topic)) {
+      process.exitCode = runRust([topic, '--help']);
+      return;
+    }
+    printHelp(topic);
     return;
   }
   if (!args.command) {

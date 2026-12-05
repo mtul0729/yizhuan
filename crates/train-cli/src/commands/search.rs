@@ -159,7 +159,7 @@ pub(crate) fn run_direct(args: DirectArgs) -> Result<()> {
                 top_k: args.top,
                 bed_rules: Some(loaded.seat_rules.clone()),
                 exclude_no_hard_seat: args.exclude_no_hard_seat,
-                exclude_all_soft_sleeper: args.exclude_all_soft_sleeper,
+                exclude_all_soft_sleeper: args.exclude_soft_sleeper,
                 ..SearchOptions::default()
             })
         },
@@ -350,7 +350,7 @@ pub(crate) fn run_multi(args: MultiArgs) -> Result<()> {
                 must_pass_stations,
                 bed_rules: Some(loaded.seat_rules.clone()),
                 exclude_no_hard_seat: args.exclude_no_hard_seat,
-                exclude_all_soft_sleeper: args.exclude_all_soft_sleeper,
+                exclude_all_soft_sleeper: args.exclude_soft_sleeper,
                 ..MultiOptions::default()
             })
         },
@@ -478,7 +478,7 @@ pub(crate) fn run_split(args: SplitArgs) -> Result<()> {
                 must_pass_stations,
                 bed_rules: Some(loaded.seat_rules.clone()),
                 exclude_no_hard_seat: args.exclude_no_hard_seat,
-                exclude_all_soft_sleeper: args.exclude_all_soft_sleeper,
+                exclude_all_soft_sleeper: args.exclude_soft_sleeper,
                 max_labels,
                 ..SplitOptions::default()
             })

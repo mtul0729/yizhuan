@@ -348,7 +348,7 @@ fn request_of(args: &SearchArgs) -> SearchRequest {
         restrict_transfers_to_stations: !args.transfer_station.is_empty(),
         max_arrival_days: 4,
         exclude_no_hard_seat: args.exclude_no_hard_seat,
-        exclude_all_soft_sleeper: args.exclude_all_soft_sleeper,
+        exclude_all_soft_sleeper: args.exclude_soft_sleeper,
         allow_same_city_transfer: true,
         start_minutes: -1,
         allow_overnight_transfer: args.overnight,
