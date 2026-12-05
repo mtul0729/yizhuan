@@ -1,4 +1,5 @@
 use super::*;
+use crate::seat_rules::SeatRules;
 use crate::types::{CityLink, Stop, Timetable, Train};
 
 fn add_station(data: &mut Timetable, name: &str) -> usize {
@@ -97,6 +98,27 @@ fn departure_window_applies_to_the_first_leg() {
             .all(|journey| (8 * 60 + 5..=8 * 60 + 15).contains(&journey.first_dep))
     );
     assert_eq!(codes(&hit), vec!["G2/G3"]);
+}
+
+#[test]
+fn excludes_all_sleeper_legs() {
+    let mut data = Timetable::default();
+    let jia = add_station(&mut data, "甲");
+    let yi = add_station(&mut data, "乙");
+    let bing = add_station(&mut data, "丙");
+    add_train(&mut data, "Z1", &[(jia, 480, 480), (yi, 600, 600)]);
+    add_train(&mut data, "G1", &[(jia, 490, 490), (yi, 610, 610)]);
+    add_train(&mut data, "G2", &[(yi, 700, 700), (bing, 800, 800)]);
+
+    let mut opt = make_options();
+    opt.min_transfers = 1;
+    let baseline = MultiTransferSearch::new(&data).search(jia, bing, &opt);
+    assert!(codes(&baseline).iter().any(|code| code == "Z1/G2"));
+
+    opt.bed_rules = Some(SeatRules::from_text(""));
+    opt.exclude_no_hard_seat = true;
+    let filtered = MultiTransferSearch::new(&data).search(jia, bing, &opt);
+    assert_eq!(codes(&filtered), vec!["G1/G2"]);
 }
 
 #[test]

@@ -379,6 +379,59 @@ mod tests {
     }
 
     #[test]
+    fn excludes_all_sleeper_trains_from_base_and_replacements() {
+        let mut data = Timetable::default();
+        data.parse_text(
+            "离线数据版本：20261127\n\
+             开行日期：2026/11/26\n\
+             \n\
+             G1\n\
+             甲站\t08:00\t08:00\n\
+             丙站\t12:00\t12:00\n\
+             \n\
+             G2\n\
+             甲站\t08:05\t08:05\n\
+             乙站\t09:00\t09:00\n\
+             \n\
+             Z2\n\
+             甲站\t08:06\t08:06\n\
+             乙站\t09:02\t09:02\n\
+             \n\
+             G3\n\
+             乙站\t09:20\t09:20\n\
+             丙站\t11:50\t11:50\n",
+            "",
+            0,
+        );
+        data.finish_load();
+        let opt = SplitOptions {
+            max_transfers: 0,
+            sub_max_transfers: 1,
+            ..SplitOptions::default()
+        };
+        assert!(
+            run(&data, &opt)
+                .journeys
+                .iter()
+                .any(|journey| journey.legs.iter().any(|leg| leg.code == "Z2"))
+        );
+
+        let filtered_opt = SplitOptions {
+            bed_rules: Some(SeatRules::from_text("")),
+            exclude_no_hard_seat: true,
+            ..opt
+        };
+        let filtered = run(&data, &filtered_opt);
+        assert!(!filtered.journeys.is_empty());
+        assert!(
+            filtered
+                .journeys
+                .iter()
+                .all(|journey| journey.legs.iter().all(|leg| leg.code != "Z2"))
+        );
+    }
+
+    #[test]
     fn enforces_late_arrival_and_total_duration_limits() {
         let mut data = Timetable::default();
         data.parse_text(
