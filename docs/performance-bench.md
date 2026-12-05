@@ -13,7 +13,7 @@
 
 ## 运行
 
-在 `code/` 下执行：
+在仓库根目录执行：
 
 ```bash
 nix develop --command cargo run --release -p train-bench -- \
