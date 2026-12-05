@@ -59,6 +59,8 @@ Brotli 压缩率高、无运行时依赖，也方便非程序员维护少量覆�
 浏览器不会打开 SQLite，也不下载快照文件：搜索请求由本机服务端处理，服务端读
 `SqliteSnapshotStore`，只把方案结果返回页面。`GET /api/snapshots/window` 与
 `GET /api/snapshots/nearest` 保留给盘点和调试。
+这些接口的 `days`、`budget` 等整数参数只接受十进制整数；`0x2`、`1e1`、
+`1.5` 都会返回 400。
 
 快照正文保留时刻表格式，但允许在车次行之前写一行 `@cancelled`：
 

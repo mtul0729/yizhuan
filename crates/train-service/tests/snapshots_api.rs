@@ -537,7 +537,7 @@ async fn nearest_prefers_earlier_date_on_equal_distance() {
 }
 
 #[tokio::test]
-async fn snapshot_validation_matches_typescript_messages() {
+async fn snapshot_validation_rejects_non_decimal_integers() {
     let (state, _temp) = test_state("validation");
 
     for uri in [
@@ -573,7 +573,7 @@ async fn snapshot_validation_matches_typescript_messages() {
         "from / to 需要合法的 YYYY-MM-DD，且 from ≤ to"
     );
 
-    for days in ["abc", "15", "1.5", "-1"] {
+    for days in ["abc", "15", "1.5", "-1", "1e1", "0x2", "0b10", "0o2"] {
         let uri = format!("/api/snapshots/window?date=2026-12-05&days={days}");
         let (status, body) = request(state.clone(), "GET", &uri).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
@@ -581,14 +581,6 @@ async fn snapshot_validation_matches_typescript_messages() {
             body["error"],
             format!("--days 需要在 0–14 之间，收到 {days}")
         );
-    }
-
-    for uri in [
-        "/api/snapshots/window?date=2026-12-05&days=1e1",
-        "/api/snapshots/window?date=2026-12-05&days=0x2",
-    ] {
-        let (status, _) = request(state.clone(), "GET", uri).await;
-        assert_eq!(status, StatusCode::OK, "{uri}");
     }
 
     for method in ["POST", "PUT"] {

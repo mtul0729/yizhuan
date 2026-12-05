@@ -431,7 +431,7 @@ impl Drop for SyncBusyGuard<'_> {
     }
 }
 
-/// 与 TypeScript `integerParam` 一致：空值取默认，其余必须是范围内整数。
+/// 空值取默认，其余必须是范围内的十进制整数。
 fn integer_param(
     raw: &str,
     name: &str,
@@ -443,29 +443,12 @@ fn integer_param(
     if raw.is_empty() {
         return Ok(fallback);
     }
-    let value = parse_js_number(raw);
-    if !value.is_finite() || value.fract() != 0.0 || value < min as f64 || value > max as f64 {
-        return Err(HttpError::bad_request(format!(
-            "--{name} 需要在 {min}–{max} 之间，收到 {raw}"
-        )));
-    }
-    Ok(value as i32)
-}
-
-fn parse_js_number(text: &str) -> f64 {
-    let (radix, digits) =
-        if let Some(rest) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-            (16, rest)
-        } else if let Some(rest) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
-            (2, rest)
-        } else if let Some(rest) = text.strip_prefix("0o").or_else(|| text.strip_prefix("0O")) {
-            (8, rest)
-        } else {
-            return text.parse::<f64>().unwrap_or(f64::NAN);
-        };
-    i64::from_str_radix(digits, radix)
-        .map(|value| value as f64)
-        .unwrap_or(f64::NAN)
+    raw.parse::<i32>()
+        .ok()
+        .filter(|value| (min..=max).contains(value))
+        .ok_or_else(|| {
+            HttpError::bad_request(format!("--{name} 需要在 {min}–{max} 之间，收到 {raw}"))
+        })
 }
 
 fn plan_response(window: SnapshotWindow, entries: Vec<SnapshotPlanEntry>) -> PlanResponse {
