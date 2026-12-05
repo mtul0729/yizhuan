@@ -230,8 +230,8 @@ pub(super) fn expand_round(
                         + u16::from(opt.high_speed_types.contains(&train.type_char)),
                 };
                 let blocked = station == origin || chain_has_station(store, pred_id, station, data);
-                let label_id = store.push(label);
-                if !blocked {
+                if !blocked && label_can_be_added(store, cur, cur_terminal, station, &label, ctx) {
+                    let label_id = store.push(label);
                     add_label(store, cur, cur_terminal, station, label_id, ctx);
                 }
             }
@@ -404,7 +404,7 @@ pub(super) fn expand_city(
                         };
                     let blocked =
                         link.to == origin || chain_has_station(store, label_id, link.to, data);
-                    let id = store.push(Label {
+                    let label = Label {
                         arr,
                         first_dep,
                         trips,
@@ -419,9 +419,14 @@ pub(super) fn expand_city(
                         city_source: city_source_code(link.source),
                         flags: if from_start { FLAG_FROM_START } else { 0 },
                         high_speed_legs,
-                    });
-                    if !blocked && add_label(store, labels, terminal_labels, link.to, id, ctx) {
-                        changed = true;
+                    };
+                    if !blocked
+                        && label_can_be_added(store, labels, terminal_labels, link.to, &label, ctx)
+                    {
+                        let id = store.push(label);
+                        if add_label(store, labels, terminal_labels, link.to, id, ctx) {
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -546,6 +551,47 @@ fn insert_label(
         list.remove(worst);
     }
     true
+}
+
+/// 入池前预检：该标签是否至少会被中间或终点视图之一接受。
+///
+/// 只要两个视图都明确会拒绝，标签入池后就不会进入任何列表，也不可能成为
+/// 其他标签的前驱，直接跳过即可；判定与 `insert_label` 的接受条件一致，
+/// 不模拟上限淘汰，避免改变结果。
+fn label_can_be_added(
+    store: &LabelStore,
+    sets: &[Vec<LabelId>],
+    terminal_sets: &[Vec<LabelId>],
+    station: usize,
+    label: &Label,
+    ctx: SearchContext<'_>,
+) -> bool {
+    if would_insert(store, sets, station, label, false, ctx.opt) {
+        return true;
+    }
+    ctx.terminal_targets.get(station).copied().unwrap_or(false)
+        && would_insert(store, terminal_sets, station, label, true, ctx.opt)
+}
+
+/// 判定一次 `insert_label` 是否会接受标签，不修改集合。
+fn would_insert(
+    store: &LabelStore,
+    sets: &[Vec<LabelId>],
+    station: usize,
+    label: &Label,
+    terminal: bool,
+    opt: &SearchOptions,
+) -> bool {
+    if !label_can_dominate(label, terminal, opt) {
+        return false;
+    }
+    !sets[station].iter().any(|&existing_id| {
+        let existing = store.get(existing_id);
+        label_can_dominate(existing, terminal, opt)
+            && existing.arr <= label.arr
+            && existing.first_dep >= label.first_dep
+            && existing.trips <= label.trips
+    })
 }
 
 /// 标签是否有资格参与支配比较。
