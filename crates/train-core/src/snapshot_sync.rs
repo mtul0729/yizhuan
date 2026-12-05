@@ -95,6 +95,13 @@ pub trait SnapshotSyncStore {
     fn list_snapshot_dates(&self) -> Result<Vec<String>, String>;
     fn snapshot_meta(&self, service_date: &str) -> Result<Option<SnapshotMeta>, String>;
     fn enqueue(&mut self, service_date: &str, priority: i64, now_ms: i64) -> Result<bool, String>;
+    /// 强制入队：忽略失败退避，但不抢占正在执行的任务。
+    fn force_enqueue(
+        &mut self,
+        service_date: &str,
+        priority: i64,
+        now_ms: i64,
+    ) -> Result<bool, String>;
     fn claim_due(&mut self, limit: usize, now_ms: i64) -> Result<Vec<RefreshJobRow>, String>;
     fn record_day_success(&mut self, row: &ServiceDayRow, now_ms: i64) -> Result<(), String>;
     fn record_day_failure(
@@ -204,6 +211,7 @@ where
     identity_filler: Option<Box<dyn TrainIdentityFiller + 'a>>,
     ttl_ms: i64,
     max_attempts: i64,
+    force: bool,
 }
 
 impl<'a, S, M> SnapshotSynchronizer<'a, S, M>
@@ -218,12 +226,19 @@ where
             identity_filler: None,
             ttl_ms: DEFAULT_SNAPSHOT_TTL_MS,
             max_attempts: DEFAULT_SNAPSHOT_MAX_ATTEMPTS,
+            force: false,
         }
     }
 
     pub fn with_limits(mut self, ttl_ms: i64, max_attempts: i64) -> Self {
         self.ttl_ms = ttl_ms.max(0);
         self.max_attempts = max_attempts.max(1);
+        self
+    }
+
+    /// 强制刷新整窗：绕过 TTL 与失败退避，但仍受预算限制且不抢占 running。
+    pub fn with_force(mut self, force: bool) -> Self {
+        self.force = force;
         self
     }
 
@@ -250,7 +265,7 @@ where
         Ok(SnapshotPlanResult { window, entries })
     }
 
-    /// 入队窗口内缺少或过期的服务日，再返回入队后的盘点。
+    /// 入队窗口内缺少或过期的服务日；force 时整窗重抓，但仍不抢占 running。
     pub fn enqueue(
         &mut self,
         travel_date: &str,
@@ -260,16 +275,23 @@ where
         let window = snapshot_window(travel_date, days);
         let entries = self.plan_entries(&window, now_ms)?;
         for entry in &entries {
-            if !matches!(
-                entry.state,
-                SnapshotPlanState::Missing | SnapshotPlanState::Stale
-            ) {
+            if !self.force
+                && !matches!(
+                    entry.state,
+                    SnapshotPlanState::Missing | SnapshotPlanState::Stale
+                )
+            {
                 continue;
             }
             let priority = snapshot_priority(travel_date, &entry.service_date);
-            self.store.enqueue(&entry.service_date, priority, now_ms)?;
+            if self.force {
+                self.store
+                    .force_enqueue(&entry.service_date, priority, now_ms)?;
+            } else {
+                self.store.enqueue(&entry.service_date, priority, now_ms)?;
+            }
         }
-        let entries = self.plan_entries(&window, now_ms)?;
+        let entries = self.plan_entries_with_force(&window, now_ms, self.force)?;
         Ok(SnapshotPlanResult { window, entries })
     }
 
@@ -408,19 +430,23 @@ where
         now_ms: i64,
     ) -> Result<SnapshotSyncReport, String> {
         let planned = self.enqueue(travel_date, days, now_ms)?;
-        let mut skipped: Vec<String> = planned
-            .entries
-            .iter()
-            .filter(|entry| {
-                matches!(
-                    entry.state,
-                    SnapshotPlanState::Fresh | SnapshotPlanState::Blocked
-                )
-            })
-            .map(|entry| entry.service_date.clone())
-            .collect();
+        let mut skipped: Vec<String> = if self.force {
+            Vec::new()
+        } else {
+            planned
+                .entries
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry.state,
+                        SnapshotPlanState::Fresh | SnapshotPlanState::Blocked
+                    )
+                })
+                .map(|entry| entry.service_date.clone())
+                .collect()
+        };
         let run = self.run(budget, now_ms)?;
-        let entries = self.plan_entries(&planned.window, now_ms)?;
+        let entries = self.plan_entries_with_force(&planned.window, now_ms, self.force)?;
         skipped.extend(run.skipped);
         Ok(SnapshotSyncReport {
             travel_date: travel_date.to_string(),
@@ -443,6 +469,15 @@ where
         window: &SnapshotWindow,
         now_ms: i64,
     ) -> Result<Vec<SnapshotPlanEntry>, String> {
+        self.plan_entries_with_force(window, now_ms, false)
+    }
+
+    fn plan_entries_with_force(
+        &self,
+        window: &SnapshotWindow,
+        now_ms: i64,
+        force: bool,
+    ) -> Result<Vec<SnapshotPlanEntry>, String> {
         let days: HashMap<String, ServiceDayRow> = self
             .store
             .list_days()?
@@ -456,14 +491,27 @@ where
             .map(|job| (job.service_date.clone(), job))
             .collect();
         let files: HashSet<String> = self.store.list_snapshot_dates()?.into_iter().collect();
-        Ok(plan_snapshot_dates(
+        let mut entries = plan_snapshot_dates(
             window,
             &days,
             &jobs,
             |service_date| files.contains(service_date),
             now_ms,
             self.ttl_ms,
-        ))
+        );
+        if force {
+            for entry in &mut entries {
+                if jobs.get(&entry.service_date).is_some_and(|job| {
+                    matches!(
+                        job.state,
+                        crate::RefreshJobState::Pending | crate::RefreshJobState::Running
+                    )
+                }) {
+                    entry.state = SnapshotPlanState::Stale;
+                }
+            }
+        }
+        Ok(entries)
     }
 }
 

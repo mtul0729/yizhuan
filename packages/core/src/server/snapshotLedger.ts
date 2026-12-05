@@ -256,12 +256,12 @@ export class SnapshotLedger {
   }
 
   /**
-   * 入队。已有任务在退避期内或正在执行时不重复入队；返回是否真的新增/重置。
+   * 入队。默认不重复入队退避期内的任务；force 只绕过退避，不抢占 running。
    */
-  enqueue(serviceDate: string, priority: number, nowMs: number): boolean {
+  enqueue(serviceDate: string, priority: number, nowMs: number, force = false): boolean {
     const existing = this.getJob(serviceDate);
     if (existing && (existing.state === 'running' ||
-      (existing.state === 'pending' && existing.notBefore > nowMs))) {
+      (!force && existing.state === 'pending' && existing.notBefore > nowMs))) {
       return false;
     }
     this.db

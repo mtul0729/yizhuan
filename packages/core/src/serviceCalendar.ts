@@ -27,6 +27,8 @@ export interface ServiceCalendarCheckOptions {
   onNetworkCheck?: () => void;
   now?: () => number;
   ttlMs?: number;
+  /** 忽略进程内与持久化缓存，强制重新核验。 */
+  force?: boolean;
   /** 单次开行状态请求超时；默认 3 秒。 */
   timeoutMs?: number;
   /** 批量核验并发；默认 12。 */
@@ -101,7 +103,7 @@ export class ServiceCalendar {
     const nowMs = (options.now || Date.now)();
     const ttlMs = options.ttlMs ?? DEFAULT_SERVICE_STATUS_TTL_MS;
     const cached = ServiceCalendar.statusCache.get(key);
-    if (cached && isFreshServiceStatus(
+    if (!options.force && cached && isFreshServiceStatus(
       { ...cached, trainCode: base, serviceDate, source: 'memory' },
       nowMs,
       ttlMs,
@@ -114,7 +116,8 @@ export class ServiceCalendar {
       try {
         stored = await options.store.read(base, serviceDate);
         // 路路通停运只是低优先级 tombstone，不能被它挡住 12306 复核。
-        if (stored && stored.source === '12306' && isFreshServiceStatus(stored, nowMs, ttlMs)) {
+        if (!options.force && stored && stored.source === '12306' &&
+            isFreshServiceStatus(stored, nowMs, ttlMs)) {
           const record = stored as ServiceStatusRecord;
           ServiceCalendar.statusCache.set(key, {
             status: record.status,
@@ -230,6 +233,16 @@ export class ServiceCalendar {
     return stopped;
   }
 
+  /** 批量核验并返回每趟车的开行状态，供主动同步命令统计与落盘。 */
+  static async statuses(
+    codes: string[],
+    date: Date,
+    bridge: PlatformBridge,
+    options: ServiceCalendarCheckOptions = {},
+  ): Promise<Map<string, RunStatus>> {
+    return ServiceCalendar.checkMany(codes, date, bridge, options);
+  }
+
   /**
    * 批量核验并返回所有“未确认开行”的车次（停运 + 未知）。
    *
@@ -286,7 +299,7 @@ export class ServiceCalendar {
       const cached = ServiceCalendar.statusCache.get(
         ServiceCalendar.cacheKey(code, serviceDate, revision),
       );
-      if (cached && isFreshServiceStatus(
+      if (!options.force && cached && isFreshServiceStatus(
         { ...cached, trainCode: code, serviceDate, source: 'memory' },
         nowMs,
         ttlMs,
@@ -296,7 +309,7 @@ export class ServiceCalendar {
         pending.push(code);
       }
     }
-    if (options.store?.readMany && pending.length > 0) {
+    if (!options.force && options.store?.readMany && pending.length > 0) {
       try {
         const stored = await options.store.readMany(pending, serviceDate);
         const remaining: string[] = [];

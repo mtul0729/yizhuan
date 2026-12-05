@@ -200,6 +200,23 @@ describe('snapshots 命令', () => {
     expect(payload.entries.every((entry) => entry.state === 'missing')).toBe(true);
   }, 120000);
 
+  it('sync --force 在 budget=0 时仍把整窗置为待刷新', async () => {
+    const dir = makeDataDir();
+    const result = await cli([
+      'snapshots', 'sync', '--date', '2026-12-05', '--days', '0', '--budget', '0',
+      '--force', '--json', '--data-dir', dir, '--db', path.join(dir, 'snapshots.db'),
+    ]);
+    expect(result.code, result.stderr).toBe(0);
+    const payload = JSON.parse(result.stdout) as {
+      skipped: string[];
+      remaining: number;
+      entries: Array<{ state: string }>;
+    };
+    expect(payload.skipped).toContain('budget=0');
+    expect(payload.remaining).toBe(3);
+    expect(payload.entries.every((entry) => entry.state === 'stale')).toBe(true);
+  }, 120000);
+
   it('sync 缺少 --date 返回用法错误', async () => {
     const dir = makeDataDir();
     const result = await cli([
@@ -305,6 +322,75 @@ describe('snapshots 命令', () => {
         ['2026-12-07', '北京南', 6 * 60 + 30],
         ['2026-12-08', '北京南', 6 * 60 + 30],
       ]);
+  }, 120000);
+
+  it('status 按预算盘点站级发车，0 预算不联网', async () => {
+    const dir = makeDataDir();
+    const db = await writeDb(dir, ['2026-12-07']);
+    const result = await cli([
+      'snapshots', 'status', '--date', '2026-12-07', '--station', '北京南站',
+      '--budget', '0', '--json', '--data-dir', dir, '--db', db,
+    ]);
+    expect(result.code, result.stderr).toBe(0);
+    const payload = JSON.parse(result.stdout) as {
+      station: string;
+      departures: number;
+      checked: number;
+      remaining: number;
+      trains: unknown[];
+    };
+    expect(payload.station).toBe('北京南站');
+    expect(payload.departures).toBe(1);
+    expect(payload.checked).toBe(0);
+    expect(payload.remaining).toBe(1);
+    expect(payload.trains).toEqual([]);
+  }, 120000);
+
+  it('status --force 忽略缓存状态', async () => {
+    const dir = makeDataDir();
+    const db = await writeDb(dir, ['2026-12-07']);
+    const status = new SqliteServiceStatusStore(db);
+    try {
+      await status.write({
+        trainCode: 'G1',
+        serviceDate: '2026-12-07',
+        status: RunStatus.Running,
+        checkedAt: Date.now(),
+        source: '12306',
+        sourcePriority: 100,
+      });
+    } finally {
+      status.close();
+    }
+    const cached = await cli([
+      'snapshots', 'status', '--date', '2026-12-07', '--station', '北京南站',
+      '--budget', '0', '--json', '--data-dir', dir, '--db', db,
+    ]);
+    expect(cached.code, cached.stderr).toBe(0);
+    expect(JSON.parse(cached.stdout).remaining).toBe(0);
+    const forced = await cli([
+      'snapshots', 'status', '--date', '2026-12-07', '--station', '北京南站',
+      '--force', '--budget', '0', '--json', '--data-dir', dir, '--db', db,
+    ]);
+    expect(forced.code, forced.stderr).toBe(0);
+    expect(JSON.parse(forced.stdout).remaining).toBe(1);
+  }, 120000);
+
+  it('status 缺少日期或车站返回用法错误', async () => {
+    const dir = makeDataDir();
+    const db = path.join(dir, 'snapshots.db');
+    const noDate = await cli([
+      'snapshots', 'status', '--station', '北京南站',
+      '--data-dir', dir, '--db', db,
+    ]);
+    expect(noDate.code).toBe(2);
+    expect(noDate.stderr).toContain('--date');
+    const noStation = await cli([
+      'snapshots', 'status', '--date', '2026-12-07',
+      '--data-dir', dir, '--db', db,
+    ]);
+    expect(noStation.code).toBe(2);
+    expect(noStation.stderr).toContain('--station');
   }, 120000);
 
   it('discovery-stats 汇总补全产出与换乘重查效果', async () => {

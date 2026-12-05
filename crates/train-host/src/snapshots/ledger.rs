@@ -8,8 +8,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use train_core::RetentionPlan;
 use train_core::service_calendar::base_code;
 use train_core::{
-    RefreshJobRow, RunStatus, ServiceDayRow, SnapshotMeta, SnapshotPlanEntry, SnapshotSyncStore,
-    SnapshotWindow, StagedSnapshotCommit, TrainStopOverride, TrainStopStore,
+    RefreshJobRow, RefreshJobState, RunStatus, ServiceDayRow, SnapshotMeta, SnapshotPlanEntry,
+    SnapshotSyncStore, SnapshotWindow, StagedSnapshotCommit, TrainStopOverride, TrainStopStore,
     enrich_snapshot_identity, is_iso_date, normalize_train_block, plan_snapshot_dates,
     should_enqueue, snapshot_content_hash,
 };
@@ -238,9 +238,32 @@ impl SqliteSnapshotLedger {
 
     /// 入队。已有任务正在执行或仍在退避期内时不重复入队，返回是否真的写入。
     pub fn enqueue(&mut self, service_date: &str, priority: i64, now_ms: i64) -> Result<bool> {
+        self.enqueue_inner(service_date, priority, now_ms, false)
+    }
+
+    /// 强制入队。只跳过正在执行的任务，忽略失败退避。
+    pub fn force_enqueue(
+        &mut self,
+        service_date: &str,
+        priority: i64,
+        now_ms: i64,
+    ) -> Result<bool> {
+        self.enqueue_inner(service_date, priority, now_ms, true)
+    }
+
+    fn enqueue_inner(
+        &mut self,
+        service_date: &str,
+        priority: i64,
+        now_ms: i64,
+        force: bool,
+    ) -> Result<bool> {
         let transaction = self.conn.transaction()?;
         let existing = get_job_on(&transaction, service_date)?;
-        if !should_enqueue(existing.as_ref(), now_ms) {
+        let running = existing
+            .as_ref()
+            .is_some_and(|job| job.state == RefreshJobState::Running);
+        if running || (!force && !should_enqueue(existing.as_ref(), now_ms)) {
             transaction.commit()?;
             return Ok(false);
         }
@@ -527,6 +550,16 @@ impl SnapshotSyncStore for SqliteSnapshotLedger {
 
     fn enqueue(&mut self, service_date: &str, priority: i64, now_ms: i64) -> Result<bool, String> {
         SqliteSnapshotLedger::enqueue(self, service_date, priority, now_ms)
+            .map_err(|error| error.to_string())
+    }
+
+    fn force_enqueue(
+        &mut self,
+        service_date: &str,
+        priority: i64,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        SqliteSnapshotLedger::force_enqueue(self, service_date, priority, now_ms)
             .map_err(|error| error.to_string())
     }
 

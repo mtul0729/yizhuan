@@ -164,18 +164,22 @@ export class SnapshotSynchronizer {
     return { ...window, entries: await this.planEntries(window) };
   }
 
-  /** 入队窗口内缺少或过期的服务日，按乘车日由近到远排序。 */
-  async enqueue(travelDate: string, days: number): Promise<SnapshotPlanResult> {
+  /** 入队窗口内缺少或过期的服务日；force 时整窗重抓，但仍不抢占 running。 */
+  async enqueue(
+    travelDate: string,
+    days: number,
+    force = false,
+  ): Promise<SnapshotPlanResult> {
     const window = snapshotWindow(travelDate, days);
     const entries = await this.planEntries(window);
     const nowMs = this.now();
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
-      if (entry.state !== 'missing' && entry.state !== 'stale') continue;
+      if (!force && entry.state !== 'missing' && entry.state !== 'stale') continue;
       const distance = Math.abs(daysBetweenIso(travelDate, entry.serviceDate));
-      this.ledger.enqueue(entry.serviceDate, 100 - distance * 10, nowMs);
+      this.ledger.enqueue(entry.serviceDate, 100 - distance * 10, nowMs, force);
     }
-    return { ...window, entries: await this.planEntries(window) };
+    return { ...window, entries: await this.planEntries(window, force) };
   }
 
   /** 执行最多 budget 个到期任务；网络失败只记录，不抛给查询路径。 */
@@ -360,15 +364,19 @@ export class SnapshotSynchronizer {
   }
 
   /** 一次完整的“盘点 → 入队 → 有限刷新 → 重新盘点”。 */
-  async syncWindow(travelDate: string, days: number, budget: number): Promise<SnapshotSyncReport> {
-    const planned = await this.enqueue(travelDate, days);
+  async syncWindow(
+    travelDate: string,
+    days: number,
+    budget: number,
+    force = false,
+  ): Promise<SnapshotSyncReport> {
+    const planned = await this.enqueue(travelDate, days, force);
     const before = planned.entries;
     const run = await this.run(budget);
-    const entries = await this.planEntries(planned);
-    const skipped = before
+    const entries = await this.planEntries(planned, force);
+    const skipped = (force ? [] : before
       .filter((entry) => entry.state === 'fresh' || entry.state === 'blocked')
-      .map((entry) => entry.serviceDate)
-      .concat(run.skipped);
+      .map((entry) => entry.serviceDate)).concat(run.skipped);
     return {
       travelDate,
       window: planned,
@@ -463,7 +471,10 @@ export class SnapshotSynchronizer {
     if (this.ownsDb) this.db.close();
   }
 
-  private async planEntries(window: SnapshotWindow): Promise<SnapshotPlanEntry[]> {
+  private async planEntries(
+    window: SnapshotWindow,
+    force = false,
+  ): Promise<SnapshotPlanEntry[]> {
     const dayMap = new Map<string, ServiceDayRow>();
     const days = this.ledger.listDays();
     for (let i = 0; i < days.length; i++) dayMap.set(days[i].serviceDate, days[i]);
@@ -471,7 +482,7 @@ export class SnapshotSynchronizer {
     const jobs = this.ledger.listJobs();
     for (let i = 0; i < jobs.length; i++) jobMap.set(jobs[i].serviceDate, jobs[i]);
     const files = new Set(this.store.list().map((entry) => entry.serviceDate));
-    return planSnapshotDates(
+    const entries = planSnapshotDates(
       window,
       dayMap,
       jobMap,
@@ -479,5 +490,14 @@ export class SnapshotSynchronizer {
       this.now(),
       this.ttlMs,
     );
+    if (force) {
+      for (let i = 0; i < entries.length; i++) {
+        const job = jobMap.get(entries[i].serviceDate);
+        if (job && (job.state === 'pending' || job.state === 'running')) {
+          entries[i].state = 'stale';
+        }
+      }
+    }
+    return entries;
   }
 }

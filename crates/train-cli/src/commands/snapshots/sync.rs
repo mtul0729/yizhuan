@@ -56,6 +56,7 @@ pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
     );
     let mut sync = SnapshotSynchronizer::new(&mut ledger, materializer)
         .with_limits(args.ttl * 60_000, DEFAULT_SNAPSHOT_MAX_ATTEMPTS)
+        .with_force(args.force)
         .with_identity_filler(identity);
     let report = sync
         .sync_window(&args.date, args.days, args.budget, now_ms)

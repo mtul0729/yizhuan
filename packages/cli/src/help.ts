@@ -109,6 +109,7 @@ export function printHelp(topic?: string): void {
   yizhuan snapshots list [选项]
   yizhuan snapshots sync --date YYYY-MM-DD [选项]
   yizhuan snapshots prewarm [选项]
+  yizhuan snapshots status --date YYYY-MM-DD --station <站名> [选项]
   yizhuan snapshots identity --date YYYY-MM-DD [选项]
   yizhuan snapshots prune [选项]
   yizhuan snapshots station <站名> --from YYYY-MM-DD --to YYYY-MM-DD [选项]
@@ -118,24 +119,30 @@ export function printHelp(topic?: string): void {
 日期快照按服务日（始发日）存放在单个 SQLite 数据库，不再生成按日 txt。
 list 只盘点快照与账本，不联网；sync 按乘车日窗口做有限刷新；
 prewarm 是单次空闲预建，适合交给 cron / systemd timer 定期执行；
+status 主动核验某站某日发车的 12306 开行状态，结果写入逐车状态表；
 identity 为已核验车次补 12306 train_no，并刷新站名电报码；
 prune 删除保留窗口之外的快照与账本行。
+sync / prewarm / status 的 --force 忽略 TTL 和缓存（sync 还忽略失败退避），
+强制重抓 / 重核；仍受 --budget 限制，且不会抢占正在执行的任务。
+整日时刻表来自路路通，12306 仍用于
+单趟、状态和在线增强；status 只核验站级发车，不补整日时刻表。
 station 按站查询日期区间内的发车，首次访问旧快照会自动补建索引。
 discovery-stats 汇总按查询补全的尝试、写入、未变、跳过原因、失败与重查效果。
 train 只同步一趟车的停站，写入按车次覆盖，不重抓整天。
-list / station / discovery-stats 可读仓库种子；sync / prewarm / identity /
-prune / train 会写库，默认只写本机 state，不写仓库种子。
+list / station / discovery-stats 可读仓库种子；sync / prewarm / status /
+identity / prune / train 会写库，默认只写本机 state，不写仓库种子。
 
-  --date YYYY-MM-DD     乘车日（sync 必填；prewarm 默认今天）
+  --date YYYY-MM-DD     日期（sync 为乘车日；status / identity / train 为服务日；prewarm 默认今天）
   --days N              乘车日后最多再看几天到达（sync 默认 1；prewarm 默认 6）
-  --budget N            刷新服务日预算（sync 默认 4；prewarm 默认 2）；identity 为前缀预算（默认 8）
+  --budget N            刷新服务日预算（sync 默认 4；prewarm 默认 2；status 默认 24，0 只盘点）；identity 为前缀预算（默认 8）
   --ttl N               账本新鲜期分钟数（sync 默认 10；prewarm 默认 360）
+  --force               sync / prewarm / status 忽略 TTL 与缓存；仍受 --budget 限制
   --keep-past N         预建 / 清理保留过去几天（默认 3）
   --keep-future N       额外限制保留未来几天（默认不清理未来）
   --keep-min N          无论如何至少保留最新几份快照（默认 1）
   --from YYYY-MM-DD     station 查询起始服务日（默认今天-2）
   --to YYYY-MM-DD       station 查询结束服务日（默认今天+7）
-  --station <站名>      discovery-stats 只看出入该站的记录
+  --station <站名>      status 核验该站发车；discovery-stats 只看出入该站的记录
   --train-no <编号>     train 使用的 12306 内部车次号；省略时查身份表
   --with-temp           同步时向 12306 补录临客（默认关闭）
   --cache-dir <目录>    路路通离线包缓存
@@ -209,7 +216,9 @@ prune / train 会写库，默认只写本机 state，不写仓库种子。
   yizhuan stations 北京 --limit 20
   yizhuan info
   yizhuan snapshots sync --date 2026-12-05 --days 1
+  yizhuan snapshots sync --date 2026-12-05 --force --budget 4
   yizhuan snapshots prewarm --days 6 --budget 2
+  yizhuan snapshots status --date 2026-12-07 --station 北京南 --budget 24
   yizhuan snapshots identity --date 2026-12-07 --budget 8
   yizhuan snapshots prune --keep-past 3 --keep-future 10
   yizhuan snapshots station 深圳 --from 2026-12-07 --to 2026-12-09

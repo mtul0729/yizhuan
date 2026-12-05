@@ -56,6 +56,25 @@ fn enqueue_skips_running_and_future_pending_jobs() {
 }
 
 #[test]
+fn force_enqueue_bypasses_backoff_but_skips_running() {
+    let mut ledger = memory_ledger();
+    assert!(ledger.enqueue("2026-12-05", 100, NOW).unwrap());
+    ledger
+        .conn
+        .execute(
+            "UPDATE refresh_job SET not_before = ?1 WHERE key = '2026-12-05'",
+            params![NOW + 60_000],
+        )
+        .unwrap();
+    assert!(!ledger.enqueue("2026-12-05", 100, NOW).unwrap());
+    assert!(ledger.force_enqueue("2026-12-05", 100, NOW).unwrap());
+    assert_eq!(ledger.get_job("2026-12-05").unwrap().unwrap().not_before, 0);
+
+    ledger.claim_due(1, NOW).unwrap();
+    assert!(!ledger.force_enqueue("2026-12-05", 100, NOW).unwrap());
+}
+
+#[test]
 fn claim_orders_by_priority_then_newest_date_and_marks_running() {
     let mut ledger = memory_ledger();
     assert!(ledger.enqueue("2026-12-03", 80, NOW).unwrap());

@@ -186,6 +186,8 @@ bun run cli stations 北京 --limit 20
 bun run cli stops G1
 bun run cli snapshots list
 bun run cli snapshots sync --date 2026-12-05 --days 4 --budget 4
+bun run cli snapshots sync --date 2026-12-05 --force --budget 4
+bun run cli snapshots status --date 2026-12-07 --station 北京南 --budget 24
 bun run cli snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
 bun run cli snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
 bun run cli snapshots train G1 --date 2026-12-07
@@ -210,7 +212,9 @@ bun run build:cli   # 打成单文件可执行程序 packages/cli/dist/yizhuan
 SQLite（`<数据目录>/snapshots.db`），缺数据时回退单份 `列车时刻表.txt` 并提示。
 `--sync` 会在查询前按 `[D-2, D+maxArrivalDays]` 窗口做有限刷新，`--sync-budget N`
 控制本次最多刷新几个服务日；`snapshots list` 只盘点、不联网，`snapshots sync`
-可单独维护。
+可单独维护。怀疑本地快照过旧时，用 `snapshots sync --force` 忽略 TTL 和失败退避
+重抓整窗；它仍受 `--budget` 限制，也不会抢占正在执行的任务。整日时刻表来自路路通，
+12306 继续负责单趟停站、开行状态和在线余票 / 票价增强。
 
 Web 查询同样会在缺少乘车日快照时先按需补全再出结果。补全失败时回退到已有快照并
 在页面明确提示。`TRAIN_SNAPSHOT_WRITE=0` 可关闭 Web 写接口。
@@ -227,6 +231,9 @@ JSON 放在 `dates[]` 中逐日返回，每段车次带实际 `serviceDate`。
 `--keep-min N` 调整最少保留份数。
 `snapshots station` 读取按站按日发车索引，用于一次查看某站在多天里的发车；
 缺少索引的快照在第一次查询时自动补建，清理快照时索引一起删除。
+`snapshots status` 主动核验某站某日发车的 12306 开行状态，结果写入逐车状态表；
+默认只核验过期项，`--force` 忽略缓存重核，`--budget 0` 只盘点不联网。它只覆盖
+该站发车车次，不替代路路通的整日时刻表。
 `snapshots discovery-stats` 读取补全观测表，按日期、站对与来源汇总写入率、
 未变 / 跳过原因 / 失败、预算限制，以及换乘段重查前后的方案数；它只读本地
 SQLite，缺少原始原因的记录显示为未归因。

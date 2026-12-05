@@ -8,7 +8,7 @@ import { SqliteIdentityStore } from '../src/server/identityStore';
 import { SqliteServiceStatusStore } from '../src/server/serviceStatusStore';
 import { SqliteSnapshotStore } from '../src/server/snapshotStore';
 import { SnapshotSynchronizer } from '../src/server/snapshotSync';
-import { snapshotWindow } from '../src/server/snapshotLedger';
+import { SnapshotLedger, snapshotWindow } from '../src/server/snapshotLedger';
 import type { UpdateOutcome } from '../src/types';
 import { emptyUpdateOutcome } from '../src/types';
 import { NodeBridge } from './nodeBridge';
@@ -209,6 +209,32 @@ describe('SnapshotSynchronizer', () => {
     }
   });
 
+  it('force 绕过 TTL 重抓整窗，但预算仍然生效', async () => {
+    const dir = tempDir();
+    const store = new SqliteSnapshotStore(path.join(dir, 'snapshots.db'));
+    let calls = 0;
+    const sync = makeSync(dir, async (serviceDate) => {
+      calls++;
+      await store.write(serviceDate, timetable(serviceDate));
+      return success(serviceDate);
+    }, () => Date.parse('2026-11-30T00:00:00Z'));
+
+    try {
+      await sync.syncWindow('2026-12-05', 0, 4);
+      expect(calls).toBe(3);
+
+      const forced = await sync.syncWindow('2026-12-05', 0, 2, true);
+      expect(calls).toBe(5);
+      expect(forced.refreshed).toEqual(['2026-12-05', '2026-12-04']);
+      expect(forced.remaining).toBe(1);
+      expect(forced.entries.find((entry) => entry.state !== 'fresh')?.state)
+        .toBe('stale');
+    } finally {
+      sync.close();
+      store.close();
+    }
+  });
+
   it('网络失败写入退避，预算内不再重试', async () => {
     const dir = tempDir();
     let calls = 0;
@@ -232,6 +258,56 @@ describe('SnapshotSynchronizer', () => {
       const inventory = await sync.inventory();
       expect(inventory.jobs.every((job) => job.notBefore > clock)).toBe(true);
     } finally {
+      sync.close();
+    }
+  });
+
+  it('force 绕过失败退避并重新尝试', async () => {
+    const dir = tempDir();
+    let calls = 0;
+    const clock = Date.parse('2026-11-30T00:00:00Z');
+    const sync = makeSync(dir, async () => {
+      calls++;
+      return failure('network');
+    }, () => clock);
+
+    try {
+      await sync.syncWindow('2026-12-05', 0, 3);
+      await sync.syncWindow('2026-12-05', 0, 3);
+      expect(calls).toBe(3);
+
+      const forced = await sync.syncWindow('2026-12-05', 0, 3, true);
+      expect(calls).toBe(6);
+      expect(forced.failed.length).toBe(3);
+    } finally {
+      sync.close();
+    }
+  });
+
+  it('force 不抢占正在执行的日期', async () => {
+    const dir = tempDir();
+    const db = path.join(dir, 'snapshots.db');
+    const clock = Date.parse('2026-11-30T00:00:00Z');
+    let calls = 0;
+    const sync = makeSync(dir, async (serviceDate) => {
+      calls++;
+      return success(serviceDate);
+    }, () => clock);
+    const ledger = new SnapshotLedger(db);
+
+    try {
+      await sync.enqueue('2026-12-05', 0);
+      expect(ledger.claimDue(3, clock).length).toBe(3);
+
+      const forced = await sync.syncWindow('2026-12-05', 0, 4, true);
+      expect(calls).toBe(0);
+      expect(forced.refreshed).toEqual([]);
+      expect(forced.remaining).toBe(3);
+      expect(forced.entries.every((entry) => entry.state === 'stale')).toBe(true);
+      expect((await sync.inventory()).jobs.every((job) => job.state === 'running'))
+        .toBe(true);
+    } finally {
+      ledger.close();
       sync.close();
     }
   });

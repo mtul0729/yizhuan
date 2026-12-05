@@ -88,26 +88,26 @@ impl SnapshotSyncStore for FakeStore {
     }
 
     fn enqueue(&mut self, service_date: &str, priority: i64, now_ms: i64) -> Result<bool, String> {
-        let existing = self.jobs.get(service_date);
-        if !should_enqueue(existing, now_ms) {
+        if !should_enqueue(self.jobs.get(service_date), now_ms) {
             return Ok(false);
         }
-        let attempts = existing.map_or(0, |job| job.attempts);
-        self.jobs.insert(
-            service_date.to_string(),
-            RefreshJobRow {
-                service_date: service_date.to_string(),
-                state: crate::RefreshJobState::Pending,
-                priority,
-                attempts,
-                last_error: String::new(),
-                not_before: 0,
-                created_at: iso_at(now_ms)?,
-                started_at: String::new(),
-                finished_at: String::new(),
-            },
-        );
-        Ok(true)
+        self.put_pending_job(service_date, priority, now_ms)
+    }
+
+    fn force_enqueue(
+        &mut self,
+        service_date: &str,
+        priority: i64,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        if self
+            .jobs
+            .get(service_date)
+            .is_some_and(|job| job.state == crate::RefreshJobState::Running)
+        {
+            return Ok(false);
+        }
+        self.put_pending_job(service_date, priority, now_ms)
     }
 
     fn claim_due(&mut self, limit: usize, now_ms: i64) -> Result<Vec<RefreshJobRow>, String> {
@@ -207,6 +207,32 @@ impl SnapshotSyncStore for FakeStore {
             .insert(row.service_date.clone(), meta.clone());
         self.record_day_success(row, now_ms)?;
         Ok(Some(meta))
+    }
+}
+
+impl FakeStore {
+    fn put_pending_job(
+        &mut self,
+        service_date: &str,
+        priority: i64,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        let attempts = self.jobs.get(service_date).map_or(0, |job| job.attempts);
+        self.jobs.insert(
+            service_date.to_string(),
+            RefreshJobRow {
+                service_date: service_date.to_string(),
+                state: crate::RefreshJobState::Pending,
+                priority,
+                attempts,
+                last_error: String::new(),
+                not_before: 0,
+                created_at: iso_at(now_ms)?,
+                started_at: String::new(),
+                finished_at: String::new(),
+            },
+        );
+        Ok(true)
     }
 }
 
@@ -423,6 +449,56 @@ fn sync_window_reports_skipped_fresh_blocked_and_remaining() {
     assert_eq!(
         report.window.window.dates,
         vec!["2026-12-03", "2026-12-04", "2026-12-05"]
+    );
+}
+
+#[test]
+fn force_sync_ignores_ttl_and_backoff_but_keeps_budget() {
+    let mut store = FakeStore::default();
+    store.add_snapshot("2026-12-05", 7);
+    store.day("2026-12-05", ServiceDayStatus::Ok);
+    store.add_snapshot("2026-12-04", 6);
+    store.job("2026-12-04", crate::RefreshJobState::Pending, NOW + 60_000);
+    let materializer = ScriptedMaterializer::new(vec![
+        Ok(UpdateOutcome::ok("2026-12-05", 7, "v2")),
+        Ok(UpdateOutcome::ok("2026-12-04", 6, "v2")),
+    ]);
+    let mut sync = SnapshotSynchronizer::new(&mut store, materializer).with_force(true);
+
+    let report = sync.sync_window("2026-12-05", 0, 2, NOW).unwrap();
+    assert_eq!(report.refreshed, vec!["2026-12-05", "2026-12-04"]);
+    assert!(report.skipped.is_empty());
+    assert_eq!(report.remaining, 1);
+    assert_eq!(
+        report
+            .entries
+            .iter()
+            .find(|entry| entry.service_date == "2026-12-03")
+            .unwrap()
+            .state,
+        SnapshotPlanState::Stale
+    );
+}
+
+#[test]
+fn force_sync_does_not_preempt_running_day() {
+    let mut store = FakeStore::default();
+    store.job("2026-12-05", crate::RefreshJobState::Running, 0);
+    store.job("2026-12-04", crate::RefreshJobState::Pending, NOW + 60_000);
+    let mut sync =
+        SnapshotSynchronizer::new(&mut store, ScriptedMaterializer::new(vec![])).with_force(true);
+
+    let planned = sync.enqueue("2026-12-05", 0, NOW).unwrap();
+    assert_eq!(
+        sync.store.jobs["2026-12-05"].state,
+        crate::RefreshJobState::Running
+    );
+    assert_eq!(sync.store.jobs["2026-12-04"].not_before, 0);
+    assert!(
+        planned
+            .entries
+            .iter()
+            .all(|entry| entry.state == SnapshotPlanState::Stale)
     );
 }
 

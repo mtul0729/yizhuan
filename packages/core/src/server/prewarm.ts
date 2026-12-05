@@ -19,6 +19,8 @@ export interface SnapshotPrewarmerOptions extends SnapshotSynchronizerOptions {
   days?: number;
   /** 单次预建最多刷新几个服务日，默认 2。 */
   budget?: number;
+  /** 忽略 TTL 与失败退避，强制刷新整窗。 */
+  force?: boolean;
   /** 两次预建的间隔，默认 6 小时。 */
   intervalMs?: number;
   /** 启动后首次预建的延迟，默认 5 分钟。 */
@@ -81,7 +83,12 @@ export class SnapshotPrewarmer {
       ttlMs: this.options.ttlMs ?? 6 * HOUR,
     });
     try {
-      const report = await sync.syncWindow(today, this.days, this.budget);
+      const report = await sync.syncWindow(
+        today,
+        this.days,
+        this.budget,
+        this.options.force === true,
+      );
       await sync.prune({
         today,
         keepPastDays: this.options.keepPastDays,

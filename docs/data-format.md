@@ -137,6 +137,12 @@ derived_provenance_state(key, fingerprint, updated_at)
 停站不足两站、缺 `train_no` 或 12306 返回停站明显少于本地时一律跳过，保留本地
 数据；站名只差“站 / 车站 / 火车站”后缀时沿用本地写法。
 
+`snapshots status --date --station` 从 `station_departure` 取该站某日全部发车，
+按 `RunStatus` 逐车核验 12306 开行状态，写入 `train_service_status`。默认只核验
+过期项，按 `checked_at` 从旧到新排序；`--force` 忽略内存与持久化状态缓存，
+`--budget 0` 只盘点待核验数量、不联网。输出中的 `remaining` 是受预算限制后
+仍未核验的车次数；该命令不补整日时刻表，整日表仍来自路路通。
+
 Web 搜索还会按查询站对补全：首次查 A→B 的某天时，用 12306 车站大屏分别查 A、
 B 两站，取两站都出现的车次与快照对比；缺失车次逐趟拉停站，确认 A 在 B 之前后
 写入覆盖。大屏结果放 `upstream_cache` 的 `station-board` 命名空间（默认 10 分钟，
@@ -224,6 +230,12 @@ bun run cli snapshots list --data-dir data/base
 # 按乘车日窗口有限刷新；预算与 TTL 防止放大成全量抓取
 bun run cli snapshots sync --date 2026-12-05 --days 4 --budget 4
 
+# 忽略 TTL 与失败退避，强制重抓整窗；仍受预算限制
+bun run cli snapshots sync --date 2026-12-05 --force --budget 4
+
+# 主动核验某站某日发车的 12306 开行状态；0 预算只盘点
+bun run cli snapshots status --date 2026-12-07 --station 北京南 --budget 24
+
 # 查询前显式同步同一窗口，再按刷新后的快照搜索
 bun run cli search 北京 上海 --date 2026-12-05 --sync
 
@@ -256,6 +268,8 @@ bun run cli provenance --kind manual-stop --all
 `POST /api/snapshots/sync`，或手动执行 `snapshots sync` / `snapshots prewarm`。
 清理用 `snapshots prune` 的 `--keep-past`、`--keep-future`、`--keep-min` 控制。
 按需查询仍会在快照缺失或超过 TTL 时同步当前窗口。
+`snapshots sync --force` 只绕过 TTL 和失败退避，不绕过 `--budget`，也不会抢占正在
+执行的任务。整日时刻表主源仍是路路通；12306 用于单趟停站、开行状态和在线增强。
 
 ## 数据来源与可信度层级
 

@@ -254,6 +254,9 @@ pub(crate) struct SnapshotSyncArgs {
     /// 本次最多刷新几个服务日
     #[arg(long, default_value_t = 4)]
     pub(crate) budget: usize,
+    /// 忽略 TTL 与失败退避，强制刷新整窗（仍受预算限制）
+    #[arg(long)]
+    pub(crate) force: bool,
     /// 快照新鲜期（分钟）
     #[arg(long, default_value_t = 10)]
     pub(crate) ttl: i64,

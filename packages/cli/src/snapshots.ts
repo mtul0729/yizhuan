@@ -2,8 +2,11 @@
 import {
   addDaysIso,
   formatHmWithDay,
+  isFreshServiceStatus,
   isIsoDate,
   isoDate,
+  RunStatus,
+  type ServiceStatusRecord,
   ServiceCalendar,
 } from '@yizhuan/core';
 import {
@@ -37,6 +40,7 @@ import { parseDate } from './update';
 export const SNAPSHOTS_OPTIONS = [
   'date', 'days', 'budget', 'ttl', 'keep-past', 'keep-future', 'keep-min',
   'with-temp', 'no-temp', 'cache-dir', 'db', 'from', 'to', 'station', 'train-no',
+  'force',
 ];
 
 interface SyncCliResult {
@@ -67,6 +71,7 @@ export interface SnapshotSyncCliOptions {
   budget: number;
   ttlMinutes?: number;
   includeTemp?: boolean;
+  force?: boolean;
   log?: (line: string) => void;
 }
 
@@ -94,6 +99,7 @@ export async function syncTravelWindow(options: SnapshotSyncCliOptions) {
       isoDate(options.travelDate),
       options.days,
       options.budget,
+      options.force === true,
     );
   } finally {
     synchronizer.close();
@@ -214,6 +220,7 @@ async function runSync(args: ParsedArgs): Promise<void> {
     budget: num(args, 'budget', 4, 0, 16),
     ttlMinutes: num(args, 'ttl', 10, 1, 1440),
     includeTemp: has(args, 'with-temp'),
+    force: has(args, 'force'),
     log,
   });
   if (json) {
@@ -256,6 +263,7 @@ async function runPrewarm(args: ParsedArgs): Promise<void> {
     days: num(args, 'days', 6, 0, 14),
     budget: num(args, 'budget', 2, 0, 16),
     ttlMs: num(args, 'ttl', 360, 1, 10080) * 60 * 1000,
+    force: has(args, 'force'),
     keepPastDays: num(args, 'keep-past', 3, 0, 365),
     keepFutureDays: optionalNum(args, 'keep-future', 0, 365),
     keepMinSnapshots: num(args, 'keep-min', 1, 1, 1000),
@@ -291,6 +299,104 @@ async function runPrewarm(args: ParsedArgs): Promise<void> {
   if (report.failed.length > 0) {
     log('有 ' + report.failed.length + ' 个服务日失败，已记入账本，后续按退避重试。');
   }
+}
+
+/** 主动核验某站某日发车的 12306 开行状态，结果写入逐车状态表。 */
+async function runStatus(args: ParsedArgs): Promise<void> {
+  assertPositionals(
+    args,
+    1,
+    1,
+    'yizhuan snapshots status --date YYYY-MM-DD --station <站名> [选项]',
+  );
+  const dateText = str(args, 'date');
+  if (!dateText) throw new UsageError('snapshots status 需要 --date YYYY-MM-DD');
+  if (!isIsoDate(dateText)) throw new UsageError('--date 需要 YYYY-MM-DD');
+  const station = str(args, 'station');
+  if (!station) throw new UsageError('snapshots status 需要 --station <站名>');
+  const budget = num(args, 'budget', 24, 0, 128);
+  const force = has(args, 'force');
+  const json = has(args, 'json');
+  const location = resolveWritableDataDir(str(args, 'data-dir'));
+  const dbPath = snapshotDbPath(location.dir, str(args, 'db'));
+  const cacheDir = snapshotCacheDir(str(args, 'cache-dir'));
+  const bridge = new NodeBridge({ root: location.dir, dataDir: location.dir, cacheDir });
+  const workspace = new SnapshotWorkspace({ path: dbPath });
+  let rows: Array<{ trainCode: string; status: RunStatus }> = [];
+  let departures = 0;
+  let remaining = 0;
+  try {
+    const codes: string[] = [];
+    const seen = new Set<string>();
+    const found = workspace.stationDepartures.query(station, dateText, dateText).rows;
+    for (let i = 0; i < found.length; i++) {
+      const code = ServiceCalendar.baseCode(found[i].trainCode);
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      codes.push(code);
+    }
+    departures = codes.length;
+    const stored = force
+      ? new Map<string, ServiceStatusRecord>()
+      : await workspace.serviceStatus.readMany(codes, dateText);
+    const nowMs = Date.now();
+    const pending = codes.filter((code) =>
+      force || !isFreshServiceStatus(stored.get(code) || null, nowMs));
+    if (!force) {
+      pending.sort((left, right) =>
+        (stored.get(left)?.checkedAt || 0) - (stored.get(right)?.checkedAt || 0));
+    }
+    const selected = pending.slice(0, budget);
+    remaining = pending.length - selected.length;
+    const statuses = selected.length > 0
+      ? await ServiceCalendar.statuses(selected, parseDate(dateText), bridge, {
+        store: workspace.serviceStatus,
+        force,
+      })
+      : new Map<string, RunStatus>();
+    rows = selected.map((trainCode) => ({
+      trainCode,
+      status: statuses.get(trainCode) ?? RunStatus.Unknown,
+    }));
+  } finally {
+    workspace.close();
+  }
+  const running = rows.filter((row) => row.status === RunStatus.Running).length;
+  const stopped = rows.filter((row) => row.status === RunStatus.Stopped).length;
+  const unknown = rows.length - running - stopped;
+  if (json) {
+    process.stdout.write(JSON.stringify({
+      station,
+      serviceDate: dateText,
+      departures,
+      budget,
+      checked: rows.length,
+      running,
+      stopped,
+      unknown,
+      remaining,
+      trains: rows,
+    }, null, 2) + '\n');
+    return;
+  }
+  process.stdout.write(
+    '站名：' + station + '\n' +
+    '服务日：' + dateText + '\n' +
+    '发车车次：' + departures + '；本次核验：' + rows.length +
+    '；运行 ' + running + ' / 停运 ' + stopped + ' / 未知 ' + unknown +
+    '；待核验：' + remaining + '\n',
+  );
+  for (let i = 0; i < rows.length; i++) {
+    process.stdout.write(
+      rows[i].trainCode + '\t' + runStatusText(rows[i].status) + '\n',
+    );
+  }
+}
+
+function runStatusText(status: RunStatus): string {
+  if (status === RunStatus.Running) return '运行';
+  if (status === RunStatus.Stopped) return '停运';
+  return '未知';
 }
 
 /** 为已经核验过的车次补 12306 `train_no`，并刷新站名电报码。 */
@@ -745,6 +851,16 @@ export async function runSnapshots(args: ParsedArgs): Promise<void> {
     await runPrewarm(args);
     return;
   }
+  if (sub === 'status') {
+    assertPositionals(
+      args,
+      1,
+      1,
+      'yizhuan snapshots status --date YYYY-MM-DD --station <站名> [选项]',
+    );
+    await runStatus(args);
+    return;
+  }
   if (sub === 'identity') {
     assertPositionals(args, 1, 1, 'yizhuan snapshots identity --date YYYY-MM-DD [选项]');
     await runIdentity(args);
@@ -769,7 +885,7 @@ export async function runSnapshots(args: ParsedArgs): Promise<void> {
     return;
   }
   throw new UsageError(
-    'snapshots 只支持 list、sync、prewarm、identity、prune、station、discovery-stats 或 train，收到：' + sub,
+    'snapshots 只支持 list、sync、prewarm、status、identity、prune、station、discovery-stats 或 train，收到：' + sub,
   );
 }
 
