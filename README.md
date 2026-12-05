@@ -261,6 +261,22 @@ bun run cli update --apply  # 写入；自动快照，校验失败回滚
 
 完整的 `search` 筛选、模式和输出选项见 `bun run cli help search`。
 
+## Agent skill（skills + CLI）
+
+`skills/yizhuan-travel/` 是面向 agent 的出行规划 skill：agent 负责追问、站点消歧、
+拆段和取舍，CLI 负责提供时刻表、换乘和票价事实。适合从一个模糊的出行想法开始，
+例如“下周末去杭州，别太折腾”或“成都去敦煌，路上住一晚也行”。
+
+把 skill 链接到所用 agent 的 skills 目录即可。在克隆后的仓库根目录执行，
+以 Codex 为例：
+
+```bash
+ln -s "$PWD/skills/yizhuan-travel" "${CODEX_HOME:-$HOME/.codex}/skills/yizhuan-travel"
+```
+
+skill 优先调用 `PATH` 上的 `yizhuan`，找不到时回退到 `bun run cli`。它不会另起一套
+搜索逻辑，所有时刻表事实仍由本仓库 CLI 给出。
+
 ## 搜索算法
 
 普通模式是分层标签搜索，多换乘是束搜索，拆段是对高铁段的后处理替换。
