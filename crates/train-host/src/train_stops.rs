@@ -19,6 +19,17 @@ const REQUEST_ATTEMPTS: usize = 3;
 /// 请求失败只打印日志并返回空列表，让上层给出“没有返回完整停站”，
 /// 与 TypeScript 的降级路径一致。
 pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<String>, String> {
+    fetch_train_stops_with(train_no, service_date, request_text, |ms| {
+        thread::sleep(Duration::from_millis(ms));
+    })
+}
+
+fn fetch_train_stops_with(
+    train_no: &str,
+    service_date: &str,
+    mut request: impl FnMut(&str) -> Result<HttpResponse, String>,
+    mut sleep: impl FnMut(u64),
+) -> Result<Vec<String>, String> {
     if train_no.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -29,7 +40,7 @@ pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<Strin
     );
     let mut last_error = String::new();
     for attempt in 0..REQUEST_ATTEMPTS {
-        match request_text(&url) {
+        match request(&url) {
             Ok(response) if !response.body.trim().is_empty() => {
                 return Ok(parse_train_stops_json(&response.body));
             }
@@ -37,7 +48,7 @@ pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<Strin
             Err(error) => last_error = error,
         }
         if attempt + 1 < REQUEST_ATTEMPTS {
-            thread::sleep(Duration::from_millis(500 * (attempt as u64 + 1)));
+            sleep(500 * (attempt as u64 + 1));
         }
     }
     eprintln!("12306 停站请求失败：{last_error}");
@@ -75,22 +86,28 @@ pub async fn fetch_train_stops_async(
 }
 
 fn request_text(url: &str) -> Result<HttpResponse, String> {
+    crate::pacing::wait_blocking(crate::pacing::Lane::TrainStops);
     let response = http_client::shared()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .map_err(|error| format!("请求失败：{error}"))?;
-    http_client::text_response(response)
+    let response = http_client::text_response(response)?;
+    crate::pacing::observe(crate::pacing::Lane::TrainStops, response.signal());
+    Ok(response)
 }
 
 async fn request_text_async(url: &str) -> Result<HttpResponse, String> {
+    crate::pacing::wait(crate::pacing::Lane::TrainStops).await;
     let response = http_client::shared_async()
         .get(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
         .send()
         .await
         .map_err(|error| format!("请求失败：{error}"))?;
-    http_client::text_response_async(response).await
+    let response = http_client::text_response_async(response).await?;
+    crate::pacing::observe(crate::pacing::Lane::TrainStops, response.signal());
+    Ok(response)
 }
 
 /// 解析 12306 停站响应。兼容 `data.data` 包装与直接数组。
@@ -206,5 +223,24 @@ mod tests {
     fn encodes_query_values() {
         assert_eq!(encode_query("24000000G10L"), "24000000G10L");
         assert_eq!(encode_query("a b"), "a%20b");
+    }
+
+    #[test]
+    fn failure_keeps_three_attempts_and_existing_backoff() {
+        let mut attempts = 0;
+        let mut sleeps = Vec::new();
+        let result = fetch_train_stops_with(
+            "240000G9",
+            "2026-12-07",
+            |_url| {
+                attempts += 1;
+                Err("timeout".to_string())
+            },
+            |ms| sleeps.push(ms),
+        )
+        .unwrap();
+        assert!(result.is_empty());
+        assert_eq!(attempts, REQUEST_ATTEMPTS);
+        assert_eq!(sleeps, vec![500, 1000]);
     }
 }

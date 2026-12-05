@@ -25,6 +25,8 @@ const RECOVERY_SUCCESSES: u32 = 10;
 pub enum Lane {
     /// 车站大屏：响应最大，单次可达数百 KB。
     StationBoard,
+    /// 单趟停站：响应约 1KB，单次约 128–136ms。
+    TrainStops,
     /// 车次身份前缀搜索。
     TrainIdentity,
     /// 余票、票价、正晚点与账号请求。
@@ -36,6 +38,8 @@ impl Lane {
     pub const fn interval(self) -> Duration {
         match self {
             Self::StationBoard => Duration::from_millis(70),
+            // 与实测单次往返时间接近：串行补全不会额外变慢，同时限制并发查询的突发。
+            Self::TrainStops => Duration::from_millis(140),
             Self::TrainIdentity => Duration::from_millis(140),
             Self::Online => Duration::from_millis(500),
         }
@@ -216,6 +220,7 @@ mod tests {
         let pacer = Arc::new(Pacer::new());
         let started = Instant::now();
         pacer.wait(Lane::StationBoard).await;
+        pacer.wait(Lane::TrainStops).await;
         pacer.wait(Lane::TrainIdentity).await;
         pacer.wait(Lane::Online).await;
         assert_eq!(started.elapsed(), Duration::ZERO);
@@ -269,6 +274,32 @@ mod tests {
             },
         );
         pacer.wait(Lane::Online).await;
+        assert_eq!(started.elapsed(), RATE_LIMIT_COOLDOWN);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn train_stops_brake_is_independent_from_station_board() {
+        let pacer = Arc::new(Pacer::new());
+        pacer.observe(
+            Lane::TrainStops,
+            UpstreamSignal::RateLimited {
+                status: 429,
+                retry_after: None,
+            },
+        );
+        assert_eq!(
+            pacer.current_interval(Lane::TrainStops),
+            Lane::TrainStops.interval() * 2
+        );
+        assert_eq!(
+            pacer.current_interval(Lane::StationBoard),
+            Lane::StationBoard.interval()
+        );
+
+        let started = Instant::now();
+        pacer.wait(Lane::StationBoard).await;
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        pacer.wait(Lane::TrainStops).await;
         assert_eq!(started.elapsed(), RATE_LIMIT_COOLDOWN);
     }
 
