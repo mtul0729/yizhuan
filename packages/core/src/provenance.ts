@@ -1,7 +1,33 @@
 /** 派生数据来源：同城接驳、手动补站、站台与站点文件的可追溯元组。 */
 import { formatHm } from './text';
-import type { TimetableData } from './timetable';
-import type { CityLinkSource, ManualStop } from './types';
+import type { CityLink, CityLinkSource, ManualStop } from './types';
+
+interface ProvenanceStation {
+  name: string;
+  hasCoord: boolean;
+  links: CityLink[];
+}
+
+interface ProvenanceManifestFile {
+  name: string;
+  size: number;
+  sha256: string;
+}
+
+interface ProvenanceManifest {
+  dataVersion: string;
+  generatedAt: string;
+  files: ProvenanceManifestFile[];
+}
+
+/** `buildDerivedProvenance` 实际读取的时刻表字段，避免依赖具体加载器类型。 */
+export interface TimetableLike {
+  dataVersion: string;
+  serviceDate: string;
+  stations: ProvenanceStation[];
+  platforms: { size: number };
+  manifest?: ProvenanceManifest | null;
+}
 
 export type DerivedProvenanceKind =
   | 'city-link'
@@ -58,7 +84,7 @@ function pairKey(a: string, b: string): string {
  * 避免为几千条估算边放大数据库。
  */
 export function buildDerivedProvenance(
-  data: TimetableData,
+  data: TimetableLike,
   manualStops: ManualStop[],
   options: { checkedAt?: string; includePlatforms?: boolean } = {},
 ): DerivedProvenanceBuild {

@@ -9,9 +9,9 @@ import {
   PROVENANCE_PRIORITY_LOCAL,
   PROVENANCE_PRIORITY_MANUAL,
   PROVENANCE_PRIORITY_OFFICIAL,
+  type TimetableLike,
 } from '../src/provenance';
 import { SqliteProvenanceStore } from '../src/server/provenanceStore';
-import { TimetableData } from '../src/timetable';
 
 const dirs: string[] = [];
 
@@ -25,20 +25,25 @@ afterEach(() => {
   while (dirs.length > 0) fs.rmSync(dirs.pop() as string, { recursive: true, force: true });
 });
 
-function sampleData(): TimetableData {
-  const data = new TimetableData();
-  data.dataVersion = '20261130';
-  data.serviceDate = '2026-12-01';
-  data.manifest = {
-    schemaVersion: 1,
+function sampleData(): TimetableLike {
+  const data: TimetableLike = {
     dataVersion: '20261130',
     serviceDate: '2026-12-01',
-    generatedAt: '2026-11-30T01:00:00.000Z',
-    files: [{ name: '站台信息.txt', size: 42, sha256: 'abc123' }],
+    manifest: {
+      dataVersion: '20261130',
+      generatedAt: '2026-11-30T01:00:00.000Z',
+      files: [{ name: '站台信息.txt', size: 42, sha256: 'abc123' }],
+    },
+    stations: [
+      { name: '北京南', hasCoord: false, links: [] },
+      { name: '北京', hasCoord: false, links: [] },
+      { name: '上海', hasCoord: false, links: [] },
+    ],
+    platforms: new Map<string, string>(),
   };
-  const a = data.newStation('北京南');
-  const b = data.newStation('北京');
-  const c = data.newStation('上海');
+  const a = 0;
+  const b = 1;
+  const c = 2;
   data.stations[a].links.push({
     to: b,
     minutes: 30,
