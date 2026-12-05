@@ -110,14 +110,13 @@ impl NetworkStoppedVerifier {
         let mut statuses = HashMap::new();
         let mut pending = Vec::new();
         for code in &unique {
-            if !force {
-                if let Some(record) = stored
+            if !force
+                && let Some(record) = stored
                     .get(code)
                     .filter(|record| record.source == "12306" && is_fresh(record, self.now_ms))
-                {
-                    statuses.insert(code.clone(), record.status);
-                    continue;
-                }
+            {
+                statuses.insert(code.clone(), record.status);
+                continue;
             }
             pending.push(code.clone());
         }

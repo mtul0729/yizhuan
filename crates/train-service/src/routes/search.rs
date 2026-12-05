@@ -173,10 +173,10 @@ fn run_search(
             } = prepared;
             let mut options = options.clone();
             let origin =
-                effective_candidates(&payload.from, &payload.origin_candidates, &city_index);
+                effective_candidates(&payload.from, &payload.origin_candidates, city_index);
             let destination =
-                effective_candidates(&payload.to, &payload.destination_candidates, &city_index);
-            if origin_uses_city_semantics(&payload.from, &payload.origin_candidates, &city_index) {
+                effective_candidates(&payload.to, &payload.destination_candidates, city_index);
+            if origin_uses_city_semantics(&payload.from, &payload.origin_candidates, city_index) {
                 options.include_same_city_at_start = false;
             }
             let verifier = context
