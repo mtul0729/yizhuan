@@ -1,4 +1,4 @@
-import { PRODUCT_SEARCH_DEFAULTS } from '@yizhuan/core';
+import { PRODUCT_SEARCH_DEFAULTS } from '../shared/searchRequest';
 
 export interface EmptyDiagnosisInput {
   from: string;

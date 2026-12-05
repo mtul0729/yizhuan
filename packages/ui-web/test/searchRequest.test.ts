@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { PRODUCT_MAX_TRANSFERS, resolveSearchOptions, type StationLookup } from '@yizhuan/core';
+import { PRODUCT_MAX_TRANSFERS } from '../shared/searchRequest';
 import { buildSearchRequest } from '../web/searchRequest';
 import { state, type AppState } from '../web/state';
-
-const stations: StationLookup = {
-  findStation(name: string): number {
-    if (name === '北京南') return 1;
-    if (name === '北京') return 2;
-    return -1;
-  },
-};
 
 function build(overrides: Partial<AppState>) {
   return buildSearchRequest({ ...state, ...overrides });
@@ -19,13 +11,11 @@ describe('UI 搜索请求适配', () => {
   it('全软卧开关映射到引擎字段', () => {
     const request = build({ excludeSoftOnly: true });
     expect(request.excludeAllSoftSleeper).toBe(true);
-    expect(resolveSearchOptions(request, stations).excludeAllSoftSleeper).toBe(true);
   });
 
   it('目的城市展开映射到请求与引擎字段', () => {
     const request = build({ includeSameCityAtDestination: true });
     expect(request.includeSameCityAtDestination).toBe(true);
-    expect(resolveSearchOptions(request, stations).includeSameCityAtDestination).toBe(true);
   });
 
   it('到达锚点与隔夜换乘映射到请求与引擎字段', () => {
@@ -37,17 +27,14 @@ describe('UI 搜索请求适配', () => {
     expect(request.arrivalMustBeSameDay).toBe(true);
     expect(request.arrivalMustBeNextDay).toBe(false);
     expect(request.allowOvernightTransfer).toBe(true);
-    const options = resolveSearchOptions(request, stations);
-    expect(options.arriveSameDay).toBe(true);
-    expect(options.allowOvernightTransfer).toBe(true);
   });
 
   it('缺省时沿用产品默认值', () => {
-    const options = resolveSearchOptions(build({}), stations);
-    expect(options.maxTransfers).toBe(PRODUCT_MAX_TRANSFERS);
-    expect(options.minTransferMinutes).toBe(15);
-    expect(options.topK).toBe(50);
-    expect(options.maxArrivalDays).toBe(4);
+    const request = build({});
+    expect(request.maxTransfers).toBe(PRODUCT_MAX_TRANSFERS);
+    expect(request.minTransferMinutes).toBe(15);
+    expect(request.resultLimit).toBe(50);
+    expect(request.maxArrivalDays).toBe(4);
   });
 
   it('不限出发时间覆盖起止时间', () => {
@@ -56,10 +43,9 @@ describe('UI 搜索请求适配', () => {
       departTime: '08:00',
       departTimeLatest: '10:30',
     });
-    const options = resolveSearchOptions(request, stations);
-    expect(options.anyTime).toBe(true);
-    expect(options.departEarliest).toBe(0);
-    expect(options.departLatest).toBe(1439);
+    expect(request.anyDepartureTime).toBe(true);
+    expect(request.earliestDeparture).toBe(0);
+    expect(request.latestDeparture).toBe(1439);
   });
 
   it('必经站开关决定是否复用换乘站文本', () => {

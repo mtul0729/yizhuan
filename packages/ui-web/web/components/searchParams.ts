@@ -1,6 +1,6 @@
 /** 查询工作台：路线与日期优先，其余参数按需展开。 */
-import { PRODUCT_MAX_TRANSFERS } from '@yizhuan/core';
 import { todayLocalIso } from '../../shared/text';
+import { PRODUCT_MAX_TRANSFERS } from '../../shared/searchRequest';
 import {
   button,
   checkbox,
