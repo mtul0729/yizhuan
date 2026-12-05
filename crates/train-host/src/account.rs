@@ -362,7 +362,7 @@ impl<T: OnlineTransport> AccountClient<T> {
                 Err(error) => {
                     last_error = error;
                     if attempt == 0 {
-                    tokio::time::sleep(Duration::from_millis(400)).await;
+                        tokio::time::sleep(Duration::from_millis(400)).await;
                     }
                 }
             }
@@ -385,14 +385,15 @@ impl<T: OnlineTransport> AccountClient<T> {
         if ticket.is_empty() {
             return Err("12306 没有返回登录票据".to_string());
         }
-        let second = self.post(
-            UAMAUTHCLIENT,
-            &[("tk", ticket.as_str())],
-            "https://kyfw.12306.cn/otn/passport?redirect=/otn/login/userLogin",
-            timeout,
-            false,
-        )
-        .await?;
+        let second = self
+            .post(
+                UAMAUTHCLIENT,
+                &[("tk", ticket.as_str())],
+                "https://kyfw.12306.cn/otn/passport?redirect=/otn/login/userLogin",
+                timeout,
+                false,
+            )
+            .await?;
         let code = number_code(&second, "result_code");
         if !code.is_empty() && code != "0" {
             return Err(non_empty_or(message_of(&second), "12306 登录票据无效"));

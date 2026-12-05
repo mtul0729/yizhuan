@@ -205,9 +205,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if let Some(table) = cached {
             return Ok(table);
         }
-        let response =
-            self.get_with_retry(STATION_NAMES, &[("accept", "*/*")], self.options.timeout())
-                .await?;
+        let response = self
+            .get_with_retry(STATION_NAMES, &[("accept", "*/*")], self.options.timeout())
+            .await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 站名表返回 HTTP {}", response.status));
         }
@@ -252,15 +252,16 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if let Some(session) = cached {
             return Ok(session);
         }
-        let response = self.get_with_retry(
-            LEFT_TICKET_INIT,
-            &[
-                ("accept", "text/html,application/xhtml+xml"),
-                ("user-agent", ONLINE_USER_AGENT),
-            ],
-            self.options.timeout(),
-        )
-        .await?;
+        let response = self
+            .get_with_retry(
+                LEFT_TICKET_INIT,
+                &[
+                    ("accept", "text/html,application/xhtml+xml"),
+                    ("user-agent", ONLINE_USER_AGENT),
+                ],
+                self.options.timeout(),
+            )
+            .await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 余票会话初始化返回 HTTP {}", response.status));
         }
@@ -334,13 +335,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             if allow_redirect && next != session.path {
                 session.path = next.clone();
-                let (payload, warnings) = Box::pin(self.fetch_left_ticket_payload(
-                    session,
-                    date,
-                    from_code,
-                    to_code,
-                    false,
-                ))
+                let (payload, warnings) = Box::pin(
+                    self.fetch_left_ticket_payload(session, date, from_code, to_code, false),
+                )
                 .await?;
                 return Ok((
                     payload,
@@ -363,13 +360,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
             let next = normalize_left_ticket_path(next_url);
             if next != session.path {
                 session.path = next.clone();
-                let (payload, warnings) = Box::pin(self.fetch_left_ticket_payload(
-                    session,
-                    date,
-                    from_code,
-                    to_code,
-                    false,
-                ))
+                let (payload, warnings) = Box::pin(
+                    self.fetch_left_ticket_payload(session, date, from_code, to_code, false),
+                )
                 .await?;
                 return Ok((
                     payload,
@@ -511,15 +504,16 @@ impl<T: OnlineTransport> OnlineClient<T> {
         let cookie = lock(&self.session)
             .as_ref()
             .map_or_else(String::new, |session| session.cookie.clone());
-        match self.price(&TicketPriceInput {
-            train_no: lookup.train_no,
-            date: query.date.clone(),
-            from_station_no: lookup.from_station_no,
-            to_station_no: lookup.to_station_no,
-            seat_types: lookup.seat_types,
-            cookie,
-        })
-        .await
+        match self
+            .price(&TicketPriceInput {
+                train_no: lookup.train_no,
+                date: query.date.clone(),
+                from_station_no: lookup.from_station_no,
+                to_station_no: lookup.to_station_no,
+                seat_types: lookup.seat_types,
+                cookie,
+            })
+            .await
         {
             Ok(prices) => attach_prices(&mut items, &prices),
             Err(error) => warnings.push(format!("票价未查询：{}", safe_message(&error))),
@@ -803,7 +797,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

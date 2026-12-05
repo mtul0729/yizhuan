@@ -3,12 +3,12 @@
 use std::path::Path;
 
 use async_trait::async_trait;
+use tokio::sync::Mutex;
 use train_core::ParsedUpcomingTrips;
 use train_host::account::{
     AccountClient, AccountError, AccountOptions, AccountQrPoll, AccountQrStart, AccountStatus,
 };
 use train_host::online::HttpTransport;
-use tokio::sync::Mutex;
 
 /// 可注入的账号入口；测试用它替换真实 12306 访问。
 #[async_trait]
@@ -32,7 +32,6 @@ impl LocalAccountRunner {
             client: Mutex::new(AccountClient::new(HttpTransport, options)),
         }
     }
-
 }
 
 #[async_trait]

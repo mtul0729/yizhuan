@@ -5,8 +5,8 @@
 
 use std::sync::OnceLock;
 
-use reqwest::blocking::Client;
 use reqwest::Client as AsyncClient;
+use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 
 fn build(policy: Policy) -> Client {
