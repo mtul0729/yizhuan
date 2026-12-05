@@ -730,6 +730,8 @@ fn set_search_report_matches_serial_and_parallel() {
     for run in &parallel.origins {
         assert!(origins.contains(&run.origin));
         assert_eq!(run.journeys, 2);
+        assert!(run.expand + run.assemble <= run.elapsed);
+        assert!(run.expand + run.assemble > std::time::Duration::ZERO);
     }
     assert_eq!(
         serial

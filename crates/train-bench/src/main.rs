@@ -151,6 +151,10 @@ struct CaseReport {
 #[serde(rename_all = "camelCase")]
 struct RunReport {
     wall_ms: f64,
+    #[serde(default)]
+    expand_ms: f64,
+    #[serde(default)]
+    assemble_ms: f64,
     peak_alloc_bytes: usize,
     journeys: usize,
     stats: String,
@@ -164,6 +168,10 @@ struct OriginReport {
     station_id: usize,
     station: String,
     elapsed_ms: f64,
+    #[serde(default)]
+    expand_ms: f64,
+    #[serde(default)]
+    assemble_ms: f64,
     candidates: usize,
     journeys: usize,
 }
@@ -172,6 +180,10 @@ struct OriginReport {
 #[serde(rename_all = "camelCase")]
 struct SerialReport {
     wall_ms: f64,
+    #[serde(default)]
+    expand_ms: f64,
+    #[serde(default)]
+    assemble_ms: f64,
     peak_alloc_bytes: usize,
     sum_origin_ms: f64,
     origins: Vec<OriginReport>,
@@ -189,6 +201,10 @@ struct RunSummary {
     max_ms: f64,
     mean_ms: f64,
     stdev_ms: f64,
+    #[serde(default)]
+    expand_ms: f64,
+    #[serde(default)]
+    assemble_ms: f64,
     peak_alloc_bytes: usize,
     journeys: usize,
     stats: String,
@@ -461,8 +477,12 @@ fn run_serial(data: &train_core::Timetable, case: &PreparedCase) -> SerialReport
     let peak = alloc::peak_bytes();
     let origin_reports = origin_reports(data, &report);
     let sum_origin_ms = origin_reports.iter().map(|origin| origin.elapsed_ms).sum();
+    let expand_ms: f64 = origin_reports.iter().map(|origin| origin.expand_ms).sum();
+    let assemble_ms: f64 = origin_reports.iter().map(|origin| origin.assemble_ms).sum();
     SerialReport {
         wall_ms: millis(wall),
+        expand_ms: round3(expand_ms),
+        assemble_ms: round3(assemble_ms),
         peak_alloc_bytes: peak,
         sum_origin_ms: round3(sum_origin_ms),
         origins: origin_reports,
@@ -480,8 +500,12 @@ fn run_report(
 ) -> RunReport {
     let origins = origin_reports(data, &report);
     let result = report.result;
+    let expand_ms: f64 = origins.iter().map(|origin| origin.expand_ms).sum();
+    let assemble_ms: f64 = origins.iter().map(|origin| origin.assemble_ms).sum();
     RunReport {
         wall_ms: millis(wall),
+        expand_ms: round3(expand_ms),
+        assemble_ms: round3(assemble_ms),
         peak_alloc_bytes: peak,
         journeys: result.journeys.len(),
         stats: result.stats.clone(),
@@ -502,6 +526,8 @@ fn origin_reports(data: &train_core::Timetable, report: &SearchSetReport) -> Vec
                 .map(|station| station.name.clone())
                 .unwrap_or_else(|| format!("#{}", origin.origin)),
             elapsed_ms: millis(origin.elapsed),
+            expand_ms: millis(origin.expand),
+            assemble_ms: millis(origin.assemble),
             candidates: origin.candidates,
             journeys: origin.journeys,
         })
@@ -525,27 +551,29 @@ fn summarize(runs: &[RunReport]) -> Result<RunSummary> {
     };
     let mut walls: Vec<f64> = runs.iter().map(|run| run.wall_ms).collect();
     walls.sort_by(f64::total_cmp);
+    let mut expands: Vec<f64> = runs.iter().map(|run| run.expand_ms).collect();
+    expands.sort_by(f64::total_cmp);
+    let mut assembles: Vec<f64> = runs.iter().map(|run| run.assemble_ms).collect();
+    assembles.sort_by(f64::total_cmp);
     let mean = walls.iter().sum::<f64>() / walls.len() as f64;
     let variance = walls
         .iter()
         .map(|value| (value - mean).powi(2))
         .sum::<f64>()
         / walls.len() as f64;
-    let median = if walls.len().is_multiple_of(2) {
-        (walls[walls.len() / 2 - 1] + walls[walls.len() / 2]) / 2.0
-    } else {
-        walls[walls.len() / 2]
-    };
+    let median_wall = median(&walls);
     let p95_index = ((walls.len() as f64 * 0.95).ceil() as usize)
         .saturating_sub(1)
         .min(walls.len() - 1);
     Ok(RunSummary {
         min_ms: round3(walls[0]),
-        median_ms: round3(median),
+        median_ms: round3(median_wall),
         p95_ms: round3(walls[p95_index]),
         max_ms: round3(*walls.last().unwrap_or(&walls[0])),
         mean_ms: round3(mean),
         stdev_ms: round3(variance.sqrt()),
+        expand_ms: round3(median(&expands)),
+        assemble_ms: round3(median(&assembles)),
         peak_alloc_bytes: runs
             .iter()
             .map(|run| run.peak_alloc_bytes)
@@ -570,6 +598,14 @@ fn result_hash(result: &SearchResult) -> String {
         feed(journey.signature().as_bytes());
     }
     format!("{hash:016x}")
+}
+
+fn median(sorted: &[f64]) -> f64 {
+    if sorted.len().is_multiple_of(2) {
+        (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0
+    } else {
+        sorted[sorted.len() / 2]
+    }
 }
 
 fn millis(duration: Duration) -> f64 {
@@ -638,7 +674,15 @@ fn print_report(report: &BenchReport, baseline_path: Option<&Path>) -> Result<()
             case.summary.result_hash,
             if case.consistent { "yes" } else { "NO" },
         );
+        println!(
+            "     phases expand {:.1} ms / assemble {:.1} ms（逐起点求和，中位次）",
+            case.summary.expand_ms, case.summary.assemble_ms
+        );
         if let Some(serial) = &case.serial {
+            println!(
+                "     serial phases expand {:.1} ms / assemble {:.1} ms",
+                serial.expand_ms, serial.assemble_ms
+            );
             let slowest = serial
                 .origins
                 .iter()

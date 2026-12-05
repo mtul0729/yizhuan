@@ -6,6 +6,8 @@
 
 - 并行搜索的墙钟耗时分布（中位数、P95、标准差）
 - 同一场景串行执行的墙钟耗时，以及每个起点自己的耗时和产出
+- 搜索的 `expand`（逐轮展开、同城松弛与剪枝）和 `assemble`（拼装、过滤、
+  去重与排序）分阶段耗时
 - 串行与并行的结果指纹是否一致
 - 搜索期间进程堆分配峰值
 
@@ -45,6 +47,10 @@ nix develop --command cargo run --release -p train-bench -- \
 - `parallel`：`--repeat` 次并行执行的中位墙钟。
 - `serial`：整轮串行执行的墙钟；下面的 `serial-sum` 是各起点耗时之和，
   与串行墙钟接近说明计时开销很小。
+- `phases`：分阶段耗时，`expand` 覆盖逐轮车次扫描、标签生成、同城松弛和
+  剪枝，`assemble` 只覆盖从终点标签拼装方案、过滤、去重和排序。JSON 中对应
+  `expandMs` / `assembleMs`。并行运行的阶段耗时是各起点之和，不是墙钟；
+  只有串行运行的 `expand + assemble` 可以直接与 `wallMs` 对比。
 - `speedup`：`serial / parallel`，只反映本次运行，不是理论上限。
 - `peak-heap`：搜索调用期间进程堆分配峰值，由基准自带的计数 allocator
   统计，**不是 RSS**，也不含线程栈、映射文件和分配器保留的空闲页。

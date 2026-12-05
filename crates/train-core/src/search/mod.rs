@@ -34,6 +34,10 @@ pub enum SearchSetExecution {
 pub struct OriginSearchTiming {
     pub origin: usize,
     pub elapsed: Duration,
+    /// 逐轮展开（含同城松弛和标签剪枝）的总耗时。
+    pub expand: Duration,
+    /// 从终点标签拼装、过滤、去重和排序的总耗时。
+    pub assemble: Duration,
     pub candidates: usize,
     pub journeys: usize,
 }
@@ -263,6 +267,8 @@ pub fn search_set_with_report(
         timings.push(OriginSearchTiming {
             origin: run.origin,
             elapsed: run.elapsed,
+            expand: run.expand,
+            assemble: run.assemble,
             candidates: run.candidates,
             journeys: run.journeys,
         });
@@ -300,9 +306,17 @@ const SET_SEARCH_MAX_WORKERS: usize = 8;
 struct OriginRun {
     origin: usize,
     elapsed: Duration,
+    expand: Duration,
+    assemble: Duration,
     candidates: usize,
     journeys: usize,
     result: SearchResult,
+}
+
+struct SearchOutcome {
+    result: SearchResult,
+    expand: Duration,
+    assemble: Duration,
 }
 
 fn search_origin(
@@ -310,16 +324,20 @@ fn search_origin(
     origin: usize,
     destinations: &[usize],
     opt: &SearchOptions,
-) -> SearchResult {
+) -> SearchOutcome {
     let origin_destinations: Vec<usize> = destinations
         .iter()
         .copied()
         .filter(|&station| station != origin)
         .collect();
     if origin_destinations.is_empty() {
-        return SearchResult {
-            journeys: Vec::new(),
-            stats: "候选 0 条".to_string(),
+        return SearchOutcome {
+            result: SearchResult {
+                journeys: Vec::new(),
+                stats: "候选 0 条".to_string(),
+            },
+            expand: Duration::ZERO,
+            assemble: Duration::ZERO,
         };
     }
     search_internal(data, origin, &origin_destinations, opt)
@@ -341,12 +359,15 @@ fn timed_origin(
     opt: &SearchOptions,
 ) -> OriginRun {
     let started = Instant::now();
-    let result = search_origin(data, origin, destinations, opt);
+    let outcome = search_origin(data, origin, destinations, opt);
+    let result = outcome.result;
     let candidates = candidate_count(&result);
     let journeys = result.journeys.len();
     OriginRun {
         origin,
         elapsed: started.elapsed(),
+        expand: outcome.expand,
+        assemble: outcome.assemble,
         candidates,
         journeys,
         result,
@@ -407,13 +428,18 @@ fn search_internal(
     from: usize,
     to: &[usize],
     opt: &SearchOptions,
-) -> SearchResult {
+) -> SearchOutcome {
     if from >= data.stations.len() || to.iter().any(|&station| station >= data.stations.len()) {
-        return SearchResult {
-            journeys: Vec::new(),
-            stats: "候选 0 条".to_string(),
+        return SearchOutcome {
+            result: SearchResult {
+                journeys: Vec::new(),
+                stats: "候选 0 条".to_string(),
+            },
+            expand: Duration::ZERO,
+            assemble: Duration::ZERO,
         };
     }
+    let expand_started = Instant::now();
     let max_rounds = opt.max_transfers.min(3) + 1;
     let mut terminal_targets = vec![false; data.stations.len()];
     for &station in to {
@@ -479,7 +505,14 @@ fn search_internal(
             );
         }
     }
-    assemble(data, &store, &terminal_rounds, to, opt)
+    let expand = expand_started.elapsed();
+    let assemble_started = Instant::now();
+    let result = assemble(data, &store, &terminal_rounds, to, opt);
+    SearchOutcome {
+        result,
+        expand,
+        assemble: assemble_started.elapsed(),
+    }
 }
 
 /// 直达查询：只展开一趟车，不涉及换乘、同城接驳或数据补全。
