@@ -250,8 +250,8 @@ yizhuan snapshots train G1 --date 2026-12-07
 # 查询某站在服务日区间内的发车（默认今天前 2 天到后 7 天）
 yizhuan snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
 
-# 空闲预建：未来 7 天（窗口另含回看 2 天），单次最多 2 个；失败只记账
-yizhuan snapshots prewarm --days 6 --budget 2
+# 手动预建：从起始日覆盖 6 天（窗口另含回看 2 天），单次最多 2 个；失败只记账
+yizhuan snapshots sync --date 2026-12-05 --days 6 --budget 2
 
 # 手动清理：删掉 3 天前的过去快照，未来日期全部保留，且至少留最新 1 份
 yizhuan snapshots prune --keep-past 3
@@ -267,7 +267,7 @@ yizhuan provenance --kind manual-stop --all
 与账本留在服务端 `snapshots.db`，不生成按日 txt，也不生成虚拟路径。
 
 没有后台预建开关；需要预建时调用
-`POST /api/snapshots/sync`，或手动执行 `snapshots sync` / `snapshots prewarm`。
+`POST /api/snapshots/sync`，或手动执行 `snapshots sync --date <起始日> --days N`。
 清理用 `snapshots prune` 的 `--keep-past`、`--keep-future`、`--keep-min` 控制。
 按需查询仍会在快照缺失或超过 TTL 时同步当前窗口。
 `snapshots sync --force` 只绕过 TTL 和失败退避，不绕过 `--budget`，也不会抢占正在

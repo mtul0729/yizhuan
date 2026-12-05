@@ -18,6 +18,20 @@ YIZHUAN_JSON=1 yizhuan search 北京南 上海虹桥
 应设置 `YIZHUAN_JSON=1`。不要把值为 `--json` 的普通参数误当成开关；是否需要
 JSON 由 clap 解析结果和 `YIZHUAN_JSON` 决定。
 
+## 命令输出形状
+
+当前版本不同命令的 JSON 外壳并不完全一致，调用方应按命令读取：
+
+- `search`：对象，方案在 `plans[]`，方案字段用 camelCase（如
+  `durationMinutes`、`transfers`、`highSpeedLegs`）。
+- `direct`：方案数组，每个元素就是一条方案，不再包 `plans`；字段用 snake_case
+  （如 `duration_minutes`、`transfer_count`、`legs`）。
+- `multi`、`split`：对象，方案在 `plans[]`，方案字段用 snake_case。
+- `snapshots render`：输出时刻表正文，不是 JSON。
+
+不要用一个通用解析器假设所有命令同构。字段命名若在后续版本统一，会按早期阶段
+策略更新本文和对应测试。
+
 ## 退出码
 
 | 退出码 | 含义 |

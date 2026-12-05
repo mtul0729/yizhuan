@@ -1,6 +1,6 @@
 ---
 name: yizhuan-travel
-description: 用驿转（yizhuan）CLI 把模糊的中国铁路出行想法收敛成可执行方案。用户说“下周末想去杭州”“从北京去上海，别太折腾”“成都去敦煌，路上住一晚也行”“顺便去苏州”“帮我看看怎么中转”时使用；也用于查站点、车次、换乘可行性、票价与正晚点。时刻表事实只来自本机 yizhuan CLI。
+description: 用驿转（yizhuan）CLI 把模糊的中国铁路出行想法收敛成可执行方案。用户说“下周末想去杭州”“从北京去上海，别太折腾”“成都去敦煌，路上住一晚也行”“顺便去苏州”“帮我看看怎么中转”时使用；也用于查站点、车次、换乘可行性、票价与正晚点，以及快照同步、数据校验和时刻表更新。时刻表事实只来自本机 yizhuan CLI。
 ---
 
 # 驿转出行规划
@@ -8,6 +8,10 @@ description: 用驿转（yizhuan）CLI 把模糊的中国铁路出行想法收�
 把模糊意图变成 2–4 个可比较的铁路方案。CLI 是事实来源，你负责追问、拆段和取舍。
 本 skill 随公开仓库分发，位于 `.agents/skills/yizhuan-travel/`；在仓库根目录启动
 Codex 会自动发现，不需要另外安装。
+
+用户不需要先学命令，也不需要启动 Web 服务。把仓库克隆到本机、构建一次 CLI，在仓库
+根目录打开 agent，直接说“下周末去杭州，别太折腾”即可。你负责把需求翻译成下面的
+命令，并在写入数据前征得同意。
 
 ## 找到 CLI
 
@@ -19,7 +23,7 @@ Codex 会自动发现，不需要另外安装。
 
 仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun，也不要改用其他数据源。
 下文用 `yizhuan` 代指实际入口。凡是要引用给用户的时刻、车次、票价，都用
-`--json` 调用。三者都找不到时先问用户仓库或数据目录的位置。
+`--json` 调用。都找不到时先问用户仓库或数据目录的位置。
 
 先看数据状态：
 
@@ -35,6 +39,32 @@ yizhuan snapshots list --json
 只想核验某站某日发车的开行状态时，用
 `yizhuan snapshots status --date ... --station <站名> --json`；默认只核验过期项，
 `--force` 重核，`--budget 0` 只盘点。它不补整日时刻表，整日方案仍用 `search`。
+
+## 命令地图
+
+全部功能在同一个 `yizhuan` 二进制里。参数记不清时先运行
+`yizhuan <命令> --help`，不要猜。所有查询和盘点命令都支持 `--json`；
+`snapshots render` 输出时刻表正文，是例外。
+
+| 用户想做什么 | 命令 |
+| --- | --- |
+| 默认的中转换乘规划 | `search <出发站> <目的站> [选项]` |
+| 无解时找共同中转枢纽 | `hubs --from ... --to ...` |
+| 明确不要换乘 | `direct --from ... --to ...` |
+| 愿意多换乘，或普通搜索组合不够 | `multi --from ... --to ...` |
+| 把高铁 / 动车段拆成多段比较 | `split --from ... --to ...` |
+| 查车站、做城市消歧 | `stations <关键字>` |
+| 查某车次停站 | `stops <车次>` |
+| 余票、票价、正晚点、车内换座 | `online <车次> --date ... --from ... --to ...` |
+| 看数据版本与规模 | `info`、`stats` |
+| 盘点或刷新日期快照 | `snapshots list`、`snapshots plan`、`snapshots sync` |
+| 查某站在日期区间内的发车 | `snapshots station <站名> --from ... --to ...` |
+| 核验某站某日开行状态 | `snapshots status --date ... --station ...` |
+| 更新时刻表 | `update`（默认 dry-run） |
+| 校验数据、查来源 | `data-check`、`provenance` |
+
+`search` 本身也接受 `--mode multi` 和 `--mode split`，搜索算法与独立命令等价；独立
+命令参数更少，只做一种模式时更直接。两者的 JSON 字段命名不同，见下面的“读数”说明。
 
 ## 对齐出行意图
 
@@ -93,7 +123,8 @@ yizhuan search 北京南 上海虹桥 \
 实际钟点，不要直接当作出行时刻。城市语义优先用 `stations` 展开两端后分别查；只有
 用户明确接受“从同城另一站出发”时才加 `--same-city`。
 
-读数时以 `plans[].legs[]` 为准：
+`search` 的 JSON 是对象，方案在 `plans[]`，字段用 camelCase。读数时以
+`plans[].legs[]` 为准：
 
 - `travelDate` 是目标日，`dataAsOf` 是实际使用的快照日
 - `legs[].train`、`from`、`to`、`depart`、`arrive`、`serviceDate`
@@ -114,6 +145,62 @@ yizhuan search 北京南 上海虹桥 \
 不要把状态核验结果当成完整时刻表。
 入选方案在联网可用时再去掉 `--no-verify` 重跑一次；结果有变化就告诉用户。
 
+### 三种搜索模式
+
+- `search` 默认 `normal`：分层标签搜索，适合大多数“帮我排个方案”。
+- `multi`：多换乘束搜索，默认最多 3 次换乘；普通模式组合不够、或用户明确愿意多换乘时用。
+- `split`：先算一个最优方案，再把其中的高铁 / 动车段拆成更短区间；适合比较“多段换乘是否更便宜 / 更灵活”。
+
+`multi` 和 `split` 也必须遵守用户的时间窗、车型、换乘次数和预算约束。拆段不是把两段
+独立行程合成一张联程票；用户要“先去 A 再去 B”时仍然分别查。
+
+### 只查直达
+
+用户说“不要换乘”“只看直达”时：
+
+```bash
+yizhuan direct --from 北京南 --to 上海虹桥 \
+  --date 2026-12-12 --before 18:00 --json
+```
+
+`direct` 不展开换乘。注意它的最晚出发参数是 `--before`，不是 `search` 的
+`--depart-before`；还支持 `--arrive-after`、`--arrive-before`、`--same-day`、
+`--next-day`、`--max-arrival-days`、`--types`、`--top`。
+
+它的 JSON 是**数组**，每个元素就是一条方案，不再包一层 `plans`；字段用 snake_case：
+`duration_minutes`、`transfer_count`、`arrival_day_offset`、`high_speed_legs`、
+`legs[]`。`transfer_count` 应为 0。初次筛选可加 `--no-discover` 避免按查询补全。
+
+### 多换乘束搜索
+
+普通 `search` 的最高换乘次数不够，或用户接受“多换几次但能到”时：
+
+```bash
+yizhuan multi --from 北京 --to 敦煌 \
+  --date 2026-12-12 --max-transfers 3 --overnight --json
+```
+
+常用约束：`--min-transfer`、`--slack`、`--transfer-station`、`--must-pass`、
+`--ban`、`--same-city`、`--overnight`、`--profile`。其中 `--overnight` 把单次
+等待放宽到 12 小时、总时长放宽到 48 小时；不加时不要假设可以隔夜。
+
+`multi` 的 JSON 是对象，方案在 `plans[]`，字段用 snake_case：
+`duration_minutes`、`transfer_count`、`arrival_day_offset`、`high_speed_legs`、
+`legs[]`（`legs[]` 内是 `code`、`from`、`to`、`depart`、`arrive`、`service_date`）。
+
+### 拆段替换
+
+用户想比较“先到中间站再换乘”是否比一张直达票更合适时：
+
+```bash
+yizhuan split --from 北京南 --to 上海虹桥 \
+  --date 2026-12-12 --top 20 --json
+```
+
+`split` 会先找出一个可行方案，再把其中的高铁 / 动车段拆开替换。读结果时重点看
+`plans[].legs[]` 的分段、`duration_minutes`、换乘等待和 `transfer_count`；它的
+JSON 字段也是 snake_case。分段多不等于更便宜，票价未核验时不要替用户下结论。
+
 ## 无结果与放宽
 
 按顺序试，每步只放宽一个条件：
@@ -132,9 +219,73 @@ yizhuan search 北京南 上海虹桥 \
 yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 ```
 
-这条命令访问本机 yizhuan 服务端；服务未运行或上游失败时会返回不可用。票价只在
-成功返回时引用，失败就明确说“未核验票价”，不要估算。时刻表可行不等于有票。
+这条命令由 CLI 直连 12306，需要网络；上游失败时会返回不可用，不影响离线搜索。
+票价只在成功返回时引用，失败就明确说“未核验票价”，不要估算。时刻表可行不等于有票。
 用户把预算当硬约束时，未核验票价就不能说“在预算内”。
+
+加 `--seat-change` 会查同车分段（车内换座）：CLI 先从本地停站枚举切分点，再逐段
+查余票，两段都有票才返回。它需要本地停站数据；缺数据时先查 `stops` 或同步快照。
+
+## 数据、快照与运维
+
+这些命令不是每次规划都要跑。用户问“数据新不新”“为什么查不到”“帮我同步/更新”
+时再用。默认先跑只读盘点，再决定是否写入。
+
+### 数据规模与来源
+
+- `yizhuan info --json`：数据目录、版本、站点与车次规模。
+- `yizhuan stats --date ... --json`：时刻表载入统计；指定日期后按快照窗口统计。
+- `yizhuan data-check --json`：只读校验时刻表、站名、经纬度、站台和清单。
+  `--write-manifest` 会生成清单，先征得用户同意。
+- `yizhuan provenance --json`：盘点同城接驳、手动补站、站台等派生数据的来源、
+  优先级、核验时间和版本；支持 `--kind`、`--source`、`--key`、`--all`。
+
+### 快照
+
+- `yizhuan snapshots list --json`：看已有哪些服务日。
+- `yizhuan snapshots plan --date ... --json`：只盘点新鲜 / 过期 / 退避状态，不入队、不联网。
+- `yizhuan snapshots enqueue --date ...`：把缺失或过期的服务日写入刷新队列，不联网。
+- `yizhuan snapshots sync --date ... --budget 4`：盘点、入队并用路路通离线包刷新；
+  会联网并写入。`--force` 忽略 TTL 和失败退避，仍受预算限制。
+- `yizhuan snapshots station 北京南 --from ... --to ... --json`：读按站按日发车索引。
+- `yizhuan snapshots status --date ... --station ... --json`：主动核验 12306 开行状态；
+  默认只核验过期项，`--force` 重核，`--budget 0` 只盘点。结果写逐车状态表。
+- `yizhuan snapshots train <车次> --date ...`：单趟局部同步，只补或校正一趟车的停站。
+- `yizhuan snapshots discover --date ... --from ... --to ...`：用 12306 车站大屏补全
+  查询站对缺失的车次；默认预算 4。
+- `yizhuan snapshots identity --date ...`：为已核验车次补 12306 `train_no`，并导入站名电报码。
+- `yizhuan snapshots discovery-stats --json`：只读统计按查询补全的产出、跳过原因和重查效果。
+- `yizhuan snapshots render --runtime <离线目录> --date ...`：解析路路通离线包并渲染
+  某日时刻表正文，不写数据库；输出是正文，不是 JSON。
+- `yizhuan snapshots prune`：删除保留窗口之外的快照、账本和过期状态。会删数据，
+  执行前必须向用户确认范围。
+
+`snapshots sync`、`status`、`train`、`discover`、`identity` 默认写本机 state，不接受
+仓库种子目录作为写入目标。快照窗口默认带回看 2 天，`--days` 控制最晚到达日。
+
+### 更新时刻表
+
+`yizhuan update` 默认 dry-run：下载、解析并报告差异，不写数据。只有用户明确要求
+写入时才加 `--apply`；写入会自动快照，校验失败回滚。常用参数：
+
+- `--date YYYY-MM-DD`：开行日期，默认本地今天。
+- `--with-temp` / `--no-temp`：是否从 12306 补录临客。
+- `--no-new-stations`：不自动新建车站。
+- `--cache-dir`：路路通离线包缓存目录。
+
+更新和同步都可能访问外网。失败时先说明是网络、上游还是本地数据问题，不要反复重试
+同一个写入命令。
+
+## 写入与错误处理
+
+规划阶段默认只读；`search --sync`、`snapshots sync/enqueue/prune/train/discover/identity/status`、
+`update --apply`、`data-check --write-manifest` 会写本地数据，执行前先在回复里说明
+将要改变什么。删除类命令（`snapshots prune`）尤其要先确认。
+
+所有查询和盘点命令加 `--json`；需要参数错误也返回 JSON 时设 `YIZHUAN_JSON=1`。
+退出码 `2` 表示参数错误，读 `code=invalid_args`，按 `usage` 修正后重试，不要原样重试；
+退出码 `1` 表示运行失败，读 `code=command_failed`，说明缺数据、网络或磁盘原因，再决定
+是否同步、更新或改日期。不要解析 `message` 文案，稳定字段是退出码和 `code`。
 
 ## 返程与多段
 

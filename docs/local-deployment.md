@@ -25,7 +25,7 @@
    搜索、按需同步、在线增强和 `/api/snapshots/*` 接口。
 2. `POST /api/update` 或页面上的更新按钮：从路路通离线包和 12306 更新时刻表，
    写本机 state，不碰仓库 `data/base`；写入前备份主数据文件，失败自动回滚。
-3. `POST /api/snapshots/sync` 或手动 `snapshots sync` / `snapshots prewarm`：
+3. `POST /api/snapshots/sync` 或手动 `snapshots sync`：
    按预算补未来日期的快照；需要时再手动跑 `snapshots prune`。
 4. 前端发布：改 UI 后手动 `bun run build` 并 `rsync` 到 `state/www`。
 

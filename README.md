@@ -2,6 +2,25 @@
 
 > yizhuan — 全国铁路中转换乘查询，跑在自己电脑上的单用户工具。
 
+## 推荐用法：agent + CLI
+
+这个仓库自带项目级 skill，第一批用户不需要学命令，也不需要先启动 Web UI。克隆后
+构建一次 CLI，在仓库根目录打开支持 `.agents/skills/` 的 agent（例如 Codex），直接
+说需求即可：
+
+```bash
+git clone https://github.com/mtul0729/yizhuan.git
+cd yizhuan
+cargo build -p train-cli
+```
+
+然后在这个目录里对 agent 说“帮我规划下周末北京去杭州，别太折腾”。agent 会自动读取
+`.agents/skills/yizhuan-travel/`，通过 `yizhuan` CLI 查站点、车次、换乘、票价和正晚点；
+需要时同步日期快照。skill 覆盖全部 CLI 功能，包括直达、多换乘、拆段、快照盘点与同步、
+数据校验、来源盘点和时刻表更新；写入或删除数据前会先征得同意。
+
+skill 不需要安装，也不需要 Bun。Web UI 仍然是可选界面；部署方式见下文。
+
 把列车中转查询的思路落到 Rust 核心与本机 Axum 服务；Rust 服务是唯一后端。
 这个项目最初源于群友的讨论与灵感，在此致敬群友。浏览器只提交查询参数并渲染
 结果，不承担时刻表解析、搜索、快照同步或 12306 核验。
@@ -116,8 +135,8 @@ Windows PowerShell 5.1。
 - `packages/ui-web/server/online/`：12306 只读在线增强；接口常量、样本契约、
   超时 / 缓存 / 限流集中维护。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
-- `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划 skill；在仓库根目录
-  启动 Codex 即自动发现。
+- `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划与数据运维 skill，
+  覆盖全部 CLI 命令；在仓库根目录启动 Codex 即自动发现。
 - `data/base/`：冻结的演示 / 测试种子；日期快照统一存 `<数据目录>/snapshots.db`，
   用种子目录读数据时改存本机 state。
 
@@ -201,7 +220,7 @@ yizhuan snapshots status --date 2026-12-07 --station 北京南 --budget 24
 yizhuan snapshots station 深圳 --from 2026-12-07 --to 2026-12-09
 yizhuan snapshots discovery-stats --from 2026-12-01 --to 2026-12-31
 yizhuan snapshots train G1 --date 2026-12-07
-yizhuan snapshots prewarm --days 6 --budget 2
+yizhuan snapshots sync --date 2026-12-05 --days 6 --budget 2
 yizhuan snapshots prune --keep-past 3
 yizhuan provenance --kind manual-stop --all
 yizhuan data-check --data-dir data/base
@@ -233,10 +252,11 @@ JSON 放在 `dates[]` 中逐日返回，每段车次带实际 `serviceDate`。
 多换乘模式默认只等 4 小时、总时长 24 小时；要接次日车次时加 `--overnight`，
 把单次等待放宽到 12 小时、总时长放宽到 48 小时。
 
-`snapshots prewarm` 是手动单次预建，默认覆盖未来 7 天（窗口另含回看 2 天）、
-单次最多刷新 2 个服务日；仓库不安装夜间 timer，需要时手动执行。单日失败
-只写账本，不影响查询。预建结束会自动清理 3 天前的过去快照与账本行，未来日期
-默认全部保留（远期快照可能很久才用一次），并且无论如何至少保留最新 1 份；
+需要预建未来快照时，手动运行
+`snapshots sync --date <起始日> --days 6 --budget 2`：窗口另含回看 2 天，单次
+最多刷新 2 个服务日；仓库不安装夜间 timer，需要时手动执行。单日失败只写账本，
+不影响查询。清理时用 `snapshots prune`，默认删除 3 天前的过去快照与账本行，
+未来日期全部保留（远期快照可能很久才用一次），并且无论如何至少保留最新 1 份；
 `snapshots prune` 可手动执行，用 `--keep-future N` 才会额外限制未来范围，
 `--keep-min N` 调整最少保留份数。
 `snapshots station` 读取按站按日发车索引，用于一次查看某站在多天里的发车；
@@ -255,12 +275,12 @@ SQLite，缺少原始原因的记录显示为未归因。
 `data-check` 只读校验时刻表、站名、经纬度、站台和 `数据清单.json`；
 `--write-manifest` 生成清单，`--strict` 让清单缺失或解析告警也返回非零。
 
-`online` 只访问本项目服务端（默认 `http://127.0.0.1:8766/api`，可用 `--api-base`
-覆盖），不直连 12306；服务未启动时会报连接错误。余票可用时列出席别、成人票价与
-折扣，并标出支持积分兑换的车次（不查询积分余额）。正晚点按发站查询当前预计
-时刻；官方只承诺覆盖临近 3 小时，远日期可能返回“查询失败”，此时按不可用降级。
+`online` 由 CLI 直连 12306，需要网络；上游失败时返回不可用，不影响离线搜索。
+余票可用时列出席别、成人票价与折扣，并标出支持积分兑换的车次（不查询积分余额）。
+正晚点按发站查询当前预计时刻；官方只承诺覆盖临近 3 小时，远日期可能返回“查询
+失败”，此时按不可用降级。
 
-加 `--seat-change` 会查同一列车的分段购票（车内换座）：服务端按停站枚举切分点，
+加 `--seat-change` 会查同一列车的分段购票（车内换座）：CLI 按停站枚举切分点，
 逐段查余票，两段都有票才返回，并给出换座站与分段价格。
 
 时刻表更新也走同一个入口，默认 dry-run：
@@ -286,6 +306,11 @@ yizhuan update --apply  # 写入；自动快照，校验失败回滚
 站点消歧、拆段和取舍，CLI 负责提供时刻表、换乘和票价事实。适合从一个模糊的出行
 想法开始，例如“下周末去杭州，别太折腾”或“成都去敦煌，路上住一晚也行”。
 
+它不只覆盖 `search`：`direct`（只查直达）、`multi`（多换乘束搜索）、`split`
+（拆段替换）、`stations` / `stops`、`online`（余票 / 票价 / 正晚点 / 车内换座）、
+`info` / `stats`、`snapshots` 全部子命令、`update`、`data-check` 和 `provenance`
+都在 skill 里有对应的使用场景。命令输出和错误码契约见 [docs/cli.md](docs/cli.md)。
+
 Codex 会从当前目录向上扫描 `.agents/skills/`，所以在仓库根目录打开 agent 即可自动
 发现，不需要安装：
 
@@ -301,7 +326,9 @@ cargo build -p train-cli
 
 skill 优先调用当前仓库构建出的 `target/debug/yizhuan`，避免误用系统里的旧版本；
 找不到时才回退到 `PATH` 里的 `yizhuan`。它不会另起一套搜索逻辑，所有时刻表事实
-仍由本仓库 CLI 给出。构建需要 Rust 工具链，不需要安装 Bun 也能查询。
+仍由本仓库 CLI 给出。构建需要 Rust 工具链，不需要安装 Bun 也能查询。遇到写入或
+删除数据的命令（例如 `update --apply`、`snapshots prune`），skill 会先说明影响并
+征得同意。
 
 ## 搜索算法
 

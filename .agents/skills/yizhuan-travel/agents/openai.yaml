@@ -1,4 +1,4 @@
 interface:
   display_name: "驿转出行规划"
-  short_description: "用驿转 CLI 查车次与换乘，把模糊出行想法收敛成方案"
+  short_description: "用驿转 CLI 查车次、换乘与票价，也能同步快照和更新数据"
   default_prompt: "用 $yizhuan-travel 帮我规划下周末从北京去杭州的火车行程，别太折腾。"
