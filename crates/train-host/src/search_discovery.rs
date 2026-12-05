@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use futures_util::StreamExt;
+use futures_util::TryStreamExt;
 use futures_util::stream;
 use train_core::{
     DEFAULT_DISCOVERY_TTL_MS, DISCOVERY_AUDIT_SOURCE, DISCOVERY_CACHE_NAMESPACE,
@@ -540,18 +540,20 @@ impl AsyncQueryDiscoveryPort for AsyncQueryDiscovery {
             })
             .collect();
         let this = &*self;
-        let outcomes = stream::iter(jobs.into_iter().map(
-            |(index, service_date, hub, to)| async move {
-                (index, this.discover(&service_date, &hub, &to, budget).await)
-            },
-        ))
-        .buffer_unordered(TRANSFER_DISCOVERY_CONCURRENCY)
-        .collect::<Vec<_>>()
-        .await;
+        let outcomes = stream::iter(jobs.into_iter().map(|job| {
+            Ok::<_, String>(async move {
+                let (index, service_date, hub, to) = job;
+                this.discover(&service_date, &hub, &to, budget)
+                    .await
+                    .map(|outcome| (index, outcome))
+            })
+        }))
+        .try_buffer_unordered(TRANSFER_DISCOVERY_CONCURRENCY)
+        .try_collect::<Vec<_>>()
+        .await?;
         let mut outcomes = outcomes;
         outcomes.sort_by_key(|(index, _)| *index);
         for (_, outcome) in outcomes {
-            let outcome = outcome?;
             result.changed |= outcome.created + outcome.updated > 0;
             result.remaining += outcome.remaining;
             result.results.push(outcome);
@@ -611,6 +613,7 @@ mod tests {
 
     const NOW: i64 = 1_796_119_200_000;
     const DATE: &str = "2026-12-07";
+    static TEMP_TREE_SEQ: AtomicUsize = AtomicUsize::new(0);
 
     struct TempTree(PathBuf);
 
@@ -625,9 +628,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        let seq = TEMP_TREE_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "train-host-discovery-{label}-{}-{nonce}",
-            std::process::id()
+            "train-host-discovery-{label}-{}-{nonce}-{seq}",
+            std::process::id(),
         ));
         fs::create_dir_all(&root).unwrap();
         TempTree(root)
@@ -715,6 +719,7 @@ mod tests {
         stop_errors: std::collections::HashMap<String, String>,
         board_calls: Mutex<Vec<String>>,
         stop_calls: Mutex<Vec<String>>,
+        finished_boards: Mutex<Vec<String>>,
         in_flight: AtomicUsize,
         max_in_flight: AtomicUsize,
     }
@@ -726,6 +731,7 @@ mod tests {
                 stop_errors: std::collections::HashMap::new(),
                 board_calls: Mutex::new(Vec::new()),
                 stop_calls: Mutex::new(Vec::new()),
+                finished_boards: Mutex::new(Vec::new()),
                 in_flight: AtomicUsize::new(0),
                 max_in_flight: AtomicUsize::new(0),
             }
@@ -751,6 +757,7 @@ mod tests {
                 tokio::time::sleep(*delay).await;
             }
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            self.finished_boards.lock().unwrap().push(hub.clone());
 
             let (code, train_no) = fixture_train(&hub);
             let mut by_station_name = std::collections::HashMap::new();
@@ -921,7 +928,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn async_transfer_returns_first_target_error_in_target_order() {
+    async fn async_transfer_fails_fast_without_waiting_for_slow_hubs() {
         let mut net = FakeDiscoveryNet::new();
         net.stop_errors
             .insert("2400G1".to_string(), "丙站失败".to_string());
@@ -949,7 +956,8 @@ mod tests {
             .await
             .unwrap_err();
 
-        // 丁站先失败，但串行语义应返回目标顺序里的第一个错误。
-        assert_eq!(error, "丙站失败");
+        // 丁站先失败；丙站的大屏请求还在途，应被取消而不是继续等待。
+        assert_eq!(error, "丁站失败");
+        assert_eq!(&*net.finished_boards.lock().unwrap(), &["丁站".to_string()]);
     }
 }
