@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,14 +17,17 @@ use train_core::lulutong::{
 };
 use train_core::{
     RunStatus, ServiceStatusRecord, SnapshotMaterializer, SnapshotWriteOptions,
-    StagedSnapshotCommit, UpdateFailure, UpdateOutcome, service_status_source_priority,
+    StagedSnapshotCommit, TimetableRecord, UpdateFailure, UpdateOutcome,
+    service_status_source_priority,
 };
 
+use crate::blocking::{BlockingBridge, run as blocking_run};
 use crate::http_client;
 
 use crate::lulutong_main_data::{MainDataUpdate, write_main_data};
 use crate::temp_supplement_runner::{
-    NetworkTempSupplementPort, TempSupplementPort, supplement_temporary_trains,
+    AsyncNetworkTempSupplementPort, AsyncTempSupplementPort, NetworkTempSupplementPort,
+    TempSupplementPort, supplement_temporary_trains, supplement_temporary_trains_async,
 };
 
 const VERSION_URL: &str = "http://down.lltskb.com/android.ver";
@@ -32,6 +36,12 @@ const DATA_URLS: [&str; 2] = [
     "http://down.lltskb.com/an.db",
 ];
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+type LogSink = Arc<Mutex<dyn FnMut(&str) + Send>>;
+
+fn emit_log(log: &LogSink, line: &str) {
+    log.lock().unwrap()(line);
+}
 
 /// 物化模式：`Snapshot` 只写日期快照，`All` 同时重写主数据文件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +242,268 @@ async fn read_text_trim_async(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+struct UpdatePlan {
+    date: Date,
+    runtime: PathBuf,
+    remote_version: String,
+    train_names: Vec<String>,
+    station_names: Vec<String>,
+    records: Vec<TimetableRecord>,
+    cancelled_codes: Vec<String>,
+}
+
+enum PlanLoad {
+    Ready(UpdatePlan),
+    Failed(UpdateOutcome),
+}
+
+enum SyncPrepare {
+    Ready(PreparedUpdate),
+    Failed(UpdateOutcome),
+}
+
+/// 先解包到临时目录验包，确认关键文件存在后才覆盖 `runtime`。
+fn extract_archive_at(
+    cache_root: &Path,
+    zip_path: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    let staging = cache_root.join("_unzip");
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(|error| format!("清理临时解包目录失败：{error}"))?;
+    }
+    fs::create_dir_all(&staging).map_err(|error| format!("创建临时解包目录失败：{error}"))?;
+
+    let result = extract_archive_files(zip_path, &staging, destination);
+    if result.is_ok() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+fn load_update_plan(
+    cache_root: &Path,
+    service_date: &str,
+    prepared: PreparedUpdate,
+    log: &LogSink,
+) -> Result<PlanLoad, String> {
+    let date: Date = service_date
+        .parse()
+        .map_err(|error| format!("解析服务日失败：{error}"))?;
+    fs::create_dir_all(cache_root).map_err(|error| format!("创建缓存目录失败：{error}"))?;
+    let runtime = cache_root.join("runtime");
+    let remote_version = prepared.remote_version;
+    if remote_version.is_empty() {
+        return Ok(PlanLoad::Failed(UpdateOutcome::failed(
+            service_date,
+            UpdateFailure::Network,
+            "无法获取远端数据版本号",
+        )));
+    }
+    if let Some(zip) = prepared.zip {
+        emit_log(log, "下载完成，正在解包 ...");
+        extract_archive_at(cache_root, &zip, &runtime)?;
+        emit_log(
+            log,
+            &format!(
+                "离线数据已更新（包内版本 {}）",
+                read_text_trim(&runtime.join("ver.txt"))
+            ),
+        );
+    }
+
+    emit_log(log, "正在解析图定列车数据 ...");
+    if !runtime.join("t_i").is_file()
+        || !runtime.join("s_i").is_file()
+        || !runtime.join("t_rule").is_file()
+    {
+        return Ok(PlanLoad::Failed(UpdateOutcome::failed(
+            service_date,
+            UpdateFailure::Validation,
+            "离线数据文件不完整（缺少 t_i 或 s_i）",
+        )));
+    }
+    let train_index =
+        fs::read(runtime.join("t_i")).map_err(|error| format!("读取离线车次索引失败：{error}"))?;
+    let station_index =
+        fs::read(runtime.join("s_i")).map_err(|error| format!("读取离线站名索引失败：{error}"))?;
+    let rule_text = fs::read(runtime.join("t_rule"))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|error| format!("读取离线开行规则失败：{error}"))?;
+    let train_names = read_index_file(&train_index);
+    let station_names = read_index_file(&station_index);
+    let rules = read_rule_file(&rule_text);
+    if train_names.is_empty() || station_names.is_empty() {
+        return Ok(PlanLoad::Failed(UpdateOutcome::failed(
+            service_date,
+            UpdateFailure::Validation,
+            "离线数据文件不完整（缺少 t_i 或 s_i）",
+        )));
+    }
+
+    let mut buckets = BTreeMap::new();
+    for entry in fs::read_dir(&runtime).map_err(|error| format!("读取离线数据目录失败：{error}"))?
+    {
+        let entry = entry.map_err(|error| format!("读取离线数据文件失败：{error}"))?;
+        let name = entry.file_name();
+        let Some(bucket) = crate::bucket_number(&name.to_string_lossy()) else {
+            continue;
+        };
+        let bytes = fs::read(entry.path()).map_err(|error| format!("读取离线分桶失败：{error}"))?;
+        buckets.insert(bucket, bytes);
+    }
+
+    let mut records = parse_all_buckets(&buckets, date, &train_names, &station_names, &rules);
+    emit_log(log, &format!("图定列车匹配到 {} 趟", records.len()));
+    if records.is_empty() {
+        let message = format!(
+            "按 {} 没有匹配到任何车次，未覆盖原有数据。请检查开行日期是否在数据版本 {remote_version} 的有效期内。",
+            slash_date(date)
+        );
+        emit_log(log, &message);
+        return Ok(PlanLoad::Failed(UpdateOutcome::failed(
+            service_date,
+            UpdateFailure::NoService,
+            &message,
+        )));
+    }
+
+    let mut cancelled_codes = Vec::new();
+    if let Ok(bytes) = fs::read(runtime.join("sch.dat")) {
+        let cancellations = read_cancellations(&bytes);
+        if !cancellations.is_empty() {
+            cancelled_codes = mark_cancelled(&mut records, date, &cancellations);
+            emit_log(
+                log,
+                &format!(
+                    "按路路通停运记录标记 {} 趟为低优先级停运",
+                    cancelled_codes.len()
+                ),
+            );
+        }
+    }
+    Ok(PlanLoad::Ready(UpdatePlan {
+        date,
+        runtime,
+        remote_version,
+        train_names,
+        station_names,
+        records,
+        cancelled_codes,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_update_plan(
+    plan: UpdatePlan,
+    data_dir: &Path,
+    now_ms: i64,
+    existing_train_count: usize,
+    mode: UpdateMode,
+    add_stations: bool,
+    added_temp: usize,
+    staged: &mut StagedSnapshotCommit,
+    log: &LogSink,
+) -> Result<UpdateOutcome, String> {
+    let UpdatePlan {
+        date,
+        runtime,
+        remote_version,
+        train_names,
+        station_names,
+        mut records,
+        cancelled_codes,
+    } = plan;
+    let service_date = staged.service_date().to_string();
+    let existing_train_count = if mode == UpdateMode::All {
+        count_timetable_file_trains(&read_text_trim(&data_dir.join("列车时刻表.txt")))
+    } else {
+        existing_train_count
+    };
+    if existing_train_count > 1000 && records.len() * 3 < existing_train_count {
+        let message = format!(
+            "按 {} 只匹配到 {} 趟车，而现有数据有 {existing_train_count} 趟，日期可能填错了，已取消写入（原有数据未改动）。",
+            slash_date(date),
+            records.len()
+        );
+        emit_log(log, &message);
+        return Ok(UpdateOutcome::failed(
+            &service_date,
+            UpdateFailure::Validation,
+            &message,
+        ));
+    }
+
+    let text = build_timetable_text(date, &remote_version, &mut records);
+    let mut new_stations = 0;
+    if mode == UpdateMode::All {
+        new_stations = write_main_data(
+            MainDataUpdate {
+                data_dir,
+                runtime: &runtime,
+                now_ms,
+                remote_version: &remote_version,
+                train_names: &train_names,
+                station_names: &station_names,
+                records: &records,
+                timetable_text: &text,
+                add_stations,
+            },
+            &mut |line| emit_log(log, line),
+        )?;
+    }
+    let fetched_at = jiff::Timestamp::from_millisecond(now_ms)
+        .map_err(|error| format!("时间戳超出可表示范围：{error}"))?
+        .to_string();
+    staged
+        .stage_snapshot(
+            &service_date,
+            &text,
+            SnapshotWriteOptions {
+                train_count: Some(records.len()),
+                data_version: Some(remote_version.clone()),
+                fetched_at: Some(fetched_at),
+                source: Some("lulutong".to_string()),
+            },
+        )
+        .map_err(|error| format!("暂存日期快照失败：{error}"))?;
+
+    let priority = service_status_source_priority("lulutong");
+    for code in &cancelled_codes {
+        let mut record =
+            ServiceStatusRecord::new(code, &service_date, RunStatus::Stopped, now_ms, "lulutong");
+        record.source_priority = Some(priority);
+        if let Err(error) = staged.stage_status(record) {
+            emit_log(
+                log,
+                &format!("写入路路通停运状态失败（不影响快照）：{error}"),
+            );
+        }
+    }
+    if !cancelled_codes.is_empty() {
+        emit_log(
+            log,
+            &format!(
+                "已写入 {} 条路路通停运状态（低优先级）",
+                cancelled_codes.len()
+            ),
+        );
+    }
+
+    let mut outcome = UpdateOutcome::ok(&service_date, records.len(), &remote_version);
+    outcome.station_count = station_names.len();
+    outcome.new_stations = new_stations;
+    outcome.temp_trains = added_temp;
+    outcome.service_date = slash_date(date);
+    outcome.snapshot_date = iso_date(date);
+    outcome.message = if mode == UpdateMode::All {
+        "更新完成".to_string()
+    } else {
+        "日期快照已更新".to_string()
+    };
+    Ok(outcome)
+}
+
 /// 按服务日物化路路通离线包，并把结果暂存到同步事务中。
 pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     cache_root: PathBuf,
@@ -241,7 +513,8 @@ pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     bridge: B,
     prepared: Option<PreparedUpdate>,
     temp_port: Option<Box<dyn TempSupplementPort>>,
-    log: Box<dyn FnMut(&str)>,
+    async_temp_port: Option<Box<dyn AsyncTempSupplementPort>>,
+    log: LogSink,
 }
 
 impl<B: UpdateBridge> LuLuTongMaterializer<B> {
@@ -249,7 +522,7 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         cache_root: PathBuf,
         now_ms: i64,
         bridge: B,
-        log: Box<dyn FnMut(&str)>,
+        log: Box<dyn FnMut(&str) + Send>,
     ) -> Self {
         Self {
             data_dir: cache_root.clone(),
@@ -259,7 +532,8 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             bridge,
             prepared: None,
             temp_port: None,
-            log,
+            async_temp_port: None,
+            log: Arc::new(Mutex::new(log)),
         }
     }
 
@@ -274,6 +548,13 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         self.data_dir = data_dir;
         self.include_temp = true;
         self.temp_port = Some(port);
+        self
+    }
+
+    /// 启用异步临客补录；网络请求与限速等待都不占用阻塞池。
+    pub fn with_async_temp_port(mut self, port: Box<dyn AsyncTempSupplementPort>) -> Self {
+        self.include_temp = true;
+        self.async_temp_port = Some(port);
         self
     }
 
@@ -294,8 +575,8 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         )
     }
 
-    fn log(&mut self, line: &str) {
-        (self.log)(line);
+    fn log(&self, line: &str) {
+        emit_log(&self.log, line);
     }
 
     fn fetch_remote_info(&mut self) -> RemoteInfo {
@@ -312,22 +593,6 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             }
         }
         false
-    }
-
-    /// 先解包到临时目录验包，确认关键文件存在后才覆盖 `runtime`。
-    fn extract_archive(&mut self, zip_path: &Path, destination: &Path) -> Result<(), String> {
-        let staging = self.cache_root.join("_unzip");
-        if staging.exists() {
-            fs::remove_dir_all(&staging)
-                .map_err(|error| format!("清理临时解包目录失败：{error}"))?;
-        }
-        fs::create_dir_all(&staging).map_err(|error| format!("创建临时解包目录失败：{error}"))?;
-
-        let result = extract_archive_files(zip_path, &staging, destination);
-        if result.is_ok() {
-            let _ = fs::remove_dir_all(&staging);
-        }
-        result
     }
 
     fn update(
@@ -365,163 +630,29 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         mode: UpdateMode,
         add_stations: bool,
     ) -> Result<UpdateOutcome, String> {
-        let date: Date = service_date
-            .parse()
-            .map_err(|error| format!("解析服务日失败：{error}"))?;
-        fs::create_dir_all(&self.cache_root)
-            .map_err(|error| format!("创建缓存目录失败：{error}"))?;
-        let runtime = self.cache_root.join("runtime");
-
-        let prepared = self.prepared.take();
-        let (prepared_mode, remote_version, data_urls, prepared_zip) = match prepared {
-            Some(prepared) => (true, prepared.remote_version, Vec::new(), prepared.zip),
-            None => {
-                self.log("正在检查路路通数据版本 ...");
-                let info = self.fetch_remote_info();
-                let remote_version = info.data.clone();
-                let data_urls = if info.data_urls.is_empty() {
-                    DATA_URLS.iter().map(|url| (*url).to_string()).collect()
-                } else {
-                    info.data_urls.clone()
-                };
-                if remote_version.is_empty() {
-                    return Ok(UpdateOutcome::failed(
-                        service_date,
-                        UpdateFailure::Network,
-                        "无法获取远端数据版本号",
-                    ));
-                }
-                self.log(&format!(
-                    "远端数据版本：{remote_version}{}",
-                    if info.temp.is_empty() {
-                        String::new()
-                    } else {
-                        format!("，临客版本：{}", info.temp)
-                    }
-                ));
-                (false, remote_version, data_urls, None)
-            }
+        let prepared = match self.prepare_update_sync(service_date)? {
+            SyncPrepare::Ready(prepared) => prepared,
+            SyncPrepare::Failed(outcome) => return Ok(outcome),
         };
-
-        let local_version = read_text_trim(&runtime.join("ver.txt"));
-        let runtime_ok = runtime.join("t_i").is_file()
-            && runtime.join("s_i").is_file()
-            && runtime.join("t_rule").is_file();
-        if !runtime_ok || is_newer_version(&remote_version, &local_version) {
-            let zip = match prepared_zip {
-                Some(zip) => zip,
-                None => {
-                    self.log("开始下载离线数据包 ...");
-                    let zip = self.cache_root.join("an.db.zip");
-                    if !self.download_first(&data_urls, &zip) {
-                        return Ok(UpdateOutcome::failed(
-                            service_date,
-                            UpdateFailure::Network,
-                            "离线数据包下载失败，请检查网络后重试",
-                        ));
-                    }
-                    zip
-                }
-            };
-            self.log("下载完成，正在解包 ...");
-            self.extract_archive(&zip, &runtime)?;
-            self.log(&format!(
-                "离线数据已更新（包内版本 {}）",
-                read_text_trim(&runtime.join("ver.txt"))
-            ));
-        } else {
-            if !prepared_mode {
-                if local_version != remote_version {
-                    self.log(&format!(
-                        "本地数据版本 {local_version} 比远端 {remote_version} 新，保留本地数据"
-                    ));
-                }
-                self.log(&format!("使用本地离线数据（版本 {local_version}）"));
-            }
-        }
-
-        self.log("正在解析图定列车数据 ...");
-        if !runtime.join("t_i").is_file()
-            || !runtime.join("s_i").is_file()
-            || !runtime.join("t_rule").is_file()
+        let mut plan = match load_update_plan(&self.cache_root, service_date, prepared, &self.log)?
         {
-            return Ok(UpdateOutcome::failed(
-                service_date,
-                UpdateFailure::Validation,
-                "离线数据文件不完整（缺少 t_i 或 s_i）",
-            ));
-        }
-        let train_index = fs::read(runtime.join("t_i"))
-            .map_err(|error| format!("读取离线车次索引失败：{error}"))?;
-        let station_index = fs::read(runtime.join("s_i"))
-            .map_err(|error| format!("读取离线站名索引失败：{error}"))?;
-        let rule_text = fs::read(runtime.join("t_rule"))
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .map_err(|error| format!("读取离线开行规则失败：{error}"))?;
-        let train_names = read_index_file(&train_index);
-        let station_names = read_index_file(&station_index);
-        let rules = read_rule_file(&rule_text);
-        if train_names.is_empty() || station_names.is_empty() {
-            return Ok(UpdateOutcome::failed(
-                service_date,
-                UpdateFailure::Validation,
-                "离线数据文件不完整（缺少 t_i 或 s_i）",
-            ));
-        }
-
-        let mut buckets = BTreeMap::new();
-        for entry in
-            fs::read_dir(&runtime).map_err(|error| format!("读取离线数据目录失败：{error}"))?
-        {
-            let entry = entry.map_err(|error| format!("读取离线数据文件失败：{error}"))?;
-            let name = entry.file_name();
-            let Some(bucket) = crate::bucket_number(&name.to_string_lossy()) else {
-                continue;
-            };
-            let bytes =
-                fs::read(entry.path()).map_err(|error| format!("读取离线分桶失败：{error}"))?;
-            buckets.insert(bucket, bytes);
-        }
-
-        let mut records = parse_all_buckets(&buckets, date, &train_names, &station_names, &rules);
-        self.log(&format!("图定列车匹配到 {} 趟", records.len()));
-        if records.is_empty() {
-            let message = format!(
-                "按 {} 没有匹配到任何车次，未覆盖原有数据。请检查开行日期是否在数据版本 {remote_version} 的有效期内。",
-                slash_date(date)
-            );
-            self.log(&message);
-            return Ok(UpdateOutcome::failed(
-                service_date,
-                UpdateFailure::NoService,
-                &message,
-            ));
-        }
-
-        let mut cancelled_codes = Vec::new();
-        if let Ok(bytes) = fs::read(runtime.join("sch.dat")) {
-            let cancellations = read_cancellations(&bytes);
-            if !cancellations.is_empty() {
-                cancelled_codes = mark_cancelled(&mut records, date, &cancellations);
-                self.log(&format!(
-                    "按路路通停运记录标记 {} 趟为低优先级停运",
-                    cancelled_codes.len()
-                ));
-            }
-        }
-
+            PlanLoad::Ready(plan) => plan,
+            PlanLoad::Failed(outcome) => return Ok(outcome),
+        };
         let mut added_temp = 0;
         if self.include_temp {
             added_temp = if let Some(port) = self.temp_port.as_mut() {
+                let sink = self.log.clone();
+                let mut log = |line: &str| emit_log(&sink, line);
                 supplement_temporary_trains(
                     &mut **port,
-                    &runtime,
+                    &plan.runtime,
                     &self.data_dir,
                     service_date,
-                    &mut records,
+                    &mut plan.records,
                     staged,
                     self.now_ms,
-                    &mut *self.log,
+                    &mut log,
                 )
             } else {
                 self.log("未配置 12306 补录桥，跳过临客补录");
@@ -532,91 +663,177 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             ));
         }
 
-        let existing_train_count = if mode == UpdateMode::All {
-            count_timetable_file_trains(&read_text_trim(&self.data_dir.join("列车时刻表.txt")))
+        finalize_update_plan(
+            plan,
+            &self.data_dir,
+            self.now_ms,
+            existing_train_count,
+            mode,
+            add_stations,
+            added_temp,
+            staged,
+            &self.log,
+        )
+    }
+
+    fn prepare_update_sync(&mut self, service_date: &str) -> Result<SyncPrepare, String> {
+        if let Some(prepared) = self.prepared.take() {
+            return Ok(SyncPrepare::Ready(prepared));
+        }
+        self.log("正在检查路路通数据版本 ...");
+        let info = self.fetch_remote_info();
+        let remote_version = info.data.clone();
+        if remote_version.is_empty() {
+            return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::Network,
+                "无法获取远端数据版本号",
+            )));
+        }
+        self.log(&format!(
+            "远端数据版本：{remote_version}{}",
+            if info.temp.is_empty() {
+                String::new()
+            } else {
+                format!("，临客版本：{}", info.temp)
+            }
+        ));
+        let runtime = self.cache_root.join("runtime");
+        let local_version = read_text_trim(&runtime.join("ver.txt"));
+        let runtime_ok = runtime.join("t_i").is_file()
+            && runtime.join("s_i").is_file()
+            && runtime.join("t_rule").is_file();
+        let zip = if !runtime_ok || is_newer_version(&remote_version, &local_version) {
+            self.log("开始下载离线数据包 ...");
+            let zip = self.cache_root.join("an.db.zip");
+            let data_urls = if info.data_urls.is_empty() {
+                DATA_URLS.iter().map(|url| (*url).to_string()).collect()
+            } else {
+                info.data_urls.clone()
+            };
+            if !self.download_first(&data_urls, &zip) {
+                return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
+                    service_date,
+                    UpdateFailure::Network,
+                    "离线数据包下载失败，请检查网络后重试",
+                )));
+            }
+            Some(zip)
         } else {
-            existing_train_count
+            if local_version != remote_version {
+                self.log(&format!(
+                    "本地数据版本 {local_version} 比远端 {remote_version} 新，保留本地数据"
+                ));
+            }
+            self.log(&format!("使用本地离线数据（版本 {local_version}）"));
+            None
         };
-        if existing_train_count > 1000 && records.len() * 3 < existing_train_count {
-            let message = format!(
-                "按 {} 只匹配到 {} 趟车，而现有数据有 {existing_train_count} 趟，日期可能填错了，已取消写入（原有数据未改动）。",
-                slash_date(date),
-                records.len()
-            );
-            self.log(&message);
-            return Ok(UpdateOutcome::failed(
-                service_date,
-                UpdateFailure::Validation,
-                &message,
-            ));
-        }
+        Ok(SyncPrepare::Ready(PreparedUpdate {
+            remote_version,
+            temp_version: info.temp,
+            zip,
+        }))
+    }
 
-        let text = build_timetable_text(date, &remote_version, &mut records);
-        let mut new_stations = 0;
-        if mode == UpdateMode::All {
-            new_stations = write_main_data(
-                MainDataUpdate {
-                    data_dir: &self.data_dir,
-                    runtime: &runtime,
-                    now_ms: self.now_ms,
-                    remote_version: &remote_version,
-                    train_names: &train_names,
-                    station_names: &station_names,
-                    records: &records,
-                    timetable_text: &text,
-                    add_stations,
-                },
-                &mut *self.log,
-            )?;
-        }
-        let fetched_at = jiff::Timestamp::from_millisecond(self.now_ms)
-            .map_err(|error| format!("时间戳超出可表示范围：{error}"))?
-            .to_string();
-        staged
-            .stage_snapshot(
+    /// 异步物化：文件解析与主数据写入走阻塞桥，12306 补录走异步网络。
+    pub async fn materialize_all_async(
+        &mut self,
+        service_date: &str,
+        staged: &mut StagedSnapshotCommit,
+        existing_train_count: usize,
+        add_stations: bool,
+        bridge: &dyn BlockingBridge,
+    ) -> Result<UpdateOutcome, String> {
+        match self
+            .materialize_all_async_inner(
                 service_date,
-                &text,
-                SnapshotWriteOptions {
-                    train_count: Some(records.len()),
-                    data_version: Some(remote_version.clone()),
-                    fetched_at: Some(fetched_at),
-                    source: Some("lulutong".to_string()),
-                },
+                staged,
+                existing_train_count,
+                add_stations,
+                bridge,
             )
-            .map_err(|error| format!("暂存日期快照失败：{error}"))?;
-
-        let priority = service_status_source_priority("lulutong");
-        for code in &cancelled_codes {
-            let mut record = ServiceStatusRecord::new(
-                code,
-                service_date,
-                RunStatus::Stopped,
-                self.now_ms,
-                "lulutong",
-            );
-            record.source_priority = Some(priority);
-            if let Err(error) = staged.stage_status(record) {
-                self.log(&format!("写入路路通停运状态失败（不影响快照）：{error}"));
+            .await
+        {
+            Ok(outcome) => Ok(outcome),
+            Err(message) => {
+                self.log(&format!("更新失败：{message}"));
+                Ok(UpdateOutcome::failed(
+                    service_date,
+                    UpdateFailure::Unknown,
+                    &message,
+                ))
             }
         }
-        if !cancelled_codes.is_empty() {
+    }
+
+    async fn materialize_all_async_inner(
+        &mut self,
+        service_date: &str,
+        staged: &mut StagedSnapshotCommit,
+        existing_train_count: usize,
+        add_stations: bool,
+        bridge: &dyn BlockingBridge,
+    ) -> Result<UpdateOutcome, String> {
+        let prepared = self
+            .prepared
+            .take()
+            .ok_or_else(|| "异步物化需要先预取离线数据包".to_string())?;
+        let cache_root = self.cache_root.clone();
+        let date = service_date.to_string();
+        let log = self.log.clone();
+        let loaded = blocking_run(bridge, move || {
+            load_update_plan(&cache_root, &date, prepared, &log)
+        })
+        .await??;
+        let mut plan = match loaded {
+            PlanLoad::Ready(plan) => plan,
+            PlanLoad::Failed(outcome) => return Ok(outcome),
+        };
+
+        let mut added_temp = 0;
+        if self.include_temp {
+            if let Some(port) = self.async_temp_port.as_mut() {
+                let sink = self.log.clone();
+                let log = move |line: &str| emit_log(&sink, line);
+                added_temp = supplement_temporary_trains_async(
+                    port.as_mut(),
+                    &plan.runtime,
+                    &self.data_dir,
+                    service_date,
+                    &mut plan.records,
+                    staged,
+                    self.now_ms,
+                    &log,
+                )
+                .await;
+            } else {
+                self.log("未配置 12306 异步补录桥，跳过临客补录");
+            }
             self.log(&format!(
-                "已写入 {} 条路路通停运状态（低优先级）",
-                cancelled_codes.len()
+                "从 12306 补录临客/缺失车次 {added_temp} 趟（停运车在搜索时实时核验）"
             ));
         }
 
-        let mut outcome = UpdateOutcome::ok(service_date, records.len(), &remote_version);
-        outcome.station_count = station_names.len();
-        outcome.new_stations = new_stations;
-        outcome.temp_trains = added_temp;
-        outcome.service_date = slash_date(date);
-        outcome.snapshot_date = iso_date(date);
-        outcome.message = if mode == UpdateMode::All {
-            "更新完成".to_string()
-        } else {
-            "日期快照已更新".to_string()
-        };
+        let data_dir = self.data_dir.clone();
+        let now_ms = self.now_ms;
+        let log = self.log.clone();
+        let mut finalized = staged.clone();
+        let (outcome, finalized) = blocking_run(bridge, move || {
+            let outcome = finalize_update_plan(
+                plan,
+                &data_dir,
+                now_ms,
+                existing_train_count,
+                UpdateMode::All,
+                add_stations,
+                added_temp,
+                &mut finalized,
+                &log,
+            )?;
+            Ok::<_, String>((outcome, finalized))
+        })
+        .await??;
+        *staged = finalized;
         Ok(outcome)
     }
 }
@@ -655,13 +872,14 @@ impl LuLuTongMaterializer<NetworkBridge> {
         log: L,
     ) -> Self
     where
-        L: FnMut(&str) + 'static,
+        L: FnMut(&str) + Send + 'static,
     {
         let mut materializer = Self::with_bridge(cache_root, now_ms, NetworkBridge, Box::new(log));
         materializer.data_dir = data_dir.clone();
         if include_temp {
-            materializer =
-                materializer.with_temp_port(data_dir, Box::new(NetworkTempSupplementPort));
+            materializer = materializer
+                .with_temp_port(data_dir, Box::new(NetworkTempSupplementPort))
+                .with_async_temp_port(Box::new(AsyncNetworkTempSupplementPort));
         }
         materializer
     }
@@ -1339,6 +1557,107 @@ mod tests {
         let statuses = staged.take_statuses();
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].train_code, "G1");
+        let draft = staged.take_snapshot().unwrap();
+        assert!(draft.text.contains("G9"));
+        assert!(draft.text.contains("丙站"));
+        assert_eq!(draft.train_count, 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    struct AsyncScriptedTempPort {
+        trains: Vec<DiscoveredTrain>,
+    }
+
+    #[async_trait::async_trait]
+    impl AsyncTempSupplementPort for AsyncScriptedTempPort {
+        async fn discover(
+            &mut self,
+            _runtime_dir: &Path,
+            _service_date: &str,
+            stations: &[String],
+            _log: &(dyn for<'a> Fn(&'a str) + Send + Sync),
+        ) -> Result<StationBoardResult, String> {
+            assert!(stations.contains(&"甲站".to_string()));
+            assert!(stations.contains(&"乙站".to_string()));
+            Ok(StationBoardResult {
+                trains: self.trains.clone(),
+                queried: 0,
+                by_station_name: Default::default(),
+            })
+        }
+
+        async fn check_running(&mut self, code: &str, _service_date: &str) -> RunStatus {
+            if code == "G9" {
+                RunStatus::Running
+            } else {
+                RunStatus::Stopped
+            }
+        }
+
+        async fn fetch_stops(
+            &mut self,
+            _train_no: &str,
+            _service_date: &str,
+        ) -> Result<Vec<String>, String> {
+            Ok(vec![
+                "甲站\t08:00\t08:00".to_string(),
+                "丙站\t09:00\t09:05".to_string(),
+                "乙站\t10:00\t10:00".to_string(),
+            ])
+        }
+
+        async fn sleep_ms(&mut self, millis: u64) {
+            assert_eq!(millis, 60);
+        }
+    }
+
+    #[tokio::test]
+    async fn async_materialize_supplements_temp_trains() {
+        let root = temp_root("async-with-temp");
+        write_runtime(&root, "20261205");
+        fs::write(root.join("列车时刻表.txt"), "OLD\r\n").unwrap();
+        fs::write(root.join("车次双编号.txt"), "OLD\r\n").unwrap();
+        fs::write(root.join("站台信息.txt"), "OLD\r\n").unwrap();
+        fs::write(root.join("全国火车站列表.txt"), "甲站\r\n").unwrap();
+        fs::write(
+            root.join("火车站经纬度.txt"),
+            "火车站名\t经纬度\r\n甲站\t1.000000000000,2.000000000000\r\n",
+        )
+        .unwrap();
+        fs::write(root.join("设置.ini"), "FromStation=甲站\nToStation=乙站\n").unwrap();
+        let port = AsyncScriptedTempPort {
+            trains: vec![DiscoveredTrain {
+                code: "G9".to_string(),
+                train_no: "24000G9".to_string(),
+                from: "甲站".to_string(),
+                to: "乙站".to_string(),
+            }],
+        };
+        let mut materializer = materializer(&root, "\"version\":{\"data\":\"20261205\"}")
+            .with_prepared(PreparedUpdate {
+                remote_version: "20261205".to_string(),
+                temp_version: String::new(),
+                zip: None,
+            })
+            .with_async_temp_port(Box::new(port));
+        let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
+        let outcome = materializer
+            .materialize_all_async(
+                "2026-12-02",
+                &mut staged,
+                0,
+                false,
+                &crate::blocking::TokioBlockingBridge,
+            )
+            .await
+            .unwrap();
+
+        assert!(outcome.success, "{}", outcome.message);
+        assert_eq!(outcome.train_count, 2);
+        assert_eq!(outcome.temp_trains, 1);
+        let identities = staged.take_identities();
+        assert_eq!(identities.len(), 1);
+        assert_eq!(identities[0].train_code, "G9");
         let draft = staged.take_snapshot().unwrap();
         assert!(draft.text.contains("G9"));
         assert!(draft.text.contains("丙站"));

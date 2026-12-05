@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use train_core::lulutong::count_timetable_file_trains;
 use train_core::snapshot_commit::StagedSnapshotCommit;
+use train_host::blocking::TokioBlockingBridge;
 use train_host::data::{absolute_path, resolve_writable_data_dir, update_cache_dir};
 use train_host::lulutong_update::{AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_async};
 use train_host::manifest;
@@ -210,8 +211,6 @@ fn update_work_dir(
     };
     open_snapshots_db(&db_path)
         .with_context(|| format!("打开快照数据库失败：{}", db_path.display()))?;
-    let mut ledger = SqliteSnapshotLedger::open(&db_path)
-        .with_context(|| format!("打开快照数据库失败：{}", db_path.display()))?;
 
     let mut staged = StagedSnapshotCommit::new(service_date).map_err(anyhow::Error::msg)?;
     let prepared = block_on(prepare_update_async(
@@ -231,14 +230,21 @@ fn update_work_dir(
         },
     )
     .with_prepared(prepared);
-    let outcome = materializer
-        .materialize_all(service_date, &mut staged, 0, add_stations)
-        .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;
+    let outcome = block_on(materializer.materialize_all_async(
+        service_date,
+        &mut staged,
+        0,
+        add_stations,
+        &TokioBlockingBridge,
+    ))
+    .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;
     if !outcome.success {
         bail!("更新失败：{}", outcome.message);
     }
 
     let now_ms = jiff::Timestamp::now().as_millisecond();
+    let mut ledger = SqliteSnapshotLedger::open(&db_path)
+        .with_context(|| format!("打开快照数据库失败：{}", db_path.display()))?;
     ledger
         .commit_staged(&mut staged, now_ms, None)
         .map_err(|error| anyhow::anyhow!("写入日期快照失败：{error}"))?;

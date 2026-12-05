@@ -550,7 +550,7 @@ fn check_train_running_with(
     parse_running_status(&text, &day)
 }
 
-async fn check_train_running_async(code: &str, service_date: &str) -> RunStatus {
+pub(crate) async fn check_train_running_async(code: &str, service_date: &str) -> RunStatus {
     let code = base_code(code);
     let day = service_date.trim().replace('-', "");
     if code.is_empty() || day.len() != 8 || !day.chars().all(|ch| ch.is_ascii_digit()) {
