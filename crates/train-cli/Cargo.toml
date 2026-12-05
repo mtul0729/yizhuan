@@ -17,6 +17,5 @@ serde.workspace = true
 serde_json.workspace = true
 train-core = { path = "../train-core" }
 train-host = { path = "../train-host" }
-ureq = "2"
 zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 

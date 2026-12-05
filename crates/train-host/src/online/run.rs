@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use train_core::{format_online_result, format_seat_change_result, parse_online_query};
 
-use super::{ClientOptions, OnlineCache, OnlineClient, SeatStops, UreqTransport};
+use super::{ClientOptions, HttpTransport, OnlineCache, OnlineClient, SeatStops};
 
 pub struct OnlineRunOptions<'a> {
     pub train: &'a str,
@@ -18,7 +18,7 @@ pub struct OnlineRunOptions<'a> {
 pub fn run(options: OnlineRunOptions<'_>) -> Result<()> {
     let query = parse_online_query(options.train, options.date, options.from, options.to)
         .map_err(|error| anyhow!(error))?;
-    let mut client = OnlineClient::new(UreqTransport, ClientOptions::default());
+    let mut client = OnlineClient::new(HttpTransport, ClientOptions::default());
     if let Some(cache) = options.cache {
         client = client.with_cache(cache);
     }

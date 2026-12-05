@@ -39,16 +39,16 @@ pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<Strin
 }
 
 fn request_text(url: &str) -> Result<String, String> {
-    let response = match ureq::get(url)
+    let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-        .call()
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(_, response)) => response,
-        Err(error) => return Err(format!("请求失败：{error}")),
-    };
+        .build()
+        .map_err(|error| format!("请求失败：{error}"))?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|error| format!("请求失败：{error}"))?;
     response
-        .into_string()
+        .text()
         .map(|text| text.trim_start_matches('\u{feff}').to_string())
         .map_err(|error| format!("读取响应失败：{error}"))
 }

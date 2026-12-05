@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -82,39 +84,43 @@ pub trait OnlineTransport: Send + Sync {
     fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String>;
 }
 
-pub struct UreqTransport;
+pub struct HttpTransport;
 
-impl OnlineTransport for UreqTransport {
+impl OnlineTransport for HttpTransport {
     fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(if request.follow_redirects { 5 } else { 0 })
-            .build();
+        let client = Client::builder()
+            .redirect(if request.follow_redirects {
+                Policy::limited(5)
+            } else {
+                Policy::none()
+            })
+            .build()
+            .map_err(transport_message)?;
         let method = match request.method {
-            HttpMethod::Get => "GET",
-            HttpMethod::Post => "POST",
+            HttpMethod::Get => reqwest::Method::GET,
+            HttpMethod::Post => reqwest::Method::POST,
         };
-        let mut outgoing = agent.request(method, &request.url).timeout(request.timeout);
+        let mut outgoing = client
+            .request(method, &request.url)
+            .timeout(request.timeout);
         for (name, value) in &request.headers {
-            outgoing = outgoing.set(name, value);
+            outgoing = outgoing.header(name, value);
         }
-        let result = match &request.body {
-            Some(body) => outgoing.send_string(body),
-            None => outgoing.call(),
+        let response = match &request.body {
+            Some(body) => outgoing.body(body.clone()).send(),
+            None => outgoing.send(),
         };
-        let response = match result {
-            Ok(response) => response,
-            Err(ureq::Error::Status(_, response)) => response,
-            Err(error) => return Err(transport_message(error)),
-        };
-        let status = response.status();
+        let response = response.map_err(transport_message)?;
+        let status = response.status().as_u16();
         let mut headers = Vec::new();
-        for name in response.headers_names() {
-            for value in response.all(&name) {
-                headers.push((name.clone(), value.to_string()));
-            }
+        for (name, value) in response.headers() {
+            headers.push((
+                name.as_str().to_string(),
+                value.to_str().unwrap_or_default().to_string(),
+            ));
         }
         let body = response
-            .into_string()
+            .text()
             .map_err(|error| format!("读取 12306 响应失败：{error}"))?;
         Ok(HttpResponse {
             status,
@@ -124,12 +130,10 @@ impl OnlineTransport for UreqTransport {
     }
 }
 
-fn transport_message(error: ureq::Error) -> String {
-    let text = error.to_string();
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("timed out") || lower.contains("timeout") {
+fn transport_message(error: reqwest::Error) -> String {
+    if error.is_timeout() {
         "12306 请求超时".to_string()
     } else {
-        format!("12306 请求失败：{text}")
+        format!("12306 请求失败：{error}")
     }
 }

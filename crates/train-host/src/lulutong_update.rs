@@ -57,32 +57,38 @@ pub struct NetworkBridge;
 
 impl UpdateBridge for NetworkBridge {
     fn fetch_text(&mut self, url: &str) -> Result<String, String> {
-        let response = match ureq::get(url).timeout(REQUEST_TIMEOUT).call() {
-            Ok(response) => response,
-            Err(ureq::Error::Status(_, response)) => response,
-            Err(error) => return Err(format!("请求失败：{error}")),
-        };
+        let client = reqwest::blocking::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|error| format!("请求失败：{error}"))?;
+        let response = client
+            .get(url)
+            .send()
+            .map_err(|error| format!("请求失败：{error}"))?;
         response
-            .into_string()
+            .text()
             .map(|text| text.trim_start_matches('\u{feff}').to_string())
             .map_err(|error| format!("读取响应失败：{error}"))
     }
 
     fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
-        let response = match ureq::get(url).timeout(REQUEST_TIMEOUT).call() {
-            Ok(response) => response,
-            Err(ureq::Error::Status(status, _)) => {
-                return Err(format!("下载失败：HTTP {status}"));
-            }
-            Err(error) => return Err(format!("下载失败：{error}")),
-        };
+        let client = reqwest::blocking::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|error| format!("下载失败：{error}"))?;
+        let mut response = client
+            .get(url)
+            .send()
+            .map_err(|error| format!("下载失败：{error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("下载失败：HTTP {}", response.status()));
+        }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("创建缓存目录失败：{error}"))?;
         }
-        let mut reader = response.into_reader();
         let mut file =
             File::create(target).map_err(|error| format!("创建下载文件失败：{error}"))?;
-        io::copy(&mut reader, &mut file).map_err(|error| format!("写入下载文件失败：{error}"))?;
+        io::copy(&mut response, &mut file).map_err(|error| format!("写入下载文件失败：{error}"))?;
         Ok(())
     }
 }

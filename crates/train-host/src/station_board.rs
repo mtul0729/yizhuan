@@ -245,26 +245,27 @@ fn clean_station(raw: String) -> String {
 }
 
 fn request_text(url: &str, body: &str) -> Result<String, String> {
-    let response = match ureq::post(url)
+    let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-        .set(
+        .build()
+        .map_err(|error| format!("请求失败：{error}"))?;
+    let response = client
+        .post(url)
+        .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",
         )
-        .set(
+        .header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
         )
-        .set("Referer", "https://www.12306.cn/")
-        .set("Accept", "application/json, text/plain, */*")
-        .send_string(body)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(_, response)) => response,
-        Err(error) => return Err(format!("请求失败：{error}")),
-    };
+        .header("Referer", "https://www.12306.cn/")
+        .header("Accept", "application/json, text/plain, */*")
+        .body(body.to_string())
+        .send()
+        .map_err(|error| format!("请求失败：{error}"))?;
     response
-        .into_string()
+        .text()
         .map(|text| text.trim_start_matches('\u{feff}').to_string())
         .map_err(|error| format!("读取响应失败：{error}"))
 }

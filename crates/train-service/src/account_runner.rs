@@ -7,7 +7,7 @@ use train_core::ParsedUpcomingTrips;
 use train_host::account::{
     AccountClient, AccountError, AccountOptions, AccountQrPoll, AccountQrStart, AccountStatus,
 };
-use train_host::online::UreqTransport;
+use train_host::online::HttpTransport;
 
 /// 可注入的账号入口；测试用它替换真实 12306 访问。
 pub trait AccountRunner: Send + Sync {
@@ -19,7 +19,7 @@ pub trait AccountRunner: Send + Sync {
 }
 
 pub struct LocalAccountRunner {
-    client: Mutex<AccountClient<UreqTransport>>,
+    client: Mutex<AccountClient<HttpTransport>>,
 }
 
 impl LocalAccountRunner {
@@ -27,11 +27,11 @@ impl LocalAccountRunner {
         let session_path = data_dir.join("account").join("session.json");
         let options = AccountOptions::default().with_session_path(session_path);
         Self {
-            client: Mutex::new(AccountClient::new(UreqTransport, options)),
+            client: Mutex::new(AccountClient::new(HttpTransport, options)),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, AccountClient<UreqTransport>> {
+    fn lock(&self) -> MutexGuard<'_, AccountClient<HttpTransport>> {
         self.client
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -20,7 +20,7 @@ mod http;
 mod run;
 
 pub use cache::{OnlineCache, SqliteOnlineCache};
-pub use http::{HttpMethod, HttpRequest, HttpResponse, OnlineTransport, UreqTransport};
+pub use http::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, OnlineTransport};
 pub use run::{OnlineRunOptions, run};
 
 use helpers::*;

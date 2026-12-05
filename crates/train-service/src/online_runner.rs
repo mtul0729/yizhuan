@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use train_core::{OnlineEnhancementResult, OnlineQuery, SeatChangeResult};
 use train_host::online::{
-    ClientOptions, OnlineClient, SeatStops, SqliteOnlineCache, UreqTransport,
+    ClientOptions, HttpTransport, OnlineClient, SeatStops, SqliteOnlineCache,
 };
 use train_host::snapshots::resolve_snapshot_db;
 
@@ -20,13 +20,13 @@ pub trait OnlineRunner: Send + Sync {
 }
 
 pub struct LocalOnlineRunner {
-    client: Mutex<OnlineClient<UreqTransport>>,
+    client: Mutex<OnlineClient<HttpTransport>>,
 }
 
 impl LocalOnlineRunner {
     pub fn new(data_dir: &Path) -> Self {
         let db_path = resolve_snapshot_db(data_dir, None);
-        let mut client = OnlineClient::new(UreqTransport, ClientOptions::default());
+        let mut client = OnlineClient::new(HttpTransport, ClientOptions::default());
         if db_path.is_file()
             && let Ok(cache) =
                 SqliteOnlineCache::open(&db_path, jiff::Timestamp::now().as_millisecond())
