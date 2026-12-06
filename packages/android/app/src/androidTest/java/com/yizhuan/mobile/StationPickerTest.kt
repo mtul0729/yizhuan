@@ -6,20 +6,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.StationSuggestion
 import com.yizhuan.mobile.state.StationPickerUi
 import com.yizhuan.mobile.state.StationTarget
-import com.yizhuan.mobile.ui.search.StationPickerSheet
+import com.yizhuan.mobile.ui.search.StationPickerScreen
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,125 +38,182 @@ class StationPickerTest {
 
     @Test
     fun expandsCityAndSelectsStation() {
-        var picked = ""
+        var picked = emptyList<String>()
         composeRule.setContent {
             var expanded by remember { mutableStateOf(emptySet<String>()) }
+            var draft by remember { mutableStateOf(emptyList<String>()) }
             MaterialTheme {
-                StationPickerSheet(
+                StationPickerScreen(
                     picker = StationPickerUi(
                         target = StationTarget.From,
+                        initialCandidates = draft,
+                        draftCandidates = draft,
                         query = "北京",
                         suggestions = listOf(beijing),
                         expandedCities = expanded,
                     ),
-                    selectedFrom = "",
-                    selectedTo = "",
-                    onDismiss = {},
+                    onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = { picked = it.name },
-                    onStationSelect = { picked = it },
-                    onCitySelect = { picked = it },
+                    onSuggestionClick = {},
+                    onStationSelect = {
+                        draft = draft + it
+                        picked = draft
+                    },
+                    onCitySelect = {},
                     onToggleCity = { city ->
                         expanded = if (city in expanded) expanded - city else expanded + city
                     },
+                    onRemoveCandidate = { draft = draft - it },
+                    onClear = { draft = emptyList() },
+                    onComplete = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("含 3 站").assertIsDisplayed()
-        composeRule.onNodeWithTag("suggestion-北京").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("城市 · 含 3 站").assertIsDisplayed()
         composeRule.onNodeWithText("展开").performClick()
         composeRule.onNodeWithText("北京南").assertIsDisplayed().performClick()
-        assertEquals("北京南", picked)
+        assertEquals(listOf("北京南"), picked)
+        composeRule.onNodeWithText("已选 1/4").assertIsDisplayed()
     }
 
     @Test
-    fun addsCityAsCandidate() {
-        var picked = ""
+    fun addsCityAsDraftCandidate() {
+        var draft = emptyList<String>()
         composeRule.setContent {
+            var candidates by remember { mutableStateOf(emptyList<String>()) }
             MaterialTheme {
-                StationPickerSheet(
+                StationPickerScreen(
                     picker = StationPickerUi(
                         target = StationTarget.From,
+                        initialCandidates = candidates,
+                        draftCandidates = candidates,
                         query = "北京",
                         suggestions = listOf(beijing),
                     ),
-                    selectedFrom = "",
-                    selectedTo = "",
-                    onDismiss = {},
+                    onBack = {},
                     onQueryChanged = {},
                     onSuggestionClick = {},
-                    onStationSelect = { picked = it },
-                    onCitySelect = { picked = it },
+                    onStationSelect = {},
+                    onCitySelect = {
+                        candidates = candidates + it
+                        draft = candidates
+                    },
                     onToggleCity = {},
+                    onRemoveCandidate = { candidates = candidates - it },
+                    onClear = { candidates = emptyList() },
+                    onComplete = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("加入候选").performClick()
-        assertEquals("北京", picked)
+        composeRule.onNodeWithText("加入").performClick()
+        assertEquals(listOf("北京"), draft)
+        composeRule.onNodeWithText("已加入").assertIsDisplayed()
     }
 
     @Test
-    fun marksSelectedStationAndRecentChoice() {
+    fun completeIsDisabledUntilDraftHasCandidate() {
+        var completed = false
         var picked = ""
         composeRule.setContent {
+            var candidates by remember { mutableStateOf(emptyList<String>()) }
             MaterialTheme {
-                StationPickerSheet(
+                StationPickerScreen(
                     picker = StationPickerUi(
                         target = StationTarget.To,
-                        query = "上海",
-                        suggestions = listOf(
-                            StationSuggestion(
-                                name = "上海虹桥",
-                                kind = "station",
-                                stationCount = 1,
-                                stations = listOf("上海虹桥"),
-                            ),
-                        ),
+                        initialCandidates = candidates,
+                        draftCandidates = candidates,
                         recent = listOf("上海虹桥"),
                     ),
-                    selectedFrom = "",
-                    selectedTo = "上海虹桥",
-                    onDismiss = {},
+                    onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = { picked = it.name },
-                    onStationSelect = { picked = it },
+                    onSuggestionClick = {},
+                    onStationSelect = {
+                        picked = it
+                        candidates = candidates + it
+                    },
                     onCitySelect = {},
                     onToggleCity = {},
+                    onRemoveCandidate = { candidates = candidates - it },
+                    onClear = { candidates = emptyList() },
+                    onComplete = { completed = true },
                 )
             }
         }
 
-        composeRule.onAllNodesWithText("已选").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithTag("station-picker-complete").assertIsNotEnabled()
         composeRule.onNodeWithText("上海虹桥").performClick()
+        composeRule.onNodeWithTag("station-picker-complete").assertIsEnabled().performClick()
         assertEquals("上海虹桥", picked)
+        assertTrue(completed)
     }
 
     @Test
-    fun recentStationsAreShownBeforeTyping() {
-        var picked = ""
+    fun removesCandidateFromTray() {
+        var candidates by mutableStateOf(listOf("北京南"))
         composeRule.setContent {
             MaterialTheme {
-                StationPickerSheet(
+                StationPickerScreen(
                     picker = StationPickerUi(
                         target = StationTarget.From,
-                        recent = listOf("北京南", "上海虹桥"),
+                        initialCandidates = listOf("北京南"),
+                        draftCandidates = candidates,
                     ),
-                    selectedFrom = "",
-                    selectedTo = "",
-                    onDismiss = {},
+                    onBack = {},
                     onQueryChanged = {},
                     onSuggestionClick = {},
-                    onStationSelect = { picked = it },
+                    onStationSelect = {},
                     onCitySelect = {},
                     onToggleCity = {},
+                    onRemoveCandidate = { candidates = candidates - it },
+                    onClear = { candidates = emptyList() },
+                    onComplete = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("最近使用").assertIsDisplayed()
-        composeRule.onNodeWithText("北京南").performClick()
-        assertEquals("北京南", picked)
+        composeRule.onNodeWithContentDescription("移除候选北京南").performClick()
+        composeRule.onNodeWithText("已选 0/4").assertIsDisplayed()
+        composeRule.onNodeWithText("至少选择 1 个").assertIsDisplayed()
+    }
+
+    @Test
+    fun discardPromptKeepsDraftUntilConfirmed() {
+        var discarded = false
+        var stayed = false
+        var discardPrompt by mutableStateOf(true)
+        composeRule.setContent {
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        initialCandidates = listOf("北京南"),
+                        draftCandidates = listOf("北京南", "北京北"),
+                        discardPrompt = discardPrompt,
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionClick = {},
+                    onStationSelect = {},
+                    onCitySelect = {},
+                    onToggleCity = {},
+                    onRemoveCandidate = {},
+                    onClear = {},
+                    onComplete = {},
+                    onCancelDiscard = {
+                        stayed = true
+                        discardPrompt = false
+                    },
+                    onConfirmDiscard = { discarded = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("放弃本次修改？").assertIsDisplayed()
+        composeRule.onNodeWithText("继续选择").performClick()
+        assertTrue(stayed)
+        assertTrue(!discarded)
+        composeRule.onNodeWithText("继续选择").assertDoesNotExist()
     }
 }

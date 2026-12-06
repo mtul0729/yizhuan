@@ -1,11 +1,14 @@
 package com.yizhuan.mobile.ui.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -13,21 +16,23 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,80 +43,104 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.data.StationSuggestion
 import com.yizhuan.mobile.data.stationQuery
+import com.yizhuan.mobile.state.MAX_CANDIDATE_NAMES
 import com.yizhuan.mobile.state.StationPickerUi
 import com.yizhuan.mobile.state.StationTarget
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StationPickerSheet(
+fun StationPickerScreen(
     picker: StationPickerUi,
-    selectedFrom: String,
-    selectedTo: String,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onQueryChanged: (String) -> Unit,
     onSuggestionClick: (StationSuggestion) -> Unit,
     onStationSelect: (String) -> Unit,
     onCitySelect: (String) -> Unit,
     onToggleCity: (String) -> Unit,
+    onRemoveCandidate: (String) -> Unit,
+    onClear: () -> Unit,
+    onComplete: () -> Unit,
+    onCancelDiscard: () -> Unit = {},
+    onConfirmDiscard: () -> Unit = {},
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    val selected = if (picker.target == StationTarget.To) selectedTo else selectedFrom
+    var confirmClear by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    BackHandler(onBack = onBack)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .testTag("station-picker-screen"),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp),
+                .statusBarsPadding()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (picker.target == StationTarget.To) {
-                        "选择目的站"
-                    } else {
-                        "选择出发站"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onDismiss) {
-                    Text("关闭")
-                }
+            TextButton(onClick = onBack) {
+                Text("返回")
             }
-            StationSearchField(
-                query = picker.query,
-                focusRequester = focusRequester,
-                onQueryChanged = onQueryChanged,
-                onSearch = { focusManager.clearFocus() },
+            Text(
+                text = if (picker.target == StationTarget.To) {
+                    "选择目的站"
+                } else {
+                    "选择出发站"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
             )
-            Spacer(Modifier.height(12.dp))
+            TextButton(
+                onClick = { confirmClear = true },
+                enabled = picker.draftCandidates.isNotEmpty(),
+            ) {
+                Text("清空")
+            }
+        }
+
+        StationSearchField(
+            query = picker.query,
+            focusRequester = focusRequester,
+            onQueryChanged = onQueryChanged,
+            onSearch = { focusManager.clearFocus() },
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
             if (picker.query.isEmpty()) {
                 RecentStations(
                     recent = picker.recent,
+                    selected = picker.draftCandidates,
                     onSelect = onStationSelect,
                 )
             } else {
                 SuggestionList(
                     picker = picker,
-                    selected = selected,
                     onSuggestionClick = onSuggestionClick,
                     onStationSelect = onStationSelect,
                     onCitySelect = onCitySelect,
@@ -119,8 +148,54 @@ fun StationPickerSheet(
                 )
             }
         }
+
+        CandidateTray(
+            candidates = picker.draftCandidates,
+            onRemove = onRemoveCandidate,
+            onComplete = onComplete,
+        )
     }
 
+    if (picker.discardPrompt) {
+        AlertDialog(
+            onDismissRequest = onCancelDiscard,
+            title = { Text("放弃本次修改？") },
+            text = { Text("你还没有点“完成”，本页的候选修改不会保存。") },
+            confirmButton = {
+                TextButton(onClick = onConfirmDiscard) {
+                    Text("放弃修改")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelDiscard) {
+                    Text("继续选择")
+                }
+            },
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空已选车站？") },
+            text = { Text("只会清空本次侧的全部候选，不会影响另一侧。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClear()
+                        confirmClear = false
+                    },
+                ) {
+                    Text("清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -129,6 +204,7 @@ private fun StationSearchField(
     focusRequester: FocusRequester,
     onQueryChanged: (String) -> Unit,
     onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var value by remember { mutableStateOf(TextFieldValue(query)) }
     LaunchedEffect(Unit) {
@@ -149,7 +225,7 @@ private fun StationSearchField(
         placeholder = { Text("输入站名或城市，至少 1 个字") },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .focusRequester(focusRequester),
     )
@@ -158,6 +234,7 @@ private fun StationSearchField(
 @Composable
 private fun RecentStations(
     recent: List<String>,
+    selected: List<String>,
     onSelect: (String) -> Unit,
 ) {
     if (recent.isEmpty()) {
@@ -168,7 +245,7 @@ private fun RecentStations(
         )
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "最近使用",
             style = MaterialTheme.typography.labelLarge,
@@ -181,12 +258,21 @@ private fun RecentStations(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             recent.forEach { station ->
+                val isSelected = station in selected
                 FilterChip(
-                    selected = false,
+                    selected = isSelected,
+                    enabled = isSelected || selected.size < MAX_CANDIDATE_NAMES,
                     onClick = { onSelect(station) },
-                    label = { Text(station) },
+                    label = { Text(if (isSelected) "$station · 已加入" else station) },
                 )
             }
+        }
+        if (selected.size >= MAX_CANDIDATE_NAMES) {
+            Text(
+                text = "每侧最多 $MAX_CANDIDATE_NAMES 个，先移除一个再添加。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }
@@ -194,44 +280,48 @@ private fun RecentStations(
 @Composable
 private fun SuggestionList(
     picker: StationPickerUi,
-    selected: String,
     onSuggestionClick: (StationSuggestion) -> Unit,
     onStationSelect: (String) -> Unit,
     onCitySelect: (String) -> Unit,
     onToggleCity: (String) -> Unit,
 ) {
-    when {
-        picker.suggesting -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (picker.suggesting) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "正在查找车站…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        picker.error?.let { error ->
             Text(
-                text = "正在查找车站…",
+                text = error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (!picker.suggesting && picker.error == null && picker.suggestions.isEmpty()) {
+            Text(
+                text = "没有找到匹配结果，试试城市名或更短的站名。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            return@Column
         }
-
-        picker.error != null -> Text(
-            text = picker.error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
-
-        picker.suggestions.isEmpty() -> Text(
-            text = "没有匹配的车站，换个写法试试。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        else -> LazyColumn(
-            modifier = Modifier.heightIn(max = 360.dp),
-        ) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(picker.suggestions, key = { "${it.kind}:${it.name}" }) { suggestion ->
                 SuggestionRow(
                     suggestion = suggestion,
-                    selected = selected,
+                    selected = picker.draftCandidates,
                     expanded = suggestion.name in picker.expandedCities,
                     onClick = { onSuggestionClick(suggestion) },
                     onToggleCity = { onToggleCity(suggestion.name) },
@@ -246,13 +336,15 @@ private fun SuggestionList(
 @Composable
 private fun SuggestionRow(
     suggestion: StationSuggestion,
-    selected: String,
+    selected: List<String>,
     expanded: Boolean,
     onClick: () -> Unit,
     onToggleCity: () -> Unit,
     onStationSelect: (String) -> Unit,
     onCitySelect: () -> Unit,
 ) {
+    val isSelected = suggestion.name in selected
+    val atLimit = selected.size >= MAX_CANDIDATE_NAMES
     Column {
         Row(
             modifier = Modifier
@@ -270,7 +362,7 @@ private fun SuggestionRow(
                 )
                 if (suggestion.isCity) {
                     Text(
-                        text = "含 ${suggestion.stationCount} 站",
+                        text = "城市 · 含 ${suggestion.stationCount} 站",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -278,18 +370,27 @@ private fun SuggestionRow(
             }
             when {
                 suggestion.isCity -> {
-                    TextButton(onClick = onCitySelect) {
-                        Text("加入候选")
+                    if (isSelected) {
+                        Text(
+                            text = "已加入",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        TextButton(
+                            onClick = onCitySelect,
+                            enabled = !atLimit,
+                        ) {
+                            Text("加入")
+                        }
                     }
-                    Text(
-                        text = if (expanded) "收起" else "展开",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    TextButton(onClick = onToggleCity) {
+                        Text(if (expanded) "收起" else "展开")
+                    }
                 }
 
-                suggestion.name == selected -> Text(
-                    text = "已选",
+                isSelected -> Text(
+                    text = "已加入",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -297,10 +398,13 @@ private fun SuggestionRow(
         }
         if (suggestion.isCity && expanded) {
             suggestion.stations.forEach { station ->
+                val stationSelected = station in selected
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onStationSelect(station) }
+                        .clickable(enabled = stationSelected || !atLimit) {
+                            onStationSelect(station)
+                        }
                         .heightIn(min = 48.dp)
                         .padding(start = 20.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -316,14 +420,135 @@ private fun SuggestionRow(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    if (station == selected) {
-                        Text(
-                            text = "已选",
+                    when {
+                        stationSelected -> Text(
+                            text = "已加入",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
+
+                        isSelected -> Text(
+                            text = "已包含",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CandidateTray(
+    candidates: List<String>,
+    onRemove: (String) -> Unit,
+    onComplete: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            ) {
+                Text(
+                    text = "已选 ${candidates.size}/$MAX_CANDIDATE_NAMES",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = when {
+                        candidates.isEmpty() -> "至少选择 1 个"
+                        candidates.size >= MAX_CANDIDATE_NAMES -> "已达上限"
+                        else -> "还可添加 ${MAX_CANDIDATE_NAMES - candidates.size} 个"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (candidates.size >= MAX_CANDIDATE_NAMES) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            if (candidates.isEmpty()) {
+                Text(
+                    text = "从上方选择车站或城市，选中后会出现在这里。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    candidates.forEach { candidate ->
+                        DraftCandidateChip(
+                            name = candidate,
+                            onRemove = { onRemove(candidate) },
+                        )
+                    }
+                }
+            }
+            if (candidates.size >= MAX_CANDIDATE_NAMES) {
+                Text(
+                    text = "每侧最多 $MAX_CANDIDATE_NAMES 个，先移除一个再添加。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Button(
+                onClick = onComplete,
+                enabled = candidates.isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("station-picker-complete"),
+            ) {
+                Text("完成")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraftCandidateChip(
+    name: String,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.semantics {
+                    contentDescription = "移除候选$name"
+                },
+            ) {
+                Text("×", style = MaterialTheme.typography.bodyLarge)
             }
         }
     }

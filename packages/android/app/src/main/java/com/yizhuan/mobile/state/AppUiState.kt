@@ -53,12 +53,31 @@ enum class StationTarget {
 
 data class StationPickerUi(
     val target: StationTarget? = null,
+    val initialCandidates: List<String> = emptyList(),
+    val draftCandidates: List<String> = emptyList(),
     val query: String = "",
     val suggestions: List<StationSuggestion> = emptyList(),
     val suggesting: Boolean = false,
     val expandedCities: Set<String> = emptySet(),
     val recent: List<String> = emptyList(),
     val error: String? = null,
+    val discardPrompt: Boolean = false,
+) {
+    val hasChanges: Boolean get() = draftCandidates != initialCandidates
+}
+
+fun stationCandidates(picker: StationPickerUi): List<String> =
+    picker.draftCandidates
+
+fun stationPickerFor(
+    target: StationTarget,
+    candidates: List<String>,
+    recent: List<String>,
+): StationPickerUi = StationPickerUi(
+    target = target,
+    initialCandidates = candidates,
+    draftCandidates = candidates,
+    recent = recent,
 )
 
 data class AppUiState(

@@ -88,17 +88,69 @@ class AppViewModel(
     fun openStationPicker(target: StationTarget) {
         if (mutableUiState.value.busy) return
         suggestVersion.incrementAndGet()
-        mutableUiState.update {
-            it.copy(
-                stationPicker = StationPickerUi(
+        mutableUiState.update { state ->
+            val candidates = when (target) {
+                StationTarget.From -> state.originCandidates
+                StationTarget.To -> state.destinationCandidates
+            }
+            state.copy(
+                stationPicker = stationPickerFor(
                     target = target,
+                    candidates = candidates,
                     recent = formStore.recentStations(),
                 ),
             )
         }
     }
 
-    fun closeStationPicker() {
+    fun requestCloseStationPicker() {
+        val picker = mutableUiState.value.stationPicker
+        if (picker.target == null) return
+        if (picker.hasChanges) {
+            mutableUiState.update {
+                it.copy(
+                    stationPicker = it.stationPicker.copy(discardPrompt = true),
+                )
+            }
+        } else {
+            closeStationPicker()
+        }
+    }
+
+    fun cancelDiscardStationPicker() {
+        mutableUiState.update {
+            it.copy(stationPicker = it.stationPicker.copy(discardPrompt = false))
+        }
+    }
+
+    fun confirmDiscardStationPicker() {
+        closeStationPicker()
+    }
+
+    fun completeStationPicker() {
+        val state = mutableUiState.value
+        val picker = state.stationPicker
+        val target = picker.target ?: return
+        if (state.busy || picker.draftCandidates.isEmpty()) return
+        suggestVersion.incrementAndGet()
+        val changed = picker.hasChanges
+        val next = when (target) {
+            StationTarget.From -> state.copy(originCandidates = picker.draftCandidates)
+            StationTarget.To ->
+                state.copy(destinationCandidates = picker.draftCandidates)
+        }.copy(
+            stationPicker = StationPickerUi(),
+            searchMessage = null,
+            searchOutcome = if (changed) null else state.searchOutcome,
+            resultText = if (changed) "" else state.resultText,
+            searchRawJson = if (changed) "" else state.searchRawJson,
+            searchDiagnostic = if (changed) null else state.searchDiagnostic,
+        )
+        mutableUiState.value = next
+        persistForm(next)
+    }
+
+    private fun closeStationPicker() {
         suggestVersion.incrementAndGet()
         mutableUiState.update { it.copy(stationPicker = StationPickerUi()) }
     }
@@ -178,13 +230,15 @@ class AppViewModel(
     fun addStationCandidate(name: String) {
         val station = name.trim()
         if (station.isEmpty()) return
-        val target = mutableUiState.value.stationPicker.target ?: return
         val state = mutableUiState.value
-        val current = when (target) {
-            StationTarget.From -> state.originCandidates
-            StationTarget.To -> state.destinationCandidates
+        if (state.stationPicker.target == null) return
+        val current = state.stationPicker.draftCandidates
+        val adding = station !in current
+        val mutation = if (!adding) {
+            CandidateMutation(dropCandidate(current, station))
+        } else {
+            addCandidate(current, station)
         }
-        val mutation = addCandidate(current, station)
         if (mutation.error != null) {
             mutableUiState.update {
                 it.copy(stationPicker = it.stationPicker.copy(error = mutation.error))
@@ -192,23 +246,45 @@ class AppViewModel(
             return
         }
         suggestVersion.incrementAndGet()
-        val recent = formStore.rememberStation(station)
-        val next = when (target) {
-            StationTarget.From -> state.copy(originCandidates = mutation.candidates)
-            StationTarget.To -> state.copy(destinationCandidates = mutation.candidates)
-        }.copy(
-            stationPicker = state.stationPicker.copy(
-                query = "",
-                suggestions = emptyList(),
-                suggesting = false,
-                expandedCities = emptySet(),
-                error = null,
-                recent = recent,
-            ),
-            searchMessage = null,
-        )
-        mutableUiState.value = next
-        persistForm(next)
+        val recent = if (adding) formStore.rememberStation(station) else null
+        mutableUiState.update {
+            it.copy(
+                stationPicker = it.stationPicker.copy(
+                    draftCandidates = mutation.candidates,
+                    query = "",
+                    suggestions = emptyList(),
+                    suggesting = false,
+                    expandedCities = emptySet(),
+                    error = null,
+                    recent = recent ?: it.stationPicker.recent,
+                ),
+            )
+        }
+    }
+
+    fun removeStationCandidate(name: String) {
+        mutableUiState.update {
+            it.copy(
+                stationPicker = it.stationPicker.copy(
+                    draftCandidates = dropCandidate(
+                        it.stationPicker.draftCandidates,
+                        name,
+                    ),
+                    error = null,
+                ),
+            )
+        }
+    }
+
+    fun clearStationCandidates() {
+        mutableUiState.update {
+            it.copy(
+                stationPicker = it.stationPicker.copy(
+                    draftCandidates = emptyList(),
+                    error = null,
+                ),
+            )
+        }
     }
 
     fun removeCandidate(target: StationTarget, name: String) {

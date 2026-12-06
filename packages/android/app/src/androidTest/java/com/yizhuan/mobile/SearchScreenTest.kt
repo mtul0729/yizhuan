@@ -7,7 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -67,13 +67,14 @@ class SearchScreenTest {
 
         composeRule.onNodeWithText("北京南").assertIsDisplayed()
         composeRule.onNodeWithText("北京朝阳").assertIsDisplayed()
-        composeRule.onNodeWithText("2/4 个候选").assertIsDisplayed()
+        composeRule.onNodeWithText("2/4 个候选 · 还可添加 2 个").assertIsDisplayed()
+        composeRule.onNodeWithText("首选").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("移除候选北京朝阳").performClick()
         assertEquals(StationTarget.From to "北京朝阳", removed)
     }
 
     @Test
-    fun disablesAddAtFourCandidates() {
+    fun keepsManagementAvailableAndExplainsLimitAtFourCandidates() {
         var added = false
         screen(
             state = AppUiState(
@@ -82,8 +83,10 @@ class SearchScreenTest {
             onAdd = { added = true },
         )
 
-        composeRule.onNodeWithText("添加").assertIsNotEnabled()
-        assertTrue(!added)
+        composeRule.onNodeWithText("管理").assertIsEnabled()
+        composeRule.onNodeWithText("4/4 个候选 · 已达上限").assertIsDisplayed()
+        composeRule.onNodeWithText("管理").assertIsEnabled().performClick()
+        assertTrue(added)
     }
 
     @Test

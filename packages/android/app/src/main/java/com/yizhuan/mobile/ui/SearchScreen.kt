@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -125,7 +126,9 @@ fun SearchScreen(
         )
         Button(
             onClick = onSearch,
-            enabled = !state.busy,
+            enabled = !state.busy &&
+                state.originCandidates.isNotEmpty() &&
+                state.destinationCandidates.isNotEmpty(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("查询")
@@ -200,38 +203,47 @@ private fun CandidateSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "${candidates.size}/$MAX_CANDIDATE_NAMES 个候选",
+                        text = candidateCountText(candidates.size),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (candidates.size >= MAX_CANDIDATE_NAMES) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 TextButton(
                     onClick = onAdd,
-                    enabled = enabled && candidates.size < MAX_CANDIDATE_NAMES,
+                    enabled = enabled,
                 ) {
-                    Text(if (candidates.isEmpty()) "选择" else "添加")
+                    Text(if (candidates.isEmpty()) "选择" else "管理")
                 }
             }
             if (candidates.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable(enabled = enabled, onClick = onAdd)
-                        .padding(vertical = 12.dp),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onAdd,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(if (label == "出发站") "选择出发站" else "选择目的站")
+                    }
+                }
             } else {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    candidates.forEachIndexed { index, name ->
+                    candidates.forEach { name ->
                         CandidateChip(
                             name = name,
-                            primary = index == 0,
                             enabled = enabled,
                             onRemove = { onRemove(name) },
                         )
@@ -245,33 +257,17 @@ private fun CandidateSection(
 @Composable
 private fun CandidateChip(
     name: String,
-    primary: Boolean,
     enabled: Boolean,
     onRemove: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.widthIn(max = 280.dp),
         shape = MaterialTheme.shapes.small,
-        color = if (primary) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        contentColor = if (primary) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (primary) {
-                Text(
-                    text = "首选",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 10.dp),
-                )
-            }
-            Spacer(Modifier.width(if (primary) 6.dp else 12.dp))
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = name,
                 style = MaterialTheme.typography.bodyMedium,
@@ -290,6 +286,14 @@ private fun CandidateChip(
             }
         }
     }
+}
+
+private fun candidateCountText(count: Int): String = when {
+    count >= MAX_CANDIDATE_NAMES ->
+        "$count/$MAX_CANDIDATE_NAMES 个候选 · 已达上限"
+    count == 0 -> "0/$MAX_CANDIDATE_NAMES 个候选"
+    else ->
+        "$count/$MAX_CANDIDATE_NAMES 个候选 · 还可添加 ${MAX_CANDIDATE_NAMES - count} 个"
 }
 
 @Composable
