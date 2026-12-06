@@ -48,7 +48,10 @@ import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.state.AppUiState
 import com.yizhuan.mobile.state.MAX_CANDIDATE_NAMES
 import com.yizhuan.mobile.state.RecentQuery
+import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.StationTarget
+import com.yizhuan.mobile.state.candidateLabel
+import com.yizhuan.mobile.state.candidateNote
 import com.yizhuan.mobile.ui.search.SearchResults
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -184,7 +187,7 @@ fun SearchScreen(
 @OptIn(ExperimentalLayoutApi::class)
 private fun CandidateSection(
     label: String,
-    candidates: List<String>,
+    candidates: List<StationCandidate>,
     placeholder: String,
     enabled: Boolean,
     onAdd: () -> Unit,
@@ -241,11 +244,12 @@ private fun CandidateSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    candidates.forEach { name ->
+                    candidates.forEach { candidate ->
                         CandidateChip(
-                            name = name,
+                            candidate = candidate,
+                            candidates = candidates,
                             enabled = enabled,
-                            onRemove = { onRemove(name) },
+                            onRemove = { onRemove(candidate.name) },
                         )
                     }
                 }
@@ -256,10 +260,12 @@ private fun CandidateSection(
 
 @Composable
 private fun CandidateChip(
-    name: String,
+    candidate: StationCandidate,
+    candidates: List<StationCandidate>,
     enabled: Boolean,
     onRemove: () -> Unit,
 ) {
+    val note = candidateNote(candidate, candidates)
     Surface(
         modifier = Modifier.widthIn(max = 280.dp),
         shape = MaterialTheme.shapes.small,
@@ -267,19 +273,33 @@ private fun CandidateChip(
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = name,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(start = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = candidateLabel(candidate),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             IconButton(
                 onClick = onRemove,
                 enabled = enabled,
                 modifier = Modifier.semantics {
-                    contentDescription = "移除候选$name"
+                    contentDescription = "移除候选${candidate.name}"
                 },
             ) {
                 Text("×", style = MaterialTheme.typography.bodyLarge)

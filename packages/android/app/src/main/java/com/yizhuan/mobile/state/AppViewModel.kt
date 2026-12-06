@@ -206,13 +206,13 @@ class AppViewModel(
 
     fun onStationSuggestionClick(suggestion: StationSuggestion) {
         if (suggestion.isCity) {
-            toggleCity(suggestion.name)
+            toggleCityCandidate(suggestion)
         } else {
-            addStationCandidate(suggestion.name)
+            toggleStationCandidate(suggestion.name)
         }
     }
 
-    fun toggleCity(name: String) {
+    fun toggleCityExpanded(name: String) {
         mutableUiState.update { state ->
             val expanded = state.stationPicker.expandedCities
             state.copy(
@@ -227,18 +227,65 @@ class AppViewModel(
         }
     }
 
-    fun addStationCandidate(name: String) {
+    fun toggleCityCandidate(suggestion: StationSuggestion) {
+        val state = mutableUiState.value
+        if (state.stationPicker.target == null) return
+        val current = state.stationPicker.draftCandidates
+        val adding = candidateByName(
+            current,
+            suggestion.name,
+            CANDIDATE_KIND_CITY,
+        ) == null
+        val mutation = if (!adding) {
+            CandidateMutation(dropCandidate(current, suggestion.name))
+        } else {
+            addCandidate(
+                current,
+                StationCandidate(
+                    name = suggestion.name,
+                    kind = CANDIDATE_KIND_CITY,
+                    stationCount = suggestion.stationCount,
+                    stations = suggestion.stations,
+                ),
+            )
+        }
+        applyCandidateMutation(mutation, adding = adding)
+    }
+
+    fun toggleStationCandidate(name: String) {
         val station = name.trim()
         if (station.isEmpty()) return
         val state = mutableUiState.value
         if (state.stationPicker.target == null) return
         val current = state.stationPicker.draftCandidates
-        val adding = station !in current
+        val explicit = candidateByName(current, station, CANDIDATE_KIND_STATION)
+        val adding = explicit == null
+        if (adding) {
+            val covering = cityCovering(current, station)
+            if (covering != null) {
+                mutableUiState.update {
+                    it.copy(
+                        stationPicker = it.stationPicker.copy(
+                            error = "“$station”已包含在城市“${covering.name}”中。",
+                        ),
+                    )
+                }
+                return
+            }
+        }
         val mutation = if (!adding) {
             CandidateMutation(dropCandidate(current, station))
         } else {
-            addCandidate(current, station)
+            addStationCandidate(current, station)
         }
+        applyCandidateMutation(mutation, adding = adding, station = station)
+    }
+
+    private fun applyCandidateMutation(
+        mutation: CandidateMutation,
+        adding: Boolean,
+        station: String? = null,
+    ) {
         if (mutation.error != null) {
             mutableUiState.update {
                 it.copy(stationPicker = it.stationPicker.copy(error = mutation.error))
@@ -246,15 +293,15 @@ class AppViewModel(
             return
         }
         suggestVersion.incrementAndGet()
-        val recent = if (adding) formStore.rememberStation(station) else null
+        val recent = if (adding && station != null) {
+            formStore.rememberStation(station)
+        } else {
+            null
+        }
         mutableUiState.update {
             it.copy(
                 stationPicker = it.stationPicker.copy(
                     draftCandidates = mutation.candidates,
-                    query = "",
-                    suggestions = emptyList(),
-                    suggesting = false,
-                    expandedCities = emptySet(),
                     error = null,
                     recent = recent ?: it.stationPicker.recent,
                 ),
@@ -728,8 +775,8 @@ class AppViewModel(
             }
             return
         }
-        val from = originCandidates.first()
-        val to = destinationCandidates.first()
+        val from = originCandidates.first().name
+        val to = destinationCandidates.first().name
         if (!state.dataStatus.ready) {
             mutableUiState.update {
                 it.copy(
@@ -875,10 +922,14 @@ class AppViewModel(
         persistForm(next)
     }
 
-    private fun replacePrimary(candidates: List<String>, value: String): List<String> {
+    private fun replacePrimary(
+        candidates: List<StationCandidate>,
+        value: String,
+    ): List<StationCandidate> {
         val name = value.trim()
         if (name.isEmpty()) return emptyList()
-        return listOf(name) + candidates.drop(1).filterNot { it == name }
+        return listOf(stationCandidate(name)) +
+            candidates.drop(1).filterNot { it.name == name }
     }
 
     override fun onCleared() {

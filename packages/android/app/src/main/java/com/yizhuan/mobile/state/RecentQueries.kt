@@ -6,12 +6,12 @@ import org.json.JSONObject
 const val MAX_RECENT_QUERIES = 5
 
 data class RecentQuery(
-    val originCandidates: List<String>,
-    val destinationCandidates: List<String>,
+    val originCandidates: List<StationCandidate>,
+    val destinationCandidates: List<StationCandidate>,
     val date: String = "",
 ) {
-    val from: String get() = originCandidates.firstOrNull().orEmpty()
-    val to: String get() = destinationCandidates.firstOrNull().orEmpty()
+    val from: String get() = originCandidates.firstOrNull()?.name.orEmpty()
+    val to: String get() = destinationCandidates.firstOrNull()?.name.orEmpty()
     val label: String
         get() = buildString {
             append(from.ifBlank { "？" })
@@ -35,8 +35,11 @@ fun encodeRecentQueries(queries: List<RecentQuery>): String {
     queries.forEach { query ->
         array.put(
             JSONObject().apply {
-                put("origins", JSONArray(query.originCandidates))
-                put("destinations", JSONArray(query.destinationCandidates))
+                put("origins", stationCandidatesJsonArray(query.originCandidates))
+                put(
+                    "destinations",
+                    stationCandidatesJsonArray(query.destinationCandidates),
+                )
                 put("date", query.date)
             },
         )
@@ -51,9 +54,10 @@ fun decodeRecentQueries(raw: String): List<RecentQuery> {
         buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
-                val origins = item.optJSONArray("origins")?.toStringList().orEmpty()
+                val origins =
+                    item.optJSONArray("origins")?.toStationCandidates().orEmpty()
                 val destinations =
-                    item.optJSONArray("destinations")?.toStringList().orEmpty()
+                    item.optJSONArray("destinations")?.toStationCandidates().orEmpty()
                 if (origins.isEmpty() || destinations.isEmpty()) continue
                 add(RecentQuery(origins, destinations, item.optString("date")))
             }
@@ -65,8 +69,3 @@ private fun RecentQuery.sameAs(other: RecentQuery): Boolean =
     originCandidates == other.originCandidates &&
         destinationCandidates == other.destinationCandidates &&
         date == other.date
-
-private fun JSONArray.toStringList(): List<String> =
-    (0 until length()).mapNotNull { index ->
-        optString(index).trim().takeIf(String::isNotEmpty)
-    }

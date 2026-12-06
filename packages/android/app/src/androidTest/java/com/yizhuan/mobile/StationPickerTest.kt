@@ -5,18 +5,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.StationSuggestion
+import com.yizhuan.mobile.state.CANDIDATE_KIND_CITY
+import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.StationPickerUi
 import com.yizhuan.mobile.state.StationTarget
+import com.yizhuan.mobile.state.stationCandidate
 import com.yizhuan.mobile.ui.search.StationPickerScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,13 +41,25 @@ class StationPickerTest {
         stationCount = 3,
         stations = listOf("北京南", "北京北", "北京朝阳"),
     )
+    private val beijingCandidate = StationCandidate(
+        name = "北京",
+        kind = CANDIDATE_KIND_CITY,
+        stationCount = 3,
+        stations = listOf("北京南", "北京北", "北京朝阳"),
+    )
+    private val beijingStation = StationSuggestion(
+        name = "北京",
+        kind = "station",
+        stationCount = 1,
+        stations = emptyList(),
+    )
 
     @Test
     fun expandsCityAndSelectsStation() {
-        var picked = emptyList<String>()
+        var picked = emptyList<StationCandidate>()
         composeRule.setContent {
             var expanded by remember { mutableStateOf(emptySet<String>()) }
-            var draft by remember { mutableStateOf(emptyList<String>()) }
+            var draft by remember { mutableStateOf(emptyList<StationCandidate>()) }
             MaterialTheme {
                 StationPickerScreen(
                     picker = StationPickerUi(
@@ -54,16 +72,15 @@ class StationPickerTest {
                     ),
                     onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = {},
-                    onStationSelect = {
-                        draft = draft + it
+                    onSuggestionToggle = {},
+                    onStationToggle = {
+                        draft = draft + stationCandidate(it)
                         picked = draft
                     },
-                    onCitySelect = {},
                     onToggleCity = { city ->
                         expanded = if (city in expanded) expanded - city else expanded + city
                     },
-                    onRemoveCandidate = { draft = draft - it },
+                    onRemoveCandidate = { name -> draft = draft.filterNot { it.name == name } },
                     onClear = { draft = emptyList() },
                     onComplete = {},
                 )
@@ -73,15 +90,15 @@ class StationPickerTest {
         composeRule.onNodeWithText("城市 · 含 3 站").assertIsDisplayed()
         composeRule.onNodeWithText("展开").performClick()
         composeRule.onNodeWithText("北京南").assertIsDisplayed().performClick()
-        assertEquals(listOf("北京南"), picked)
+        assertEquals(listOf("北京南"), picked.map { it.name })
         composeRule.onNodeWithText("已选 1/4").assertIsDisplayed()
     }
 
     @Test
-    fun addsCityAsDraftCandidate() {
-        var draft = emptyList<String>()
+    fun cityRowTogglesCityWithoutExpanding() {
         composeRule.setContent {
-            var candidates by remember { mutableStateOf(emptyList<String>()) }
+            var expanded by remember { mutableStateOf(emptySet<String>()) }
+            var candidates by remember { mutableStateOf(emptyList<StationCandidate>()) }
             MaterialTheme {
                 StationPickerScreen(
                     picker = StationPickerUi(
@@ -90,26 +107,146 @@ class StationPickerTest {
                         draftCandidates = candidates,
                         query = "北京",
                         suggestions = listOf(beijing),
+                        expandedCities = expanded,
                     ),
                     onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = {},
-                    onStationSelect = {},
-                    onCitySelect = {
-                        candidates = candidates + it
-                        draft = candidates
+                    onSuggestionToggle = { suggestion ->
+                        candidates = if (candidates.any { it.name == suggestion.name }) {
+                            candidates.filterNot { it.name == suggestion.name }
+                        } else {
+                            candidates + StationCandidate(
+                                name = suggestion.name,
+                                kind = CANDIDATE_KIND_CITY,
+                                stationCount = suggestion.stationCount,
+                                stations = suggestion.stations,
+                            )
+                        }
                     },
-                    onToggleCity = {},
-                    onRemoveCandidate = { candidates = candidates - it },
+                    onStationToggle = {},
+                    onToggleCity = { city ->
+                        expanded = if (city in expanded) expanded - city else expanded + city
+                    },
+                    onRemoveCandidate = { name ->
+                        candidates = candidates.filterNot { it.name == name }
+                    },
                     onClear = { candidates = emptyList() },
                     onComplete = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("加入").performClick()
-        assertEquals(listOf("北京"), draft)
+        composeRule.onNodeWithTag("suggestion-city-北京").performClick()
+        composeRule.onNodeWithText("北京 · 3 站").assertIsDisplayed()
         composeRule.onNodeWithText("已加入").assertIsDisplayed()
+        composeRule.onNodeWithText("北京南").assertDoesNotExist()
+        composeRule.onNodeWithTag("suggestion-city-北京").performClick()
+        composeRule.onNodeWithText("已选 0/4").assertIsDisplayed()
+    }
+
+    @Test
+    fun coveredStationShowsIncludedAndCannotBeAddedAgain() {
+        var stationToggles = 0
+        composeRule.setContent {
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        initialCandidates = listOf(beijingCandidate),
+                        draftCandidates = listOf(beijingCandidate),
+                        query = "北京",
+                        suggestions = listOf(beijing),
+                        expandedCities = setOf("北京"),
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = { stationToggles += 1 },
+                    onToggleCity = {},
+                    onRemoveCandidate = {},
+                    onClear = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("已包含").assertCountEquals(3)
+        composeRule.onNodeWithTag("city-station-北京-北京南").assertIsNotEnabled()
+        assertEquals(0, stationToggles)
+    }
+
+    @Test
+    fun cityAndSameNamedStationRemainDistinctRows() {
+        composeRule.setContent {
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        initialCandidates = listOf(beijingCandidate),
+                        draftCandidates = listOf(beijingCandidate),
+                        query = "北京",
+                        suggestions = listOf(beijing, beijingStation),
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = {},
+                    onToggleCity = {},
+                    onRemoveCandidate = {},
+                    onClear = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("suggestion-city-北京").assertIsDisplayed()
+        composeRule.onNodeWithTag("suggestion-station-北京")
+            .assertIsEnabled()
+            .assertTextEquals("北京")
+    }
+
+    @Test
+    fun addingCityKeepsExistingStationAndMarksItCovered() {
+        composeRule.setContent {
+            var candidates by remember {
+                mutableStateOf(listOf(stationCandidate("北京南")))
+            }
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        initialCandidates = listOf(stationCandidate("北京南")),
+                        draftCandidates = candidates,
+                        query = "北京",
+                        suggestions = listOf(beijing),
+                        expandedCities = setOf("北京"),
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionToggle = { suggestion ->
+                        candidates = candidates + StationCandidate(
+                            name = suggestion.name,
+                            kind = CANDIDATE_KIND_CITY,
+                            stationCount = suggestion.stationCount,
+                            stations = suggestion.stations,
+                        )
+                    },
+                    onStationToggle = {},
+                    onToggleCity = {},
+                    onRemoveCandidate = { name ->
+                        candidates = candidates.filterNot { it.name == name }
+                    },
+                    onClear = { candidates = emptyList() },
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("suggestion-city-北京").performClick()
+        composeRule.onNodeWithText("北京南 · 已含于北京").assertIsDisplayed()
+        composeRule.onNodeWithText("北京 · 3 站").assertIsDisplayed()
+        composeRule.onNodeWithText("已加入 · 已包含").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 2/4").assertIsDisplayed()
     }
 
     @Test
@@ -117,7 +254,7 @@ class StationPickerTest {
         var completed = false
         var picked = ""
         composeRule.setContent {
-            var candidates by remember { mutableStateOf(emptyList<String>()) }
+            var candidates by remember { mutableStateOf(emptyList<StationCandidate>()) }
             MaterialTheme {
                 StationPickerScreen(
                     picker = StationPickerUi(
@@ -128,14 +265,15 @@ class StationPickerTest {
                     ),
                     onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = {},
-                    onStationSelect = {
+                    onSuggestionToggle = {},
+                    onStationToggle = {
                         picked = it
-                        candidates = candidates + it
+                        candidates = candidates + stationCandidate(it)
                     },
-                    onCitySelect = {},
                     onToggleCity = {},
-                    onRemoveCandidate = { candidates = candidates - it },
+                    onRemoveCandidate = { name ->
+                        candidates = candidates.filterNot { it.name == name }
+                    },
                     onClear = { candidates = emptyList() },
                     onComplete = { completed = true },
                 )
@@ -151,22 +289,23 @@ class StationPickerTest {
 
     @Test
     fun removesCandidateFromTray() {
-        var candidates by mutableStateOf(listOf("北京南"))
+        var candidates by mutableStateOf(listOf(stationCandidate("北京南")))
         composeRule.setContent {
             MaterialTheme {
                 StationPickerScreen(
                     picker = StationPickerUi(
                         target = StationTarget.From,
-                        initialCandidates = listOf("北京南"),
+                        initialCandidates = listOf(stationCandidate("北京南")),
                         draftCandidates = candidates,
                     ),
                     onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = {},
-                    onStationSelect = {},
-                    onCitySelect = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = {},
                     onToggleCity = {},
-                    onRemoveCandidate = { candidates = candidates - it },
+                    onRemoveCandidate = { name ->
+                        candidates = candidates.filterNot { it.name == name }
+                    },
                     onClear = { candidates = emptyList() },
                     onComplete = {},
                 )
@@ -188,15 +327,17 @@ class StationPickerTest {
                 StationPickerScreen(
                     picker = StationPickerUi(
                         target = StationTarget.From,
-                        initialCandidates = listOf("北京南"),
-                        draftCandidates = listOf("北京南", "北京北"),
+                        initialCandidates = listOf(stationCandidate("北京南")),
+                        draftCandidates = listOf(
+                            stationCandidate("北京南"),
+                            stationCandidate("北京北"),
+                        ),
                         discardPrompt = discardPrompt,
                     ),
                     onBack = {},
                     onQueryChanged = {},
-                    onSuggestionClick = {},
-                    onStationSelect = {},
-                    onCitySelect = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = {},
                     onToggleCity = {},
                     onRemoveCandidate = {},
                     onClear = {},

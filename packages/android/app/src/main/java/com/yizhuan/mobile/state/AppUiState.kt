@@ -53,8 +53,8 @@ enum class StationTarget {
 
 data class StationPickerUi(
     val target: StationTarget? = null,
-    val initialCandidates: List<String> = emptyList(),
-    val draftCandidates: List<String> = emptyList(),
+    val initialCandidates: List<StationCandidate> = emptyList(),
+    val draftCandidates: List<StationCandidate> = emptyList(),
     val query: String = "",
     val suggestions: List<StationSuggestion> = emptyList(),
     val suggesting: Boolean = false,
@@ -66,12 +66,12 @@ data class StationPickerUi(
     val hasChanges: Boolean get() = draftCandidates != initialCandidates
 }
 
-fun stationCandidates(picker: StationPickerUi): List<String> =
+fun stationCandidates(picker: StationPickerUi): List<StationCandidate> =
     picker.draftCandidates
 
 fun stationPickerFor(
     target: StationTarget,
-    candidates: List<String>,
+    candidates: List<StationCandidate>,
     recent: List<String>,
 ): StationPickerUi = StationPickerUi(
     target = target,
@@ -85,8 +85,8 @@ data class AppUiState(
     val dataStatus: DataStatusUi = DataStatusUi(),
     val sourceStatus: SourceStatusUi = SourceStatusUi(),
     val sourceInput: String = "",
-    val originCandidates: List<String> = emptyList(),
-    val destinationCandidates: List<String> = emptyList(),
+    val originCandidates: List<StationCandidate> = emptyList(),
+    val destinationCandidates: List<StationCandidate> = emptyList(),
     val date: String = "",
     val minTransferMinutes: Int = 15,
     val lastQueryFrom: String = "",
@@ -104,6 +104,6 @@ data class AppUiState(
     val pendingZip: PendingZip? = null,
     val stationPicker: StationPickerUi = StationPickerUi(),
 ) {
-    val from: String get() = originCandidates.firstOrNull().orEmpty()
-    val to: String get() = destinationCandidates.firstOrNull().orEmpty()
+    val from: String get() = originCandidates.firstOrNull()?.name.orEmpty()
+    val to: String get() = destinationCandidates.firstOrNull()?.name.orEmpty()
 }

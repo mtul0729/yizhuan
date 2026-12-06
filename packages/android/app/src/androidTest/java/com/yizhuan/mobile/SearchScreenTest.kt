@@ -17,8 +17,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.state.ActionMessage
 import com.yizhuan.mobile.state.AppUiState
 import com.yizhuan.mobile.state.RecentQuery
+import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.StationTarget
 import com.yizhuan.mobile.state.StatusTone
+import com.yizhuan.mobile.state.stationCandidate
 import com.yizhuan.mobile.ui.SearchScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,8 +61,11 @@ class SearchScreenTest {
         var removed: Pair<StationTarget, String>? = null
         screen(
             state = AppUiState(
-                originCandidates = listOf("北京南", "北京朝阳"),
-                destinationCandidates = listOf("上海虹桥"),
+                originCandidates = listOf(
+                    stationCandidate("北京南"),
+                    stationCandidate("北京朝阳"),
+                ),
+                destinationCandidates = listOf(stationCandidate("上海虹桥")),
             ),
             onRemove = { target, name -> removed = target to name },
         )
@@ -78,7 +83,12 @@ class SearchScreenTest {
         var added = false
         screen(
             state = AppUiState(
-                originCandidates = listOf("北京南", "北京北", "北京朝阳", "北京丰台"),
+                originCandidates = listOf(
+                    stationCandidate("北京南"),
+                    stationCandidate("北京北"),
+                    stationCandidate("北京朝阳"),
+                    stationCandidate("北京丰台"),
+                ),
             ),
             onAdd = { added = true },
         )
@@ -94,8 +104,8 @@ class SearchScreenTest {
         var swapped = false
         screen(
             state = AppUiState(
-                originCandidates = listOf("北京南"),
-                destinationCandidates = listOf("上海虹桥"),
+                originCandidates = listOf(stationCandidate("北京南")),
+                destinationCandidates = listOf(stationCandidate("上海虹桥")),
             ),
             onSwap = { swapped = true },
         )
@@ -108,8 +118,11 @@ class SearchScreenTest {
     fun recentQueryRestoresCandidates() {
         var applied: RecentQuery? = null
         val recent = RecentQuery(
-            originCandidates = listOf("北京南", "北京朝阳"),
-            destinationCandidates = listOf("上海虹桥"),
+            originCandidates = listOf(
+                stationCandidate("北京南"),
+                stationCandidate("北京朝阳"),
+            ),
+            destinationCandidates = listOf(stationCandidate("上海虹桥")),
             date = "2026-12-06",
         )
         screen(
@@ -119,6 +132,27 @@ class SearchScreenTest {
 
         composeRule.onNodeWithText(recent.label).performClick()
         assertEquals(recent, applied)
+    }
+
+    @Test
+    fun cityChipShowsStationCountAndCoveredStationNote() {
+        screen(
+            state = AppUiState(
+                originCandidates = listOf(
+                    stationCandidate("北京南"),
+                    StationCandidate(
+                        name = "北京",
+                        kind = "city",
+                        stationCount = 3,
+                        stations = listOf("北京南", "北京北", "北京朝阳"),
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithText("北京 · 3 站").assertIsDisplayed()
+        composeRule.onNodeWithText("已含于北京").assertIsDisplayed()
+        composeRule.onNodeWithText("2/4 个候选 · 还可添加 2 个").assertIsDisplayed()
     }
 
     @Test

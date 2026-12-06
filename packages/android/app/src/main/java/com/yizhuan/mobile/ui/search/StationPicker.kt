@@ -56,18 +56,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.data.StationSuggestion
 import com.yizhuan.mobile.data.stationQuery
+import com.yizhuan.mobile.state.CANDIDATE_KIND_STATION
 import com.yizhuan.mobile.state.MAX_CANDIDATE_NAMES
+import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.StationPickerUi
 import com.yizhuan.mobile.state.StationTarget
+import com.yizhuan.mobile.state.candidateByName
+import com.yizhuan.mobile.state.candidateLabel
+import com.yizhuan.mobile.state.candidateNote
+import com.yizhuan.mobile.state.cityCovering
 
 @Composable
 fun StationPickerScreen(
     picker: StationPickerUi,
     onBack: () -> Unit,
     onQueryChanged: (String) -> Unit,
-    onSuggestionClick: (StationSuggestion) -> Unit,
-    onStationSelect: (String) -> Unit,
-    onCitySelect: (String) -> Unit,
+    onSuggestionToggle: (StationSuggestion) -> Unit,
+    onStationToggle: (String) -> Unit,
     onToggleCity: (String) -> Unit,
     onRemoveCandidate: (String) -> Unit,
     onClear: () -> Unit,
@@ -136,14 +141,13 @@ fun StationPickerScreen(
                 RecentStations(
                     recent = picker.recent,
                     selected = picker.draftCandidates,
-                    onSelect = onStationSelect,
+                    onToggle = onStationToggle,
                 )
             } else {
                 SuggestionList(
                     picker = picker,
-                    onSuggestionClick = onSuggestionClick,
-                    onStationSelect = onStationSelect,
-                    onCitySelect = onCitySelect,
+                    onSuggestionToggle = onSuggestionToggle,
+                    onStationToggle = onStationToggle,
                     onToggleCity = onToggleCity,
                 )
             }
@@ -234,8 +238,8 @@ private fun StationSearchField(
 @Composable
 private fun RecentStations(
     recent: List<String>,
-    selected: List<String>,
-    onSelect: (String) -> Unit,
+    selected: List<StationCandidate>,
+    onToggle: (String) -> Unit,
 ) {
     if (recent.isEmpty()) {
         Text(
@@ -258,12 +262,29 @@ private fun RecentStations(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             recent.forEach { station ->
-                val isSelected = station in selected
+                val explicit = candidateByName(
+                    selected,
+                    station,
+                    CANDIDATE_KIND_STATION,
+                )
+                val covering = cityCovering(selected, station)
+                val isSelected = explicit != null
                 FilterChip(
                     selected = isSelected,
-                    enabled = isSelected || selected.size < MAX_CANDIDATE_NAMES,
-                    onClick = { onSelect(station) },
-                    label = { Text(if (isSelected) "$station · 已加入" else station) },
+                    enabled = isSelected ||
+                        (covering == null && selected.size < MAX_CANDIDATE_NAMES),
+                    onClick = { onToggle(station) },
+                    label = {
+                        Text(
+                            when {
+                                isSelected && covering != null ->
+                                    "$station · 已加入 · 已包含"
+                                isSelected -> "$station · 已加入"
+                                covering != null -> "$station · 已包含"
+                                else -> station
+                            },
+                        )
+                    },
                 )
             }
         }
@@ -280,9 +301,8 @@ private fun RecentStations(
 @Composable
 private fun SuggestionList(
     picker: StationPickerUi,
-    onSuggestionClick: (StationSuggestion) -> Unit,
-    onStationSelect: (String) -> Unit,
-    onCitySelect: (String) -> Unit,
+    onSuggestionToggle: (StationSuggestion) -> Unit,
+    onStationToggle: (String) -> Unit,
     onToggleCity: (String) -> Unit,
 ) {
     Column(
@@ -323,10 +343,9 @@ private fun SuggestionList(
                     suggestion = suggestion,
                     selected = picker.draftCandidates,
                     expanded = suggestion.name in picker.expandedCities,
-                    onClick = { onSuggestionClick(suggestion) },
+                    onToggleSuggestion = { onSuggestionToggle(suggestion) },
                     onToggleCity = { onToggleCity(suggestion.name) },
-                    onStationSelect = onStationSelect,
-                    onCitySelect = { onCitySelect(suggestion.name) },
+                    onStationToggle = onStationToggle,
                 )
             }
         }
@@ -336,21 +355,33 @@ private fun SuggestionList(
 @Composable
 private fun SuggestionRow(
     suggestion: StationSuggestion,
-    selected: List<String>,
+    selected: List<StationCandidate>,
     expanded: Boolean,
-    onClick: () -> Unit,
+    onToggleSuggestion: () -> Unit,
     onToggleCity: () -> Unit,
-    onStationSelect: (String) -> Unit,
-    onCitySelect: () -> Unit,
+    onStationToggle: (String) -> Unit,
 ) {
-    val isSelected = suggestion.name in selected
+    val selectedCandidate = candidateByName(
+        selected,
+        suggestion.name,
+        suggestion.kind,
+    )
+    val isSelected = selectedCandidate != null
+    val covering = if (suggestion.isCity) {
+        null
+    } else {
+        cityCovering(selected, suggestion.name)
+    }
     val atLimit = selected.size >= MAX_CANDIDATE_NAMES
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("suggestion-${suggestion.name}")
-                .clickable(onClick = if (suggestion.isCity) onToggleCity else onClick)
+                .testTag("suggestion-${suggestion.kind}-${suggestion.name}")
+                .clickable(
+                    enabled = isSelected || (covering == null && !atLimit),
+                    onClick = onToggleSuggestion,
+                )
                 .heightIn(min = 48.dp)
                 .padding(vertical = 12.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -370,40 +401,48 @@ private fun SuggestionRow(
             }
             when {
                 suggestion.isCity -> {
-                    if (isSelected) {
-                        Text(
-                            text = "已加入",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        TextButton(
-                            onClick = onCitySelect,
-                            enabled = !atLimit,
-                        ) {
-                            Text("加入")
-                        }
-                    }
+                    Text(
+                        text = if (isSelected) "已加入" else "加入",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
                     TextButton(onClick = onToggleCity) {
                         Text(if (expanded) "收起" else "展开")
                     }
                 }
 
                 isSelected -> Text(
-                    text = "已加入",
+                    text = if (covering != null) "已加入 · 已包含" else "已加入",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
+                )
+
+                covering != null -> Text(
+                    text = "已包含",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         if (suggestion.isCity && expanded) {
             suggestion.stations.forEach { station ->
-                val stationSelected = station in selected
+                val stationSelected = selected.any {
+                    !it.isCity && it.name == station
+                }
+                val coveredByCity = selectedCandidate?.covers(station) == true
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = stationSelected || !atLimit) {
-                            onStationSelect(station)
+                        .testTag("city-station-${suggestion.name}-$station")
+                        .clickable(
+                            enabled = stationSelected ||
+                                (!coveredByCity && !atLimit),
+                        ) {
+                            onStationToggle(station)
                         }
                         .heightIn(min = 48.dp)
                         .padding(start = 20.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
@@ -421,13 +460,19 @@ private fun SuggestionRow(
                         modifier = Modifier.weight(1f),
                     )
                     when {
+                        stationSelected && coveredByCity -> Text(
+                            text = "已加入 · 已包含",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+
                         stationSelected -> Text(
                             text = "已加入",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
 
-                        isSelected -> Text(
+                        coveredByCity -> Text(
                             text = "已包含",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -441,7 +486,7 @@ private fun SuggestionRow(
 
 @Composable
 private fun CandidateTray(
-    candidates: List<String>,
+    candidates: List<StationCandidate>,
     onRemove: (String) -> Unit,
     onComplete: () -> Unit,
 ) {
@@ -498,8 +543,9 @@ private fun CandidateTray(
                 ) {
                     candidates.forEach { candidate ->
                         DraftCandidateChip(
-                            name = candidate,
-                            onRemove = { onRemove(candidate) },
+                            candidate = candidate,
+                            candidates = candidates,
+                            onRemove = { onRemove(candidate.name) },
                         )
                     }
                 }
@@ -526,9 +572,18 @@ private fun CandidateTray(
 
 @Composable
 private fun DraftCandidateChip(
-    name: String,
+    candidate: StationCandidate,
+    candidates: List<StationCandidate>,
     onRemove: () -> Unit,
 ) {
+    val note = candidateNote(candidate, candidates)
+    val label = buildString {
+        append(candidateLabel(candidate))
+        if (note != null) {
+            append(" · ")
+            append(note)
+        }
+    }
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surface,
@@ -536,7 +591,7 @@ private fun DraftCandidateChip(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = name,
+                text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -545,7 +600,7 @@ private fun DraftCandidateChip(
             IconButton(
                 onClick = onRemove,
                 modifier = Modifier.semantics {
-                    contentDescription = "移除候选$name"
+                    contentDescription = "移除候选${candidate.name}"
                 },
             ) {
                 Text("×", style = MaterialTheme.typography.bodyLarge)

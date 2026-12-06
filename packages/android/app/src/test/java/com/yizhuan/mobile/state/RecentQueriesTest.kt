@@ -4,21 +4,51 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RecentQueriesTest {
+    private val beijing = StationCandidate(
+        name = "北京",
+        kind = CANDIDATE_KIND_CITY,
+        stationCount = 3,
+        stations = listOf("北京南", "北京北", "北京朝阳"),
+    )
+
     @Test
-    fun encodeDecodeKeepsCandidateListsAndDate() {
+    fun encodeDecodeKeepsCandidateMetadataAndDate() {
         val queries = listOf(
             RecentQuery(
-                originCandidates = listOf("北京南", "北京北"),
-                destinationCandidates = listOf("上海虹桥"),
+                originCandidates = listOf(stationCandidate("北京南"), beijing),
+                destinationCandidates = listOf(stationCandidate("上海虹桥")),
                 date = "2026-12-06",
             ),
             RecentQuery(
-                originCandidates = listOf("天津南"),
-                destinationCandidates = listOf("杭州东", "杭州"),
+                originCandidates = listOf(stationCandidate("天津南")),
+                destinationCandidates = listOf(
+                    stationCandidate("杭州东"),
+                    stationCandidate("杭州"),
+                ),
             ),
         )
 
         assertEquals(queries, decodeRecentQueries(encodeRecentQueries(queries)))
+    }
+
+    @Test
+    fun decodesLegacyStringCandidateArraysAsStations() {
+        val raw = """
+            [
+              {"origins":["北京南"],"destinations":["上海虹桥"],"date":"2026-12-06"}
+            ]
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                RecentQuery(
+                    originCandidates = listOf(stationCandidate("北京南")),
+                    destinationCandidates = listOf(stationCandidate("上海虹桥")),
+                    date = "2026-12-06",
+                ),
+            ),
+            decodeRecentQueries(raw),
+        )
     }
 
     @Test
@@ -35,8 +65,8 @@ class RecentQueriesTest {
         assertEquals(
             listOf(
                 RecentQuery(
-                    originCandidates = listOf("北京南"),
-                    destinationCandidates = listOf("上海虹桥"),
+                    originCandidates = listOf(stationCandidate("北京南")),
+                    destinationCandidates = listOf(stationCandidate("上海虹桥")),
                     date = "2026-12-06",
                 ),
             ),
@@ -47,8 +77,14 @@ class RecentQueriesTest {
 
     @Test
     fun rememberMovesEqualQueryToFrontAndCapsTheList() {
-        val first = RecentQuery(listOf("北京南"), listOf("上海虹桥"))
-        val second = RecentQuery(listOf("天津南"), listOf("杭州东"))
+        val first = RecentQuery(
+            listOf(stationCandidate("北京南")),
+            listOf(stationCandidate("上海虹桥")),
+        )
+        val second = RecentQuery(
+            listOf(stationCandidate("天津南")),
+            listOf(stationCandidate("杭州东")),
+        )
 
         assertEquals(
             listOf(second, first),
@@ -69,8 +105,8 @@ class RecentQueriesTest {
         assertEquals(
             "北京南 → 上海虹桥 · 2026-12-06",
             RecentQuery(
-                originCandidates = listOf("北京南", "北京北"),
-                destinationCandidates = listOf("上海虹桥"),
+                originCandidates = listOf(stationCandidate("北京南"), beijing),
+                destinationCandidates = listOf(stationCandidate("上海虹桥")),
                 date = "2026-12-06",
             ).label,
         )
