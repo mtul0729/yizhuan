@@ -147,15 +147,10 @@ pub struct PackageSource {
     pub mirrors: Vec<String>,
 }
 
-fn default_schema() -> u32 {
-    DATA_SOURCE_SCHEMA
-}
-
 /// 校验后的远端数据源配置；同时也是本地设置文件缓存的结构。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataSourceConfig {
-    #[serde(default = "default_schema")]
     pub schema: u32,
     #[serde(default)]
     pub origins: UpstreamOrigins,
@@ -820,6 +815,16 @@ mod tests {
 
         let error = parse_source_document(r#"{"schema":2}"#).unwrap_err();
         assert!(error.contains("至少需要"));
+    }
+
+    #[test]
+    fn rejects_missing_schema() {
+        let error =
+            parse_source_document(r#"{"origins":{"kyfw":"https://example.com"}}"#).unwrap_err();
+        assert!(error.contains("schema"), "unexpected error: {error}");
+
+        let error = parse_source_document("{}").unwrap_err();
+        assert!(error.contains("schema"), "unexpected error: {error}");
     }
 
     #[test]
