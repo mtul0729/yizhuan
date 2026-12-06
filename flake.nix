@@ -3,10 +3,14 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, rust-overlay, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -15,20 +19,39 @@
       forAllSystems =
         f:
         nixpkgs.lib.genAttrs systems (
-          system: f (import nixpkgs { inherit system; })
+          system:
+          f (
+            import nixpkgs {
+              inherit system;
+              overlays = [ (import rust-overlay) ];
+            }
+          )
         );
 
-      common = pkgs: [
+      base = pkgs: [
         pkgs.bash
         pkgs.bun
-        pkgs.cargo
-        pkgs.clippy
-        pkgs.rustc
-        pkgs.rustfmt
         pkgs.rsync
         pkgs.unzip
         pkgs.git
       ];
+
+      hostRust = pkgs: [
+        pkgs.cargo
+        pkgs.clippy
+        pkgs.rustc
+        pkgs.rustfmt
+      ];
+
+      androidRust =
+        pkgs:
+        pkgs.rust-bin.stable.latest.default.override {
+          targets = [
+            "aarch64-linux-android"
+            "armv7-linux-androideabi"
+            "x86_64-linux-android"
+          ];
+        };
 
       androidTools =
         pkgs:
@@ -83,7 +106,8 @@
         # 日常 Web / CLI 开发。
         default = pkgs.mkShell {
           packages =
-            (common pkgs)
+            (base pkgs)
+            ++ (hostRust pkgs)
             ++ [
               pkgs.chromium
               pkgs.curl
@@ -103,12 +127,12 @@
 
         # CI / 只构建：不拉浏览器，供 nix develop .#ci 使用。
         ci = pkgs.mkShell {
-          packages = common pkgs;
+          packages = (base pkgs) ++ (hostRust pkgs);
         };
 
-        # Android 打包环境；具体客户端方案尚未确定。
+        # Android 打包环境。Rust target 由 rust-overlay 声明，不依赖 rustup。
         android = pkgs.mkShell {
-          packages = (common pkgs) ++ (androidTools pkgs).packages;
+          packages = (base pkgs) ++ [ (androidRust pkgs) ] ++ (androidTools pkgs).packages;
           inherit ((androidTools pkgs).env)
             ANDROID_HOME
             ANDROID_SDK_ROOT

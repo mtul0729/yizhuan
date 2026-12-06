@@ -12,10 +12,8 @@
 
 ```bash
 nix develop .#android --command bash -lc '
-  nix shell nixpkgs#rustup nixpkgs#gcc nixpkgs#gradle -c bash -lc "
-    TARGET=x86_64-linux-android packages/android/scripts/build-ffi.sh
-    cd packages/android && gradle :app:assembleDebug
-  "
+  TARGET=x86_64-linux-android packages/android/scripts/build-ffi.sh
+  cd packages/android && gradle :app:assembleDebug
 '
 ```
 
@@ -45,7 +43,8 @@ packages/android/scripts/build-release.sh
 
 脚本默认只构建 `arm64-v8a`，会清理旧的 `jniLibs/`，生成的 APK 位于
 `app/build/outputs/apk/release/app-release.apk`。构建后会检查 APK 不含
-`assets/` 或 `snapshots.db`，并在找到 `apksigner` 时验证签名。
+`assets/base/` 或 `snapshots.db`（构建器生成的 baseline profile 不属于数据
+资产），并在找到 `apksigner` 时验证签名。
 
 PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名失败时改用 JKS，
 或重新生成 PKCS12 时把两个密码设为相同。

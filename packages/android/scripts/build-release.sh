@@ -30,7 +30,7 @@ if [[ -z "$APK" ]]; then
     exit 1
 fi
 
-if jar tf "$APK" | grep -Eq '^assets/|snapshots\.db$'; then
+if jar tf "$APK" | grep -Eq '^assets/base/|snapshots\.db$'; then
     echo "release APK 含有数据资产，拒绝发布：$APK" >&2
     exit 1
 fi
