@@ -41,7 +41,7 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
     let mut downloaded = false;
     for (index, url) in urls.iter().enumerate() {
         match bridge.download(url, &zip).await {
-            Ok(()) => {}
+            Ok(_) => {}
             Err(error) => {
                 log(&format!("下载失败（来源 {}）：{error}", index + 1));
                 continue;

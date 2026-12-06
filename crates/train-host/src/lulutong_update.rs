@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use jiff::civil::Date;
+use sha2::{Digest, Sha256};
 use train_core::lulutong::{
     build_timetable_text, count_timetable_file_trains, is_newer_version, mark_cancelled,
     parse_all_buckets, read_cancellations, read_index_file, read_rule_file,
@@ -81,14 +82,21 @@ pub struct RemoteInfo {
 /// 网络取数接口；测试可注入本地响应，避免访问外网。
 pub trait UpdateBridge {
     fn fetch_text(&mut self, url: &str) -> Result<String, String>;
-    fn download(&mut self, url: &str, target: &Path) -> Result<(), String>;
+    fn download(&mut self, url: &str, target: &Path) -> Result<DownloadReceipt, String>;
 }
 
 /// 更新预取的异步网络接口；版本检查与数据包下载不再占用阻塞池。
 #[async_trait]
 pub trait AsyncUpdateBridge: Send + Sync {
     async fn fetch_text(&self, url: &str) -> Result<String, String>;
-    async fn download(&self, url: &str, target: &Path) -> Result<(), String>;
+    async fn download(&self, url: &str, target: &Path) -> Result<DownloadReceipt, String>;
+}
+
+/// 一次下载的结果：HTTP 状态与写入字节数，供更新日志记录镜像质量。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadReceipt {
+    pub status: u16,
+    pub bytes: u64,
 }
 
 /// 真实网络桥：版本请求与数据包下载都使用 30 秒超时。
@@ -107,14 +115,15 @@ impl UpdateBridge for NetworkBridge {
             .map_err(|error| format!("读取响应失败：{}", error.without_url()))
     }
 
-    fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
+    fn download(&mut self, url: &str, target: &Path) -> Result<DownloadReceipt, String> {
         let mut response = http_client::shared()
             .get(url)
             .timeout(REQUEST_TIMEOUT)
             .send()
             .map_err(|error| format!("下载失败：{}", error.without_url()))?;
-        if !response.status().is_success() {
-            return Err(format!("下载失败：HTTP {}", response.status()));
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("下载失败：HTTP {status}"));
         }
         if let Some(expected) = response
             .content_length()
@@ -127,7 +136,11 @@ impl UpdateBridge for NetworkBridge {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("创建缓存目录失败：{error}"))?;
         }
-        write_download_limited(&mut response, target, MAX_DOWNLOAD_BYTES).map(|_| ())
+        let bytes = write_download_limited(&mut response, target, MAX_DOWNLOAD_BYTES)?;
+        Ok(DownloadReceipt {
+            status: status.as_u16(),
+            bytes,
+        })
     }
 }
 
@@ -149,15 +162,16 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
             .map_err(|error| format!("读取响应失败：{}", error.without_url()))
     }
 
-    async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
+    async fn download(&self, url: &str, target: &Path) -> Result<DownloadReceipt, String> {
         let response = http_client::shared_async()
             .get(url)
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|error| format!("下载失败：{}", error.without_url()))?;
-        if !response.status().is_success() {
-            return Err(format!("下载失败：HTTP {}", response.status()));
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("下载失败：HTTP {status}"));
         }
         if let Some(expected) = response
             .content_length()
@@ -176,7 +190,10 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
             .await
             .map_err(|error| format!("创建下载文件失败：{error}"))?;
         match write_response_limited(response, &mut file, MAX_DOWNLOAD_BYTES).await {
-            Ok(_) => Ok(()),
+            Ok(bytes) => Ok(DownloadReceipt {
+                status: status.as_u16(),
+                bytes,
+            }),
             Err(error) => {
                 drop(file);
                 let _ = tokio::fs::remove_file(target).await;
@@ -250,6 +267,41 @@ async fn write_response_limited(
     Ok(total)
 }
 
+/// 计算文件 SHA-256；与 `package_update` 的整包校验保持同一算法。
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path)
+        .map_err(|error| format!("打开下载文件失败：{}：{error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("读取下载文件失败：{error}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+async fn sha256_file_async(path: PathBuf) -> Result<String, String> {
+    let task = tokio::task::spawn_blocking(move || sha256_file(&path));
+    task.await
+        .map_err(|error| format!("计算哈希任务失败：{error}"))?
+}
+
+/// 有配置时要求匹配；没配置时返回实际哈希供日志记录。
+fn hash_verdict(expected: Option<&str>, actual: &str) -> Result<String, String> {
+    match expected {
+        Some(expected) if expected.eq_ignore_ascii_case(actual) => {
+            Ok(format!("SHA-256 匹配（{actual}）"))
+        }
+        Some(expected) => Err(format!("SHA-256 不匹配：期望 {expected}，实际 {actual}")),
+        None => Ok(format!("SHA-256 {actual}（未配置校验值）")),
+    }
+}
+
 /// 异步预取结果：远端版本与（需要解包时的）本地 zip 路径。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedUpdate {
@@ -273,6 +325,7 @@ pub async fn prepare_update_async<B: AsyncUpdateBridge>(
                 cache_root,
                 &lulutong.version_url,
                 &lulutong.data_urls,
+                lulutong.sha256.as_deref(),
                 log,
             )
             .await
@@ -289,6 +342,7 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
     cache_root: &Path,
     version_url: &str,
     fallback_urls: &[String],
+    expected_sha256: Option<&str>,
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PreparedUpdate, String> {
     tokio::fs::create_dir_all(cache_root)
@@ -348,23 +402,44 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
         log(&format!("尝试{position} ..."));
         let started = Instant::now();
         match bridge.download(url, &zip).await {
-            Ok(()) if tokio::fs::try_exists(&zip).await.unwrap_or(false) => {
-                let bytes = tokio::fs::metadata(&zip)
-                    .await
-                    .map(|meta| meta.len())
-                    .unwrap_or(0);
-                log(&format!(
-                    "{position} 下载完成：{bytes} 字节，耗时 {} ms",
-                    started.elapsed().as_millis()
-                ));
-                return Ok(PreparedUpdate {
-                    remote_version,
-                    temp_version: info.temp,
-                    zip: Some(zip),
-                });
+            Ok(receipt) if tokio::fs::try_exists(&zip).await.unwrap_or(false) => {
+                let actual = match sha256_file_async(zip.clone()).await {
+                    Ok(actual) => actual,
+                    Err(error) => {
+                        log(&format!(
+                            "{position} 校验失败（耗时 {} ms）：{error}",
+                            started.elapsed().as_millis()
+                        ));
+                        let _ = tokio::fs::remove_file(&zip).await;
+                        continue;
+                    }
+                };
+                match hash_verdict(expected_sha256, &actual) {
+                    Ok(note) => {
+                        log(&format!(
+                            "{position} 下载完成：HTTP {}，{} 字节，耗时 {} ms，{note}",
+                            receipt.status,
+                            receipt.bytes,
+                            started.elapsed().as_millis()
+                        ));
+                        return Ok(PreparedUpdate {
+                            remote_version,
+                            temp_version: info.temp,
+                            zip: Some(zip),
+                        });
+                    }
+                    Err(error) => {
+                        log(&format!(
+                            "{position} 校验失败（耗时 {} ms）：{error}，已丢弃",
+                            started.elapsed().as_millis()
+                        ));
+                        let _ = tokio::fs::remove_file(&zip).await;
+                    }
+                }
             }
-            Ok(()) => log(&format!(
-                "下载失败（{position}，没有生成文件，耗时 {} ms）",
+            Ok(receipt) => log(&format!(
+                "下载失败（{position}，HTTP {}，没有生成文件，耗时 {} ms）",
+                receipt.status,
                 started.elapsed().as_millis()
             )),
             Err(error) => log(&format!(
@@ -663,6 +738,7 @@ pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     async_temp_port: Option<Box<dyn AsyncTempSupplementPort>>,
     version_url: Option<String>,
     fallback_urls: Vec<String>,
+    expected_sha256: Option<String>,
     log: LogSink,
 }
 
@@ -684,6 +760,7 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             async_temp_port: None,
             version_url: configured_version_url(),
             fallback_urls: configured_data_urls(),
+            expected_sha256: None,
             log: Arc::new(Mutex::new(log)),
         }
     }
@@ -693,9 +770,11 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         mut self,
         version_url: impl Into<String>,
         fallback_urls: Vec<String>,
+        sha256: Option<String>,
     ) -> Self {
         self.version_url = Some(version_url.into());
         self.fallback_urls = fallback_urls;
+        self.expected_sha256 = sha256;
         self
     }
 
@@ -760,22 +839,51 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         Some(parse_remote_info(&text))
     }
 
-    fn download_first(&mut self, urls: &[String], target: &Path) -> bool {
+    fn download_first(
+        &mut self,
+        urls: &[String],
+        target: &Path,
+        expected_sha256: Option<&str>,
+    ) -> bool {
         for (index, url) in urls.iter().enumerate() {
             let position = format!("来源 {}/{}", index + 1, urls.len());
             self.log(&format!("尝试{position} ..."));
             let started = Instant::now();
             match self.bridge.download(url, target) {
-                Ok(()) if target.is_file() => {
-                    let bytes = fs::metadata(target).map(|meta| meta.len()).unwrap_or(0);
-                    self.log(&format!(
-                        "{position} 下载完成：{bytes} 字节，耗时 {} ms",
-                        started.elapsed().as_millis()
-                    ));
-                    return true;
+                Ok(receipt) if target.is_file() => {
+                    let actual = match sha256_file(target) {
+                        Ok(actual) => actual,
+                        Err(error) => {
+                            self.log(&format!(
+                                "{position} 校验失败（耗时 {} ms）：{error}",
+                                started.elapsed().as_millis()
+                            ));
+                            let _ = fs::remove_file(target);
+                            continue;
+                        }
+                    };
+                    match hash_verdict(expected_sha256, &actual) {
+                        Ok(note) => {
+                            self.log(&format!(
+                                "{position} 下载完成：HTTP {}，{} 字节，耗时 {} ms，{note}",
+                                receipt.status,
+                                receipt.bytes,
+                                started.elapsed().as_millis()
+                            ));
+                            return true;
+                        }
+                        Err(error) => {
+                            self.log(&format!(
+                                "{position} 校验失败（耗时 {} ms）：{error}，已丢弃",
+                                started.elapsed().as_millis()
+                            ));
+                            let _ = fs::remove_file(target);
+                        }
+                    }
                 }
-                Ok(()) => self.log(&format!(
-                    "下载失败（{position}，没有生成文件，耗时 {} ms）",
+                Ok(receipt) => self.log(&format!(
+                    "下载失败（{position}，HTTP {}，没有生成文件，耗时 {} ms）",
+                    receipt.status,
                     started.elapsed().as_millis()
                 )),
                 Err(error) => self.log(&format!(
@@ -909,7 +1017,8 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             } else {
                 info.data_urls.clone()
             };
-            if !self.download_first(&data_urls, &zip) {
+            let expected_sha256 = self.expected_sha256.clone();
+            if !self.download_first(&data_urls, &zip, expected_sha256.as_deref()) {
                 return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
                     service_date,
                     UpdateFailure::Network,
@@ -1183,7 +1292,7 @@ fn extract_urls(text: &str, key: &str) -> Vec<String> {
             break;
         };
         let value = &inner[value_start..value_end];
-        if value.starts_with("http://") || value.starts_with("https://") {
+        if crate::data_source::validate_url(value).is_ok() {
             urls.push(value.to_string());
         }
         cursor = value_end + 1;
@@ -1327,12 +1436,16 @@ mod tests {
             Ok(self.version.clone())
         }
 
-        fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
+        fn download(&mut self, url: &str, target: &Path) -> Result<DownloadReceipt, String> {
             let bytes = self
                 .downloads
                 .get(url)
                 .ok_or_else(|| "没有配置下载内容".to_string())?;
-            fs::write(target, bytes).map_err(|error| error.to_string())
+            fs::write(target, bytes).map_err(|error| error.to_string())?;
+            Ok(DownloadReceipt {
+                status: 200,
+                bytes: bytes.len() as u64,
+            })
         }
     }
 
@@ -1347,15 +1460,20 @@ mod tests {
             Ok(self.version.clone())
         }
 
-        async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
+        async fn download(&self, url: &str, target: &Path) -> Result<DownloadReceipt, String> {
             let bytes = self
                 .downloads
                 .get(url)
                 .ok_or_else(|| "没有配置下载内容".to_string())?
                 .clone()?;
+            let len = bytes.len() as u64;
             tokio::fs::write(target, bytes)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            Ok(DownloadReceipt {
+                status: 200,
+                bytes: len,
+            })
         }
     }
 
@@ -1440,7 +1558,7 @@ mod tests {
             },
             Box::new(|_line| {}),
         )
-        .with_source("http://example.test/android.ver", vec![])
+        .with_source("http://example.test/android.ver", vec![], None)
     }
 
     #[test]
@@ -1466,6 +1584,23 @@ mod tests {
         assert_eq!(legacy.temp, "20261202");
         let without_object = parse_remote_info("\"data\":\"20261206\"");
         assert_eq!(without_object.data, "20261206");
+    }
+
+    #[test]
+    fn filters_unsupported_version_urls() {
+        let info = parse_remote_info(
+            r#"{"data":"20261205",
+                "dataUrl":["javascript:alert(1)","https://example.test/a.db","file:///etc/passwd","not-a-url"],
+                "tempUrl":["ftp://example.test/t.db","http://example.test/temp.db"]}"#,
+        );
+        assert_eq!(
+            info.data_urls,
+            vec!["https://example.test/a.db".to_string()]
+        );
+        assert_eq!(
+            info.temp_urls,
+            vec!["http://example.test/temp.db".to_string()]
+        );
     }
 
     #[tokio::test]
@@ -1494,6 +1629,7 @@ mod tests {
             &root,
             "http://example.test/android.ver",
             &[],
+            None,
             &log,
         )
         .await
@@ -1505,8 +1641,83 @@ mod tests {
         assert!(logs.iter().any(|line| line.contains("下载失败（来源 1/2")));
         assert!(
             logs.iter()
-                .any(|line| line.contains("来源 2/2 下载完成：9 字节"))
+                .any(|line| line.contains("来源 2/2 下载完成：HTTP 200，9 字节"))
         );
+        assert!(logs.iter().any(|line| line
+            .contains("SHA-256 4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7（未配置校验值）")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rejects_sha256_mismatch_and_uses_next_mirror() {
+        let root = temp_root("prepare-sha-fallback");
+        let bridge = AsyncScriptedBridge {
+            version: "\"version\":{\"data\":\"20261205\"}".to_string(),
+            downloads: BTreeMap::from([
+                (
+                    "http://first.test/an.db".to_string(),
+                    Ok(b"tampered".to_vec()),
+                ),
+                (
+                    "http://second.test/an.db".to_string(),
+                    Ok(b"zip-bytes".to_vec()),
+                ),
+            ]),
+        };
+        let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = logs.clone();
+        let log = move |line: &str| sink.lock().unwrap().push(line.to_string());
+        let urls = vec![
+            "http://first.test/an.db".to_string(),
+            "http://second.test/an.db".to_string(),
+        ];
+        let prepared = prepare_update_with_source_async(
+            &bridge,
+            &root,
+            "http://example.test/android.ver",
+            &urls,
+            Some("4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7"),
+            &log,
+        )
+        .await
+        .unwrap();
+        let zip = prepared.zip.expect("第二个镜像应下载成功");
+        assert_eq!(tokio::fs::read(&zip).await.unwrap(), b"zip-bytes");
+        let logs = logs.lock().unwrap().clone();
+        assert!(
+            logs.iter()
+                .any(|line| line.contains("来源 1/2 校验失败") && line.contains("已丢弃"))
+        );
+        assert!(
+            logs.iter()
+                .any(|line| line.contains("来源 2/2 下载完成") && line.contains("SHA-256 匹配"))
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rejects_all_sha256_mismatches_without_committing() {
+        let root = temp_root("prepare-sha-mismatch");
+        let bridge = AsyncScriptedBridge {
+            version: "\"version\":{\"data\":\"20261205\"}".to_string(),
+            downloads: BTreeMap::from([(
+                "http://first.test/an.db".to_string(),
+                Ok(b"tampered".to_vec()),
+            )]),
+        };
+        let urls = vec!["http://first.test/an.db".to_string()];
+        let error = prepare_update_with_source_async(
+            &bridge,
+            &root,
+            "http://example.test/android.ver",
+            &urls,
+            Some("4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7"),
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("下载失败"), "{error}");
+        assert!(!root.join("an.db.zip").exists());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1523,6 +1734,7 @@ mod tests {
             &root,
             "http://example.test/android.ver",
             &[],
+            None,
             &|_| {},
         )
         .await

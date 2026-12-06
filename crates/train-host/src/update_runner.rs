@@ -88,6 +88,7 @@ impl UpdateRunner for LocalUpdateRunner {
                     &self.cache_dir,
                     &lulutong.version_url,
                     &lulutong.data_urls,
+                    lulutong.sha256.as_deref(),
                     &log,
                 )
                 .await
@@ -243,14 +244,22 @@ mod tests {
             }
         }
 
-        async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
+        async fn download(
+            &self,
+            url: &str,
+            target: &Path,
+        ) -> Result<crate::lulutong_update::DownloadReceipt, String> {
             let bytes = self
                 .downloads
                 .get(url)
                 .ok_or_else(|| "没有配置下载内容".to_string())?;
             tokio::fs::write(target, bytes)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            Ok(crate::lulutong_update::DownloadReceipt {
+                status: 200,
+                bytes: bytes.len() as u64,
+            })
         }
     }
 

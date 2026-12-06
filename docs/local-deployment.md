@@ -71,7 +71,8 @@ yizhuan data source clear
   },
   "lulutong": {
     "versionUrl": "https://example.com/version.json",
-    "dataUrls": ["https://example.com/an.db.zip"]
+    "dataUrls": ["https://example.com/an.db.zip"],
+    "sha256": "64 位十六进制（可选）"
   },
   "package": {
     "url": "https://example.com/data.zip",
@@ -83,8 +84,9 @@ yizhuan data source clear
 
 `origins`、`lulutong`、`package` 至少存在一段。`origins` 的值只能是
 scheme + host + port，不能带接口路径；接口路径由程序维护。`lulutong` 复用现有
-的版本比对、增量包下载、解包和物化流程；`package` 下载整包、校验 SHA-256、
-解包后按 `data import --force` 导入。两者同时存在时默认走增量更新，完整包
+的版本比对、增量包下载、解包和物化流程，`sha256` 可选，存在时校验下载包，
+缺省时在更新日志记录实际哈希；`package` 下载整包、校验 SHA-256、解包后按
+`data import --force` 导入。两者同时存在时默认走增量更新，完整包
 只作为唯一来源或显式导入。所有动作都只在用户显式保存数据源或触发更新时联网，
 不做后台自动拉取。URL 可以包含访问令牌，日志只打印协议与主机，不打印完整路径。
 schema 1 已不再支持，保存或更新前需要按 schema 2 重新生成来源文件。

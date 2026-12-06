@@ -136,6 +136,9 @@ pub struct LulutongSource {
     pub version_url: String,
     #[serde(default)]
     pub data_urls: Vec<String>,
+    /// 可选的离线包 SHA-256；缺省时更新日志记录实际哈希，不阻断下载。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +183,9 @@ impl DataSourceConfig {
             validate_url(&lulutong.version_url)?;
             for url in &lulutong.data_urls {
                 validate_url(url)?;
+            }
+            if let Some(sha256) = &lulutong.sha256 {
+                validate_sha256(sha256)?;
             }
         }
         if let Some(package) = &self.package {
@@ -593,6 +599,7 @@ pub fn env_direct_lulutong() -> Result<Option<DataSourceConfig>, String> {
         lulutong: Some(LulutongSource {
             version_url,
             data_urls,
+            sha256: None,
         }),
         package: None,
     };
@@ -775,6 +782,7 @@ mod tests {
             lulutong: Some(LulutongSource {
                 version_url: "https://example.com/android.ver".to_string(),
                 data_urls: vec!["https://example.com/an.db.zip".to_string()],
+                sha256: None,
             }),
             package: Some(PackageSource {
                 url: "https://example.com/data.zip".to_string(),
@@ -897,6 +905,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("sha256"));
+
+        let error = parse_source_document(
+            r#"{"schema":2,"lulutong":{"versionUrl":"https://example.com/android.ver","sha256":"abc"}}"#,
+        )
+        .unwrap_err();
+        assert!(error.contains("sha256"));
+
+        let hash = "a".repeat(64);
+        let config = parse_source_document(&format!(
+            r#"{{"schema":2,"lulutong":{{"versionUrl":"https://example.com/android.ver","sha256":"{hash}"}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            config.lulutong.unwrap().sha256.as_deref(),
+            Some(hash.as_str())
+        );
     }
 
     #[test]
@@ -982,7 +1006,11 @@ mod tests {
                 Err("本地来源不应联网".to_string())
             }
 
-            async fn download(&self, _url: &str, _target: &Path) -> Result<(), String> {
+            async fn download(
+                &self,
+                _url: &str,
+                _target: &Path,
+            ) -> Result<crate::lulutong_update::DownloadReceipt, String> {
                 Err("本地来源不应联网".to_string())
             }
         }

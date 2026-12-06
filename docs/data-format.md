@@ -328,7 +328,8 @@ yizhuan provenance --kind manual-stop --all
   },
   "lulutong": {
     "versionUrl": "https://example.com/version.json",
-    "dataUrls": ["https://example.com/an.db.zip"]
+    "dataUrls": ["https://example.com/an.db.zip"],
+    "sha256": "64 位十六进制（可选）"
   },
   "package": {
     "url": "https://example.com/data.zip",
@@ -341,7 +342,8 @@ yizhuan provenance --kind manual-stop --all
 `schema` 当前只接受 `2`，读到 schema 1 会直接报错。地址只接受 `http/https`；
 `origins` 的每个值只能是 scheme + host + port，不能带路径、query 或 fragment。
 `web` 可省略，需要 Referer 时从 `kyfw` 推导。`lulutong` 下载增量包后走原有
-物化流程；`package` 下载整包、校验 SHA-256、解包后调用 `data import --force`
+物化流程；`lulutong.sha256` 可选，存在时校验下载包，缺省时在更新日志记录
+实际哈希。`package` 下载整包、校验 SHA-256、解包后调用 `data import --force`
 的同一实现。两者同时存在时默认走增量更新，完整包只作为唯一来源或显式导入。
 在线能力按已配置的 origin 分别启用，缺少某项时只降级对应功能，不影响离线搜索。
 日志只输出协议与主机，不输出可能带令牌的完整路径。所有来源都允许数据目录为
