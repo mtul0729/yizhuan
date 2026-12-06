@@ -35,6 +35,12 @@ class AppViewModel(
     }
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val suggestDebouncer = SuggestionDebouncer(
+        schedule = { runnable, delay ->
+            mainHandler.postDelayed(runnable, delay)
+        },
+        cancel = mainHandler::removeCallbacks,
+    )
     private val suggestVersion = AtomicInteger(0)
     private val formStore by lazy {
         SearchFormStore(
@@ -152,17 +158,23 @@ class AppViewModel(
 
     private fun closeStationPicker() {
         suggestVersion.incrementAndGet()
+        suggestDebouncer.cancelPending()
         mutableUiState.update { it.copy(stationPicker = StationPickerUi()) }
     }
 
     fun onStationQueryChanged(value: String) {
         val query = value.trim()
         val version = suggestVersion.incrementAndGet()
+        suggestDebouncer.cancelPending()
         mutableUiState.update {
             it.copy(
                 stationPicker = it.stationPicker.copy(
                     query = query,
-                    suggestions = emptyList(),
+                    suggestions = if (query.isEmpty()) {
+                        emptyList()
+                    } else {
+                        it.stationPicker.suggestions
+                    },
                     suggesting = query.isNotEmpty(),
                     expandedCities = emptySet(),
                     error = null,
@@ -170,36 +182,38 @@ class AppViewModel(
             )
         }
         if (query.isEmpty()) return
-        executor.execute {
-            val result = runCatching { ffi.suggestStations(query, 8) }
-            mainHandler.post {
-                if (suggestVersion.get() != version) return@post
-                val picker = mutableUiState.value.stationPicker
-                if (picker.target == null || picker.query != query) return@post
-                result.fold(
-                    onSuccess = { raw ->
-                        mutableUiState.update {
-                            it.copy(
-                                stationPicker = it.stationPicker.copy(
-                                    suggestions = parseStationSuggestions(raw),
-                                    suggesting = false,
-                                ),
-                            )
-                        }
-                    },
-                    onFailure = { error ->
-                        Log.e("yizhuan", "station suggestions failed", error)
-                        mutableUiState.update {
-                            it.copy(
-                                stationPicker = it.stationPicker.copy(
-                                    suggestions = emptyList(),
-                                    suggesting = false,
-                                    error = errorText(error),
-                                ),
-                            )
-                        }
-                    },
-                )
+        suggestDebouncer.submit {
+            executor.execute {
+                val result = runCatching { ffi.suggestStations(query, 8) }
+                mainHandler.post {
+                    if (suggestVersion.get() != version) return@post
+                    val picker = mutableUiState.value.stationPicker
+                    if (picker.target == null || picker.query != query) return@post
+                    result.fold(
+                        onSuccess = { raw ->
+                            mutableUiState.update {
+                                it.copy(
+                                    stationPicker = it.stationPicker.copy(
+                                        suggestions = parseStationSuggestions(raw),
+                                        suggesting = false,
+                                    ),
+                                )
+                            }
+                        },
+                        onFailure = { error ->
+                            Log.e("yizhuan", "station suggestions failed", error)
+                            mutableUiState.update {
+                                it.copy(
+                                    stationPicker = it.stationPicker.copy(
+                                        suggestions = emptyList(),
+                                        suggesting = false,
+                                        error = errorText(error),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }

@@ -331,7 +331,7 @@ private fun SuggestionList(
         }
         if (!picker.suggesting && picker.error == null && picker.suggestions.isEmpty()) {
             Text(
-                text = "没有找到匹配结果，试试城市名或更短的站名。",
+                text = "没有找到匹配结果。试试输入城市名，或换一个更短的站名。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

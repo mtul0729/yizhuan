@@ -206,6 +206,88 @@ class StationPickerTest {
     }
 
     @Test
+    fun loadingKeepsPreviousSuggestionsVisible() {
+        composeRule.setContent {
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        query = "北",
+                        suggestions = listOf(beijing, beijingStation),
+                        suggesting = true,
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = {},
+                    onToggleCity = {},
+                    onRemoveCandidate = {},
+                    onClear = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("正在查找车站…").assertIsDisplayed()
+        composeRule.onNodeWithTag("suggestion-city-北京").assertIsDisplayed()
+        composeRule.onNodeWithTag("suggestion-station-北京").assertIsDisplayed()
+    }
+
+    @Test
+    fun recentStationAddsDirectlyToDraft() {
+        composeRule.setContent {
+            var draft by remember { mutableStateOf(emptyList<StationCandidate>()) }
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        draftCandidates = draft,
+                        recent = listOf("上海虹桥"),
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = { draft = draft + stationCandidate(it) },
+                    onToggleCity = {},
+                    onRemoveCandidate = {},
+                    onClear = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("上海虹桥").performClick()
+        composeRule.onNodeWithText("上海虹桥 · 已加入").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 1/4").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptySuggestionsExplainTheNextInput() {
+        composeRule.setContent {
+            MaterialTheme {
+                StationPickerScreen(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        query = "不存在的站",
+                    ),
+                    onBack = {},
+                    onQueryChanged = {},
+                    onSuggestionToggle = {},
+                    onStationToggle = {},
+                    onToggleCity = {},
+                    onRemoveCandidate = {},
+                    onClear = {},
+                    onComplete = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText("没有找到匹配结果。试试输入城市名，或换一个更短的站名。")
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun addingCityKeepsExistingStationAndMarksItCovered() {
         composeRule.setContent {
             var candidates by remember {
