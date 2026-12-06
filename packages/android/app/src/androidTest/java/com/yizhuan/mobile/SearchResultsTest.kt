@@ -22,7 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
+import com.yizhuan.mobile.data.OnlineEnhancementDto
+import com.yizhuan.mobile.data.onlineLegKey
 import com.yizhuan.mobile.state.CANDIDATE_KIND_CITY
+import com.yizhuan.mobile.state.LegOnlineUi
+import com.yizhuan.mobile.state.OnlineStatus
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.ui.search.JourneyCard
 import com.yizhuan.mobile.ui.search.SearchResults
@@ -53,6 +57,61 @@ class SearchResultsTest {
         composeRule.onNodeWithText("紧接续").assertIsDisplayed()
         composeRule.onNodeWithText("换乘间隔只有 10 分钟", substring = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun cardShowsOnlineAvailabilityAndRefetches() {
+        val view = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "杭州东"), arrive("杭州东"))),
+        ).views.single()
+        val key = onlineLegKey("G1", "2026-12-06", "北京南", "杭州东")
+        val result = OnlineEnhancementDto.parse(
+            """
+            {
+              "train": "G1",
+              "date": "2026-12-06",
+              "fetchedAt": "2026-12-07 10:30:00",
+              "availability": {"status": "ok", "items": [{"seat": "二等座", "count": "有", "price": 553}]},
+              "punctuality": {"status": "ok", "delayMinutes": 0},
+              "warnings": []
+            }
+            """.trimIndent(),
+        )
+        var refreshes = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                JourneyCard(
+                    view = view,
+                    onlineByLeg = mapOf(key to LegOnlineUi(OnlineStatus.Loaded, result)),
+                    onQueryOnline = { refreshes += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("余票：二等座 有 ¥553").assertIsDisplayed()
+        composeRule.onNodeWithText("正晚点：正点").assertIsDisplayed()
+        composeRule.onNodeWithText("查询于 2026-12-07 10:30:00").assertIsDisplayed()
+        composeRule.onNodeWithText("刷新").performClick()
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun cardOnlyQueriesOnlineAfterExplicitTap() {
+        val view = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "杭州东"), arrive("杭州东"))),
+        ).views.single()
+        var queries = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                JourneyCard(view = view, onQueryOnline = { queries += 1 })
+            }
+        }
+
+        assertEquals(0, queries)
+        composeRule.onNodeWithText("查余票").performClick()
+        assertEquals(1, queries)
     }
 
     @Test

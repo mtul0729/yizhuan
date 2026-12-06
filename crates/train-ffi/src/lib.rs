@@ -3,6 +3,7 @@
 //! 这里只做参数编排与 JSON 序列化，搜索与快照读取全部复用 `train-core` /
 //! `train-host`；字段命名与现有 `/api/*` 响应保持一致。
 
+mod online;
 mod snapshots;
 
 use std::collections::{BTreeMap, HashSet};
@@ -35,11 +36,7 @@ uniffi::setup_scaffolding!("train_ffi");
 
 /// Android 上必须在第一次 TLS 校验前把 JVM 环境交给平台证书校验器。
 #[cfg(target_os = "android")]
-#[jni::jni_mangle(
-    "com.yizhuan.mobile.TlsInit",
-    "init",
-    "(Landroid/content/Context;)V"
-)]
+#[jni::jni_mangle("com.yizhuan.mobile.TlsInit", "init", "(Landroid/content/Context;)V")]
 pub fn init_android_tls<'caller>(
     mut env: jni::EnvUnowned<'caller>,
     _class: jni::objects::JClass<'caller>,
@@ -257,6 +254,22 @@ impl TrainFfi {
     /// 返回本机数据目录是否已有可搜索的时刻表，以及数据版本信息。
     pub fn data_status(&self) -> Result<String, FfiError> {
         data_status(&self.data_dir)
+    }
+
+    /// 主动查询单段余票、票价与正晚点；返回与 `GET /api/online/train` 相同的 JSON。
+    ///
+    /// 只有外壳显式调用才联网；未配置在线来源或上游失败时返回降级结果，
+    /// 不影响离线搜索。
+    pub fn query_online(
+        &self,
+        train: String,
+        date: String,
+        from: String,
+        to: String,
+    ) -> Result<String, FfiError> {
+        timed("online", || {
+            online::query(&self.data_dir, &train, &date, &from, &to)
+        })
     }
 
     /// 按站名或城市名联想；最多返回 8 条，城市会带出已知站点。

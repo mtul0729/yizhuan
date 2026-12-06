@@ -33,10 +33,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.data.HubRecommendationDto
+import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.StationOption
 import com.yizhuan.mobile.data.stationFilters
 import com.yizhuan.mobile.state.CandidateFilterOption
+import com.yizhuan.mobile.state.LegOnlineUi
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.candidateDisplayName
 import com.yizhuan.mobile.state.candidateFilterKey
@@ -57,6 +59,8 @@ fun SearchResults(
     onEditDate: () -> Unit,
     onEditStations: () -> Unit,
     onRelaxTransfer: () -> Unit,
+    onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
+    onQueryOnline: (JourneyLegDto) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val resultKey = listOf(
@@ -212,7 +216,11 @@ fun SearchResults(
                 FilterEmptyState()
             } else {
                 filtered.forEach { journey ->
-                    JourneyCard(journey)
+                    JourneyCard(
+                        view = journey,
+                        onlineByLeg = onlineByLeg,
+                        onQueryOnline = onQueryOnline,
+                    )
                 }
             }
         }

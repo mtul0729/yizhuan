@@ -128,6 +128,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     onRecentQueryClick = viewModel::applyRecentQuery,
                     onSearch = viewModel::runSearch,
                     onRelaxTransfer = viewModel::relaxTransfer,
+                    onQueryOnline = viewModel::queryOnline,
                 )
                 AppScreen.Settings -> SettingsScreen(
                     state = state,

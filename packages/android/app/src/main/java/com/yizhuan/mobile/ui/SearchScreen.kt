@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.state.AppUiState
+import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.state.MAX_CANDIDATE_NAMES
 import com.yizhuan.mobile.state.RecentQuery
 import com.yizhuan.mobile.state.StationCandidate
@@ -69,6 +70,7 @@ fun SearchScreen(
     onRecentQueryClick: (RecentQuery) -> Unit,
     onSearch: () -> Unit,
     onRelaxTransfer: () -> Unit,
+    onQueryOnline: (JourneyLegDto) -> Unit = {},
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
     val outcome = state.searchOutcome
@@ -151,6 +153,8 @@ fun SearchScreen(
                 onEditDate = { showDatePicker = true },
                 onEditStations = { onOpenStationPicker(StationTarget.From) },
                 onRelaxTransfer = onRelaxTransfer,
+                onlineByLeg = state.onlineByLeg,
+                onQueryOnline = onQueryOnline,
             )
 
             state.resultText.isNotBlank() -> {

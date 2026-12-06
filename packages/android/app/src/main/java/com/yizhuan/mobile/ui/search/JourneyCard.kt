@@ -28,14 +28,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.data.JourneyLineDto
+import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.data.JourneyViewDto
 import com.yizhuan.mobile.data.actualRoute
 import com.yizhuan.mobile.data.journeyCopyText
+import com.yizhuan.mobile.data.onlineLegKey
+import com.yizhuan.mobile.state.LegOnlineUi
 
 @Composable
 fun JourneyCard(
     view: JourneyViewDto,
     modifier: Modifier = Modifier,
+    onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
+    onQueryOnline: (JourneyLegDto) -> Unit = {},
 ) {
     val route = actualRoute(view)
     var expanded by rememberSaveable(view.signature) { mutableStateOf(false) }
@@ -79,7 +84,7 @@ fun JourneyCard(
             }
             HorizontalDivider()
             lines.forEach { line ->
-                JourneyLine(line)
+                JourneyLine(line, onlineByLeg, onQueryOnline)
             }
             if (view.lines.size > 4) {
                 TextButton(onClick = { expanded = !expanded }) {
@@ -140,9 +145,13 @@ private fun TightTransferBanner(
 }
 
 @Composable
-private fun JourneyLine(line: JourneyLineDto) {
+private fun JourneyLine(
+    line: JourneyLineDto,
+    onlineByLeg: Map<String, LegOnlineUi>,
+    onQueryOnline: (JourneyLegDto) -> Unit,
+) {
     when (line) {
-        is JourneyLineDto.Leg -> LegLine(line)
+        is JourneyLineDto.Leg -> LegLine(line, onlineByLeg, onQueryOnline)
         is JourneyLineDto.Wait -> Text(
             text = "等待 ${line.minutes} 分钟",
             style = MaterialTheme.typography.bodySmall,
@@ -173,7 +182,11 @@ private fun JourneyLine(line: JourneyLineDto) {
 }
 
 @Composable
-private fun LegLine(line: JourneyLineDto.Leg) {
+private fun LegLine(
+    line: JourneyLineDto.Leg,
+    onlineByLeg: Map<String, LegOnlineUi>,
+    onQueryOnline: (JourneyLegDto) -> Unit,
+) {
     val leg = line.leg
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -209,6 +222,17 @@ private fun LegLine(line: JourneyLineDto.Leg) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val onlineKey = onlineLegKey(
+                trainCode = leg.trainCode,
+                serviceDate = leg.serviceDate,
+                fromStation = leg.fromStation,
+                toStation = leg.toStation,
+            )
+            OnlineLegSection(
+                leg = leg,
+                ui = onlineByLeg[onlineKey],
+                onQuery = onQueryOnline,
+            )
         }
     }
 }

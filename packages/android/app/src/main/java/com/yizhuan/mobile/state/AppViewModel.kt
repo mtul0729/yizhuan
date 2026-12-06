@@ -8,9 +8,12 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import com.yizhuan.mobile.data.PackageDirectoryCopier
+import com.yizhuan.mobile.data.JourneyLegDto
+import com.yizhuan.mobile.data.OnlineEnhancementDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
 import com.yizhuan.mobile.data.StationSuggestion
+import com.yizhuan.mobile.data.onlineLegKey
 import com.yizhuan.mobile.data.parseStationSuggestions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +37,7 @@ class AppViewModel(
         TrainFfi(File(application.filesDir, "data").absolutePath)
     }
     private val executor = Executors.newSingleThreadExecutor()
+    private val onlineExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val suggestDebouncer = SuggestionDebouncer(
         schedule = { runnable, delay ->
@@ -71,6 +75,8 @@ class AppViewModel(
             }
         },
     )
+    @Volatile
+    private var onlineEpoch = 0
     val uiState = mutableUiState.asStateFlow()
 
     init {
@@ -776,6 +782,7 @@ class AppViewModel(
     fun runSearch() {
         val state = mutableUiState.value
         if (state.busy) return
+        onlineEpoch += 1
         val originCandidates = state.originCandidates
         val destinationCandidates = state.destinationCandidates
         val candidateError =
@@ -811,6 +818,7 @@ class AppViewModel(
                 searchOutcome = null,
                 searchRawJson = "",
                 searchDiagnostic = null,
+                onlineByLeg = emptyMap(),
             )
         }
         val travelDate = state.date.trim().ifEmpty {
@@ -912,6 +920,56 @@ class AppViewModel(
         runSearch()
     }
 
+    fun queryOnline(leg: JourneyLegDto) {
+        val key = onlineLegKey(
+            trainCode = leg.trainCode,
+            serviceDate = leg.serviceDate,
+            fromStation = leg.fromStation,
+            toStation = leg.toStation,
+        )
+        if (leg.trainCode.isBlank() || leg.serviceDate.isBlank()) {
+            val failure = LegOnlineUi(
+                status = OnlineStatus.Failed,
+                error = "缺少车次或乘车日期",
+            )
+            mutableUiState.update {
+                it.copy(onlineByLeg = it.onlineByLeg + (key to failure))
+            }
+            return
+        }
+        if (mutableUiState.value.onlineByLeg[key]?.status == OnlineStatus.Loading) return
+        val epoch = onlineEpoch
+        mutableUiState.update {
+            it.copy(
+                onlineByLeg = it.onlineByLeg + (key to LegOnlineUi(OnlineStatus.Loading)),
+            )
+        }
+        onlineExecutor.execute {
+            val next = try {
+                val raw = ffi.queryOnline(
+                    leg.trainCode,
+                    leg.serviceDate,
+                    leg.fromStation,
+                    leg.toStation,
+                )
+                LegOnlineUi(
+                    status = OnlineStatus.Loaded,
+                    result = OnlineEnhancementDto.parse(raw),
+                )
+            } catch (error: Exception) {
+                Log.e("yizhuan", "online query failed", error)
+                LegOnlineUi(
+                    status = OnlineStatus.Failed,
+                    error = errorText(error),
+                )
+            }
+            if (epoch != onlineEpoch) return@execute
+            mutableUiState.update {
+                it.copy(onlineByLeg = it.onlineByLeg + (key to next))
+            }
+        }
+    }
+
     private fun loadStatuses() {
         val dataStatus = readDataStatus(ffi)
         val sourceStatus = readSourceStatus(ffi)
@@ -951,6 +1009,7 @@ class AppViewModel(
     override fun onCleared() {
         progressPoller.stop()
         executor.shutdownNow()
+        onlineExecutor.shutdownNow()
         super.onCleared()
     }
 

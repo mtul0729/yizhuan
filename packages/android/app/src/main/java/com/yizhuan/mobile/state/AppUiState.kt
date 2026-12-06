@@ -1,6 +1,7 @@
 package com.yizhuan.mobile.state
 
 import com.yizhuan.mobile.data.SearchOutcomeDto
+import com.yizhuan.mobile.data.OnlineEnhancementDto
 import com.yizhuan.mobile.data.StationSuggestion
 
 enum class AppScreen {
@@ -44,6 +45,19 @@ data class PendingZip(
     val fileName: String,
     val serviceDate: String,
     val dataVersion: String,
+)
+
+enum class OnlineStatus {
+    Idle,
+    Loading,
+    Loaded,
+    Failed,
+}
+
+data class LegOnlineUi(
+    val status: OnlineStatus = OnlineStatus.Idle,
+    val result: OnlineEnhancementDto? = null,
+    val error: String? = null,
 )
 
 enum class StationTarget {
@@ -105,6 +119,7 @@ data class AppUiState(
     val searchMessage: ActionMessage? = null,
     val pendingZip: PendingZip? = null,
     val stationPicker: StationPickerUi = StationPickerUi(),
+    val onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
 ) {
     val from: String get() = originCandidates.firstOrNull()?.name.orEmpty()
     val to: String get() = destinationCandidates.firstOrNull()?.name.orEmpty()
