@@ -24,6 +24,20 @@ pub const MANIFEST_DATA_FILES: [&str; 5] = [
     "火车站经纬度.txt",
 ];
 
+/// 完整数据包 `base/` 中应包含的全部静态参考文件。
+pub const BASE_DATA_FILES: [&str; 10] = [
+    "列车时刻表.txt",
+    "车次双编号.txt",
+    "站台信息.txt",
+    "全国火车站列表.txt",
+    "火车站经纬度.txt",
+    "同城车站.txt",
+    "同城换乘时间.txt",
+    "假同城车站.txt",
+    "普速卧铺规则.txt",
+    "手动停靠站.txt",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestFile {
@@ -64,7 +78,8 @@ pub fn parse_timetable_header(text: &str) -> TimetableHeader {
         if let Some(value) = line.strip_prefix("离线数据版本：") {
             header.data_version = value.trim().to_string();
         } else if let Some(value) = line.strip_prefix("开行日期：") {
-            header.service_date = value.trim().to_string();
+            // 时刻表用 `YYYY/MM/DD`，清单与状态包统一用 `YYYY-MM-DD`。
+            header.service_date = value.trim().replace('/', "-");
         }
     }
     header
@@ -279,7 +294,7 @@ mod tests {
         let header =
             parse_timetable_header("\u{feff}离线数据版本：20261205\r\n开行日期：2026/12/05\r\n");
         assert_eq!(header.data_version, "20261205");
-        assert_eq!(header.service_date, "2026/12/05");
+        assert_eq!(header.service_date, "2026-12-05");
     }
 
     #[tokio::test]

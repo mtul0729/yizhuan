@@ -111,6 +111,8 @@ impl Fixture {
                 out: self.bundle_dir.clone(),
                 force: false,
                 base: None,
+                data_dir: PathBuf::new(),
+                with_base: false,
             },
         )
         .await
@@ -348,6 +350,8 @@ async fn exports_only_high_confidence_candidate_rows() {
             out: candidate_dir.clone(),
             force: false,
             base: Some(fixture.bundle_dir.clone()),
+            data_dir: PathBuf::new(),
+            with_base: false,
         },
     )
     .await
@@ -424,6 +428,8 @@ async fn diffs_and_merges_candidate_into_new_seed() {
             out: candidate_dir.clone(),
             force: false,
             base: Some(fixture.bundle_dir.clone()),
+            data_dir: PathBuf::new(),
+            with_base: false,
         },
     )
     .await
@@ -549,6 +555,8 @@ async fn merge_requires_explicit_conflict_acceptance() {
             out: candidate_dir.clone(),
             force: false,
             base: Some(fixture.bundle_dir.clone()),
+            data_dir: PathBuf::new(),
+            with_base: false,
         },
     )
     .await
@@ -617,6 +625,8 @@ async fn rejects_candidate_without_base_bundle_id() {
             out: candidate_dir.clone(),
             force: false,
             base: Some(fixture.bundle_dir.clone()),
+            data_dir: PathBuf::new(),
+            with_base: false,
         },
     )
     .await
@@ -671,6 +681,8 @@ async fn export_refuses_old_schema_without_migrating_source() {
             out: fixture.bundle_dir.clone(),
             force: false,
             base: None,
+            data_dir: PathBuf::new(),
+            with_base: false,
         },
     )
     .await

@@ -29,9 +29,13 @@ use crate::snapshots::{
 pub struct ExportOptions {
     pub profile: BundleKind,
     pub service_date: String,
+    /// 状态库与静态参考文件所在的数据目录
+    pub data_dir: PathBuf,
     pub out: PathBuf,
     pub force: bool,
     pub base: Option<PathBuf>,
+    /// 额外导出 `base/` 静态参考文件，形成可分享的完整数据包
+    pub with_base: bool,
 }
 
 /// 导出结果。
@@ -52,6 +56,9 @@ pub async fn export_bundle(db_path: &Path, options: ExportOptions) -> Result<Exp
 async fn export_seed(db_path: &Path, options: ExportOptions) -> Result<ExportSummary> {
     if options.base.is_some() {
         bail!("--base 只用于 --profile candidate");
+    }
+    if options.with_base {
+        validate_base_source(&options.data_dir).await?;
     }
     let service_date = options.service_date.clone();
     let conn = open_snapshots_db_read_only(db_path)?;
@@ -122,6 +129,18 @@ async fn export_seed(db_path: &Path, options: ExportOptions) -> Result<ExportSum
         service_date: service_date.clone(),
         tables,
     };
+    if options.with_base {
+        let base = crate::manifest::read_timetable_header(&options.data_dir).await?;
+        if base.data_version != manifest.data_version || base.service_date != manifest.service_date {
+            bail!(
+                "--with-base 的静态数据与快照不一致：base {}/{}，快照 {}/{}。先更新数据目录再导出。",
+                base.data_version,
+                base.service_date,
+                manifest.data_version,
+                manifest.service_date
+            );
+        }
+    }
 
     let temp = temp_dir(&options.out);
     if tokio::fs::try_exists(&temp).await? {
@@ -133,6 +152,13 @@ async fn export_seed(db_path: &Path, options: ExportOptions) -> Result<ExportSum
         let _ = tokio::fs::remove_dir_all(&temp).await;
         return Err(error);
     }
+    if options.with_base {
+        let result = write_base(&temp, &options.data_dir).await;
+        if let Err(error) = result {
+            let _ = tokio::fs::remove_dir_all(&temp).await;
+            return Err(error);
+        }
+    }
     replace_output_dir(&temp, &options.out, options.force).await?;
     Ok(ExportSummary {
         out: options.out,
@@ -141,6 +167,9 @@ async fn export_seed(db_path: &Path, options: ExportOptions) -> Result<ExportSum
 }
 
 async fn export_candidate(db_path: &Path, options: ExportOptions) -> Result<ExportSummary> {
+    if options.with_base {
+        bail!("--with-base 只用于 --profile seed");
+    }
     let base_dir = options
         .base
         .as_deref()
@@ -568,6 +597,31 @@ pub(super) fn temp_dir(out: &Path) -> PathBuf {
         std::process::id(),
         jiff::Timestamp::now().as_millisecond()
     ))
+}
+
+async fn validate_base_source(data_dir: &Path) -> Result<()> {
+    for name in crate::manifest::BASE_DATA_FILES {
+        let path = data_dir.join(name);
+        if !tokio::fs::metadata(&path).await.map(|m| m.is_file()).unwrap_or(false) {
+            bail!("--with-base 需要 {name}：{}", path.display());
+        }
+    }
+    Ok(())
+}
+
+/// 把静态参考文件复制到 `<bundle>/base/`，并重新生成数据清单。
+async fn write_base(bundle_dir: &Path, data_dir: &Path) -> Result<()> {
+    let base_dir = bundle_dir.join("base");
+    tokio::fs::create_dir_all(&base_dir).await?;
+    for name in crate::manifest::BASE_DATA_FILES {
+        let source = data_dir.join(name);
+        let target = base_dir.join(name);
+        tokio::fs::copy(&source, &target)
+            .await
+            .with_context(|| format!("复制静态数据失败：{}", source.display()))?;
+    }
+    crate::manifest::write(&base_dir).await?;
+    Ok(())
 }
 
 pub(super) async fn replace_output_dir(temp: &Path, out: &Path, force: bool) -> Result<()> {

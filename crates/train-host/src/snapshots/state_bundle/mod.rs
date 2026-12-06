@@ -10,6 +10,7 @@ mod jsonl;
 mod load;
 mod manifest;
 mod merge;
+mod package;
 
 pub use diff::{
     ConflictSelector, DiffCounts, DiffEntry, DiffStatus, DiffSummary, DiffTable, diff_bundle,
@@ -18,6 +19,7 @@ pub use export::{ExportOptions, ExportSummary, export_bundle};
 pub use import::{ImportSummary, import_bundle};
 pub use manifest::{BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable};
 pub use merge::{MergeOptions, MergeSummary, merge_bundle};
+pub use package::{ImportOptions, PackageImportSummary, import_package};
 
 use anyhow::{Result, bail};
 use sha2::{Digest, Sha256};

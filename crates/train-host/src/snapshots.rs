@@ -30,7 +30,8 @@ pub use source::SqliteSnapshotSource;
 pub use state_bundle::{
     BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, ConflictSelector, DiffCounts,
     DiffEntry, DiffStatus, DiffSummary, DiffTable, ExportOptions, ExportSummary, ImportSummary,
-    MergeOptions, MergeSummary, diff_bundle, export_bundle, import_bundle, merge_bundle,
+    ImportOptions, MergeOptions, MergeSummary, PackageImportSummary, diff_bundle, export_bundle,
+    import_bundle, import_package, merge_bundle,
 };
 
 #[cfg(test)]

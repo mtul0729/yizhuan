@@ -323,10 +323,12 @@ pub fn resolve_read_data_dir_with_source(
 ) -> Result<(PathBuf, &'static str)> {
     if let Some(dir) = explicit {
         let dir = absolute_path(dir);
-        if !data_dir_usable(&dir) {
+        if data_dir_usable(&dir) {
+            return Ok((dir, "--data-dir"));
+        }
+        if dir != state_data_dir() {
             bail!("数据目录 {} 缺少 {}", dir.display(), TIMETABLE_FILE);
         }
-        return Ok((dir, "--data-dir"));
     }
 
     if let Some(env) = std::env::var_os("TRAIN_DATA_DIR") {
@@ -346,15 +348,9 @@ pub fn resolve_read_data_dir_with_source(
         return Ok((state_dir, "本机部署数据"));
     }
 
-    let repo_dir = repo_seed_data_dir();
-    if data_dir_usable(&repo_dir) {
-        return Ok((
-            repo_dir,
-            "仓库种子数据（可能不是最新；运行 bun run update:data 更新）",
-        ));
-    }
-
-    bail!("找不到时刻表数据。用 --data-dir 指定目录，或先在仓库根目录运行 bun run update:data。")
+    bail!(
+        "找不到时刻表数据。请先导入数据包：\n  yizhuan data import --from <数据包目录>\n或用 --data-dir / TRAIN_DATA_DIR 指定目录。"
+    )
 }
 
 /// 把相对路径按当前工作目录展开，保证 JSON 里的 `dataDir` 与本机一致。
@@ -372,10 +368,12 @@ pub fn absolute_path(path: &Path) -> PathBuf {
 pub fn resolve_writable_data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
     if let Some(dir) = explicit {
         let dir = dir.to_path_buf();
-        if !data_dir_usable(&dir) {
+        if data_dir_usable(&dir) {
+            return Ok(dir);
+        }
+        if dir != state_data_dir() {
             bail!("数据目录 {} 缺少 {}", dir.display(), TIMETABLE_FILE);
         }
-        return Ok(dir);
     }
 
     if let Some(env) = std::env::var_os("TRAIN_DATA_DIR") {
@@ -396,10 +394,7 @@ pub fn resolve_writable_data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
     }
 
     bail!(
-        "本机数据目录还没有时刻表：{}\n首次部署请先把种子复制到该目录：\n  mkdir -p {} && cp -a {}/. {}/\n如果确实要刷新仓库种子，请显式传 --data-dir data/base。",
-        state_dir.display(),
-        state_dir.display(),
-        repo_seed_data_dir().display(),
+        "本机数据目录还没有时刻表：{}\n请先导入可信来源的数据包：\n  yizhuan data import --from <数据包目录>",
         state_dir.display()
     )
 }

@@ -6,6 +6,10 @@ use train_core::is_iso_date;
 use train_core::search::PRODUCT_ALLOWED_TYPES;
 use train_host::snapshots::ConflictSelector;
 
+fn default_data_dir() -> PathBuf {
+    train_host::snapshots::state_data_dir()
+}
+
 #[path = "args_api.rs"]
 mod api_args;
 #[path = "args_query.rs"]
@@ -88,7 +92,7 @@ impl Command {
 #[derive(Debug, Args)]
 pub(crate) struct StatsArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD；指定后按日期快照窗口统计
     #[arg(long)]
@@ -104,7 +108,7 @@ pub(crate) struct StatsArgs {
 #[derive(Debug, Args)]
 pub(crate) struct DirectArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
     #[arg(long)]
@@ -165,7 +169,7 @@ pub(crate) struct DirectArgs {
 #[derive(Debug, Args)]
 pub(crate) struct HubsArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
     #[arg(long)]
@@ -207,7 +211,7 @@ pub(crate) struct OnlineArgs {
     #[arg(long)]
     pub(crate) to: String,
     /// 数据目录；车内换座时用于读取停站
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
     #[arg(long)]
@@ -266,7 +270,7 @@ pub(crate) struct UpdateArgs {
 #[derive(Debug, Args)]
 pub(crate) struct DataCheckArgs {
     /// 数据目录；默认仓库种子
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 清单缺失时按当前数据生成
     #[arg(long)]
@@ -330,7 +334,7 @@ pub(crate) struct DataExportArgs {
     #[arg(long, default_value = "artifacts/state")]
     pub(crate) out: PathBuf,
     /// 数据目录；用于解析默认快照库
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 快照数据库；默认按数据目录解析
     #[arg(long)]
@@ -338,6 +342,9 @@ pub(crate) struct DataExportArgs {
     /// 覆盖非空输出目录
     #[arg(long)]
     pub(crate) force: bool,
+    /// 同时导出 base/ 静态参考数据，形成可私下分享的完整数据包
+    #[arg(long)]
+    pub(crate) with_base: bool,
     /// 输出 JSON
     #[arg(long)]
     pub(crate) json: bool,
@@ -345,15 +352,18 @@ pub(crate) struct DataExportArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct DataImportArgs {
-    /// 种子包目录
+    /// 数据包目录；支持带 state/ 与 base/ 的整包，或旧的 state 目录
     #[arg(long = "from", default_value = "artifacts/state")]
     pub(crate) source: PathBuf,
-    /// 数据目录；用于解析默认快照库
-    #[arg(long, default_value = "data/base")]
-    pub(crate) data_dir: PathBuf,
+    /// 目标数据目录；默认本机 state
+    #[arg(long)]
+    pub(crate) data_dir: Option<PathBuf>,
     /// 目标快照数据库；默认按数据目录解析
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
+    /// 覆盖目标数据目录中已有的数据
+    #[arg(long)]
+    pub(crate) force: bool,
     /// 输出 JSON
     #[arg(long)]
     pub(crate) json: bool,
@@ -400,7 +410,7 @@ pub(crate) struct DataMergeArgs {
 #[derive(Debug, Args)]
 pub(crate) struct ProvenanceArgs {
     /// 数据目录；默认仓库种子
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 快照数据库；默认数据目录下 snapshots.db
     #[arg(long)]
@@ -475,7 +485,7 @@ impl SnapshotsCommand {
 #[derive(Debug, Args)]
 pub(crate) struct SnapshotPlanArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD
     #[arg(long)]
@@ -497,7 +507,7 @@ pub(crate) struct SnapshotPlanArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SnapshotEnqueueArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD
     #[arg(long)]
@@ -554,7 +564,7 @@ pub(crate) struct SnapshotSyncArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SnapshotListArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 快照数据库；默认数据目录下 snapshots.db，仓库种子目录使用本机 state
     #[arg(long)]
@@ -567,7 +577,7 @@ pub(crate) struct SnapshotListArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SnapshotPruneArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 参考日期 YYYY-MM-DD；默认本机今天
     #[arg(long)]
@@ -608,7 +618,7 @@ pub(crate) struct SnapshotRenderArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SnapshotTrainArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD
     #[arg(long)]
@@ -765,7 +775,7 @@ pub(crate) struct SnapshotIdentityArgs {
 #[derive(Debug, Args)]
 pub(crate) struct MultiArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
     #[arg(long)]
@@ -853,7 +863,7 @@ pub(crate) struct MultiArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SplitArgs {
     /// 数据目录；默认使用仓库内的种子数据
-    #[arg(long, default_value = "data/base")]
+    #[arg(long, default_value_os_t = default_data_dir())]
     pub(crate) data_dir: PathBuf,
     /// 乘车日期 YYYY-MM-DD；指定后加载 [D-2, D+maxArrivalDays] 快照窗口
     #[arg(long)]

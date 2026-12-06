@@ -6,8 +6,9 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use train_core::is_iso_date;
 use train_host::snapshots::{
-    BundleKind, DiffSummary, ExportOptions, MergeOptions, MergeSummary, diff_bundle, export_bundle,
-    import_bundle, merge_bundle, resolve_snapshot_db,
+    BundleKind, DiffSummary, ExportOptions, ImportOptions, MergeOptions, MergeSummary,
+    diff_bundle, export_bundle, import_bundle, import_package, merge_bundle, resolve_snapshot_db,
+    state_data_dir,
 };
 
 use crate::args::{
@@ -79,9 +80,11 @@ fn run_export(args: DataExportArgs) -> Result<ExitCode> {
         ExportOptions {
             profile: profile_kind(args.profile),
             service_date: args.date,
+            data_dir: args.data_dir,
             out: args.out,
             force: args.force,
             base: args.base,
+            with_base: args.with_base,
         },
     ))?;
     let manifest = &summary.manifest;
@@ -126,8 +129,25 @@ fn run_export(args: DataExportArgs) -> Result<ExitCode> {
 }
 
 fn run_import(args: DataImportArgs) -> Result<ExitCode> {
-    let db = resolve_snapshot_db(&args.data_dir, args.db.as_deref());
-    let summary = block_on(import_bundle(&args.source, &db))?;
+    let data_dir = args
+        .data_dir
+        .map(|path| train_host::data::absolute_path(&path))
+        .unwrap_or_else(state_data_dir);
+    let (summary, base_files) = match args.db {
+        Some(db) => {
+            let summary = block_on(import_bundle(&args.source, &db))?;
+            (summary, 0)
+        }
+        None => {
+            let summary = block_on(import_package(
+                &args.source,
+                &data_dir,
+                ImportOptions { force: args.force },
+            ))?;
+            let base_files = summary.base_files;
+            (summary.into(), base_files)
+        }
+    };
     let manifest = &summary.manifest;
     if args.json {
         print_json(&ImportJson {
@@ -153,6 +173,9 @@ fn run_import(args: DataImportArgs) -> Result<ExitCode> {
         })?;
     } else {
         println!("已导入种子包到：{}", summary.db.display());
+        if base_files > 0 {
+            println!("静态数据：{base_files} 个文件已写入 {}", data_dir.display());
+        }
         println!("服务日：{}", manifest.service_date);
         println!("数据版本：{}", manifest.data_version);
         println!("bundleId：{}", manifest.bundle_id);
