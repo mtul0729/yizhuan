@@ -23,6 +23,7 @@ mod output;
 mod runtime;
 
 fn main() -> ExitCode {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let argv: Vec<String> = std::env::args().collect();
     let cli = match command()
         .try_get_matches_from(&argv)

@@ -367,7 +367,7 @@ pub fn prepare_snapshot(
             failed_outcome(service_date)
         }
         Err(error) => {
-            eprintln!("快照同步失败 {service_date}：{error}");
+            log::warn!("快照同步失败 {service_date}：{error}");
             failures
                 .lock()
                 .unwrap()
@@ -444,7 +444,7 @@ pub async fn prepare_snapshot_async(
             }
         }
         Err(error) => {
-            eprintln!("快照同步失败 {service_date}：{error}");
+            log::warn!("快照同步失败 {service_date}：{error}");
             failures
                 .lock()
                 .unwrap()
@@ -640,11 +640,11 @@ where
                 if result.created + result.updated > 0 {
                     match reload_async(&request).await {
                         Ok(next) => data = next,
-                        Err(error) => eprintln!("补全后重新载入失败（不影响搜索）：{error}"),
+                        Err(error) => log::warn!("补全后重新载入失败（不影响搜索）：{error}"),
                     }
                 }
             }
-            Err(error) => eprintln!("按查询补全失败（不影响搜索）：{error}"),
+            Err(error) => log::warn!("按查询补全失败（不影响搜索）：{error}"),
         }
     }
 
@@ -709,7 +709,9 @@ where
                                 outcome = next_outcome;
                                 plans_after = outcome.journeys().len();
                             }
-                            Err(error) => eprintln!("补全后重新载入失败（不影响搜索）：{error}"),
+                            Err(error) => {
+                                log::warn!("补全后重新载入失败（不影响搜索）：{error}");
+                            }
                         }
                     }
                     if !transfer.results.is_empty()
@@ -723,10 +725,10 @@ where
                             )
                             .await
                     {
-                        eprintln!("换乘段规划效果写入失败（不影响搜索）：{error}");
+                        log::warn!("换乘段规划效果写入失败（不影响搜索）：{error}");
                     }
                 }
-                Err(error) => eprintln!("换乘段补全失败（不影响搜索）：{error}"),
+                Err(error) => log::warn!("换乘段补全失败（不影响搜索）：{error}"),
             }
         }
     }

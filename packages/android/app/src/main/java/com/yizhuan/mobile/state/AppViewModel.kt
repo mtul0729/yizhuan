@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import com.yizhuan.mobile.data.PackageDirectoryCopier
@@ -132,6 +133,7 @@ class AppViewModel(
                         }
                     },
                     onFailure = { error ->
+                        Log.e("yizhuan", "station suggestions failed", error)
                         mutableUiState.update {
                             it.copy(
                                 stationPicker = it.stationPicker.copy(
@@ -334,6 +336,7 @@ class AppViewModel(
                     )
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "import package failed", error)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = readDataStatus(ffi),
@@ -388,6 +391,7 @@ class AppViewModel(
                     )
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "inspect package failed", error)
                 target.delete()
                 mutableUiState.update {
                     it.copy(
@@ -443,6 +447,7 @@ class AppViewModel(
                     )
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "import package zip failed", error)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = readDataStatus(ffi),
@@ -508,6 +513,7 @@ class AppViewModel(
                     )
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "connect data source failed", error)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = readDataStatus(ffi),
@@ -548,6 +554,7 @@ class AppViewModel(
                     )
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "clear data source failed", error)
                 mutableUiState.update {
                     it.copy(
                         busy = false,
@@ -600,6 +607,7 @@ class AppViewModel(
                     )
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "update from source failed", error)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = readDataStatus(ffi),
@@ -726,6 +734,7 @@ class AppViewModel(
                     }
                 }
             } catch (error: Exception) {
+                Log.e("yizhuan", "search failed", error)
                 mutableUiState.update {
                     it.copy(
                         busy = false,

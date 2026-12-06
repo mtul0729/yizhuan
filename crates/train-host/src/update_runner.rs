@@ -202,7 +202,7 @@ impl UpdateRunner for LocalUpdateRunner {
                     outcome.snapshot_date
                 )),
                 Err(error) => {
-                    let message = format!("写入日期快照失败：{error}");
+                    let message = format!("写入日期快照失败：{error:#}");
                     sink.lock().unwrap().push(format!("更新失败：{message}"));
                     outcome = UpdateOutcome::failed("", UpdateFailure::Unknown, &message);
                     return Ok(outcome);

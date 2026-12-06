@@ -19,6 +19,7 @@ path = "src/bin/yizhuan-launcher.rs"
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+env_logger.workspace = true
 form_urlencoded.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true

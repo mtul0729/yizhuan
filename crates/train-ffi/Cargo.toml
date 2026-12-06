@@ -20,6 +20,7 @@ cli = ["uniffi/cli"]
 [dependencies]
 anyhow.workspace = true
 jiff.workspace = true
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -27,6 +28,10 @@ tokio.workspace = true
 train-core = { path = "../train-core" }
 train-host = { path = "../train-host" }
 uniffi = "0.33"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+log-panics = "2.1"
 
 [dev-dependencies]
 train-testkit = { path = "../train-testkit" }

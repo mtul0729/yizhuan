@@ -98,7 +98,7 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
     log("正在导入完整数据包 ...");
     let summary = import_package(&package_root, data_dir, ImportOptions { force: true })
         .await
-        .map_err(|error| format!("导入完整数据包失败：{error}"));
+        .map_err(|error| format!("导入完整数据包失败：{error:#}"));
     let _ = tokio::fs::remove_dir_all(&extract_root).await;
     let _ = tokio::fs::remove_file(&zip).await;
     let summary = summary?;
@@ -130,7 +130,7 @@ pub async fn import_package_zip_with_log(
     log("正在导入数据包 ...");
     let summary = import_package(&package_root, data_dir, ImportOptions { force: true }).await;
     let _ = tokio::fs::remove_dir_all(&extract_root).await;
-    let summary = summary.map_err(|error| format!("导入完整数据包失败：{error}"))?;
+    let summary = summary.map_err(|error| format!("导入完整数据包失败：{error:#}"))?;
     log(&format!(
         "已导入数据包：服务日 {}，数据版本 {}",
         summary.manifest.service_date, summary.manifest.data_version

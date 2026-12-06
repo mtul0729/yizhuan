@@ -89,6 +89,22 @@ adb shell am start -n com.yizhuan.mobile/.MainActivity
 查询页，输入出发站和目的站即可查询；乘车日期可留空。查询结果来自本地 Rust
 核心。
 
+## 排查日志
+
+Rust 日志和 panic 统一写入 logcat，tag 为 `yizhuan`。debug APK 默认输出
+Debug 级日志：
+
+```bash
+adb logcat -s yizhuan
+```
+
+release APK 默认只输出 Info；临时排查时可以提高级别，重启应用后生效：
+
+```bash
+adb shell setprop log.tag.yizhuan debug
+adb logcat -s yizhuan
+```
+
 构建后核对 APK：
 
 ```bash

@@ -8,6 +8,7 @@ mod snapshots;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use train_core::{
@@ -43,10 +44,96 @@ impl FfiError {
             message: message.into(),
         }
     }
+
+    fn message(&self) -> &str {
+        match self {
+            Self::Failure { message } => message,
+        }
+    }
 }
 
 fn failure(error: impl std::fmt::Display) -> FfiError {
     FfiError::new(error.to_string())
+}
+
+fn failure_chain(error: anyhow::Error) -> FfiError {
+    FfiError::new(format!("{error:#}"))
+}
+
+/// 记录一次 FFI 调用的方法名、耗时和最终错误。
+fn timed<T>(method: &str, action: impl FnOnce() -> Result<T, FfiError>) -> Result<T, FfiError> {
+    let started = Instant::now();
+    let result = action();
+    let elapsed = started.elapsed().as_millis();
+    match &result {
+        Ok(_) => log::debug!("{method}: ok in {elapsed} ms"),
+        Err(error) => log::warn!("{method}: failed in {elapsed} ms: {}", error.message()),
+    }
+    result
+}
+
+/// Android 的 stdout/stderr 默认不进入 logcat，这里把 `log` 接到系统日志。
+#[cfg(target_os = "android")]
+fn init_logging() {
+    use std::sync::Once;
+
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let level = android_log_level();
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_tag("yizhuan")
+                .with_max_level(level),
+        );
+        log_panics::init();
+        log::debug!("rust logging initialized at {level}");
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn init_logging() {}
+
+/// debug 构建默认 Debug，release 默认 Info；`log.tag.yizhuan` 可临时提级。
+#[cfg(target_os = "android")]
+fn android_log_level() -> log::LevelFilter {
+    android_property("log.tag.yizhuan")
+        .and_then(|value| parse_log_level(&value))
+        .unwrap_or(if cfg!(debug_assertions) {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Info
+        })
+}
+
+#[cfg(target_os = "android")]
+fn android_property(name: &str) -> Option<String> {
+    use std::ffi::{CStr, CString};
+    use std::os::raw::{c_char, c_int};
+
+    unsafe extern "C" {
+        fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+    }
+
+    let name = CString::new(name).ok()?;
+    let mut value = [0 as c_char; 92];
+    let len = unsafe { __system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+    if len <= 0 {
+        return None;
+    }
+    Some(unsafe { CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "android")]
+fn parse_log_level(value: &str) -> Option<log::LevelFilter> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "verbose" | "trace" => Some(log::LevelFilter::Trace),
+        "debug" => Some(log::LevelFilter::Debug),
+        "info" => Some(log::LevelFilter::Info),
+        "warn" => Some(log::LevelFilter::Warn),
+        "error" => Some(log::LevelFilter::Error),
+        "off" | "silent" => Some(log::LevelFilter::Off),
+        _ => None,
+    }
 }
 
 /// 搜索模式；Kotlin 侧得到 `SearchMode` 枚举，不再传字符串。
@@ -116,6 +203,7 @@ struct RankedSuggestion {
 impl TrainFfi {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Arc<Self> {
+        init_logging();
         Arc::new(Self {
             data_dir: data_dir.into(),
             progress: Arc::new(Mutex::new(String::new())),
@@ -128,7 +216,7 @@ impl TrainFfi {
     /// `options_json` 是搜索参数对象，`mode` 为 `normal` / `multi` / `split`；
     /// `mobile` 选择移动端性能档位。当前 FFI 明确不联网，也不做快照自动同步。
     pub fn search(&self, input: SearchInput) -> Result<String, FfiError> {
-        search(&self.data_dir, input)
+        timed("search", || search(&self.data_dir, input))
     }
 
     /// 读取闭区间内的快照；返回与 `GET /api/snapshots/window` 相同的 JSON。
@@ -148,62 +236,64 @@ impl TrainFfi {
 
     /// 按站名或城市名联想；最多返回 8 条，城市会带出已知站点。
     pub fn suggest_stations(&self, query: String, limit: i32) -> Result<String, FfiError> {
-        let query = normalize_station_name(&query).to_lowercase();
-        if query.is_empty() || limit <= 0 {
-            return Ok("[]".to_string());
-        }
-        let index = self.station_index()?;
-        let mut ranked = Vec::new();
-        for (city, stations) in &index.cities {
-            let Some(rank) = match_rank(city, &query) else {
-                continue;
-            };
-            ranked.push(RankedSuggestion {
-                rank,
-                kind_rank: 0,
-                suggestion: StationSuggestion {
-                    name: city.clone(),
-                    kind: "city",
-                    station_count: stations.len(),
-                    stations: stations.clone(),
-                },
+        timed("suggest-stations", || {
+            let query = normalize_station_name(&query).to_lowercase();
+            if query.is_empty() || limit <= 0 {
+                return Ok("[]".to_string());
+            }
+            let index = self.station_index()?;
+            let mut ranked = Vec::new();
+            for (city, stations) in &index.cities {
+                let Some(rank) = match_rank(city, &query) else {
+                    continue;
+                };
+                ranked.push(RankedSuggestion {
+                    rank,
+                    kind_rank: 0,
+                    suggestion: StationSuggestion {
+                        name: city.clone(),
+                        kind: "city",
+                        station_count: stations.len(),
+                        stations: stations.clone(),
+                    },
+                });
+            }
+            for station in &index.stations {
+                let Some(rank) = match_rank(station, &query) else {
+                    continue;
+                };
+                ranked.push(RankedSuggestion {
+                    rank,
+                    kind_rank: 1,
+                    suggestion: StationSuggestion {
+                        name: station.clone(),
+                        kind: "station",
+                        station_count: 1,
+                        stations: vec![station.clone()],
+                    },
+                });
+            }
+            ranked.sort_by(|left, right| {
+                left.rank
+                    .cmp(&right.rank)
+                    .then(left.kind_rank.cmp(&right.kind_rank))
+                    .then(
+                        left.suggestion
+                            .name
+                            .chars()
+                            .count()
+                            .cmp(&right.suggestion.name.chars().count()),
+                    )
+                    .then(left.suggestion.name.cmp(&right.suggestion.name))
             });
-        }
-        for station in &index.stations {
-            let Some(rank) = match_rank(station, &query) else {
-                continue;
-            };
-            ranked.push(RankedSuggestion {
-                rank,
-                kind_rank: 1,
-                suggestion: StationSuggestion {
-                    name: station.clone(),
-                    kind: "station",
-                    station_count: 1,
-                    stations: vec![station.clone()],
-                },
-            });
-        }
-        ranked.sort_by(|left, right| {
-            left.rank
-                .cmp(&right.rank)
-                .then(left.kind_rank.cmp(&right.kind_rank))
-                .then(
-                    left.suggestion
-                        .name
-                        .chars()
-                        .count()
-                        .cmp(&right.suggestion.name.chars().count()),
-                )
-                .then(left.suggestion.name.cmp(&right.suggestion.name))
-        });
-        let limit = limit.clamp(1, 8) as usize;
-        let output: Vec<StationSuggestion> = ranked
-            .into_iter()
-            .take(limit)
-            .map(|ranked| ranked.suggestion)
-            .collect();
-        serde_json::to_string(&output).map_err(failure)
+            let limit = limit.clamp(1, 8) as usize;
+            let output: Vec<StationSuggestion> = ranked
+                .into_iter()
+                .take(limit)
+                .map(|ranked| ranked.suggestion)
+                .collect();
+            serde_json::to_string(&output).map_err(failure)
+        })
     }
 
     /// 返回最近一次数据操作的阶段文本，供外壳在忙碌时轮询显示。
@@ -216,28 +306,38 @@ impl TrainFfi {
 
     /// 导入朋友分享的完整数据包目录；成功后整体替换本机数据目录。
     pub fn import_package(&self, source: String) -> Result<String, FfiError> {
-        self.set_progress("正在校验并导入数据包目录 ...");
-        let runtime = runtime()?;
-        let summary = runtime
-            .block_on(import_data_package(
-                Path::new(&source),
-                &self.data_dir,
-                ImportOptions { force: true },
-            ))
-            .map_err(failure)?;
-        self.record_import(&summary, false);
-        self.invalidate_station_index();
-        self.set_progress(format!(
-            "已导入数据包：服务日 {}，数据版本 {}",
-            summary.manifest.service_date, summary.manifest.data_version
-        ));
-        Ok(serde_json::json!({
-            "bundleId": summary.manifest.bundle_id,
-            "serviceDate": summary.manifest.service_date,
-            "dataVersion": summary.manifest.data_version,
-            "baseFiles": summary.base_files,
+        timed("import-package", || {
+            let started = Instant::now();
+            self.set_progress("正在校验并导入数据包目录 ...");
+            let runtime = runtime()?;
+            let summary = runtime
+                .block_on(import_data_package(
+                    Path::new(&source),
+                    &self.data_dir,
+                    ImportOptions { force: true },
+                ))
+                .map_err(failure_chain)?;
+            self.record_import(&summary, false);
+            self.invalidate_station_index();
+            self.set_progress(format!(
+                "已导入数据包：服务日 {}，数据版本 {}",
+                summary.manifest.service_date, summary.manifest.data_version
+            ));
+            log::info!(
+                "import-package: service date {}, version {}, {} base files, {} ms",
+                summary.manifest.service_date,
+                summary.manifest.data_version,
+                summary.base_files,
+                started.elapsed().as_millis()
+            );
+            Ok(serde_json::json!({
+                "bundleId": summary.manifest.bundle_id,
+                "serviceDate": summary.manifest.service_date,
+                "dataVersion": summary.manifest.data_version,
+                "baseFiles": summary.base_files,
+            })
+            .to_string())
         })
-        .to_string())
     }
 
     /// 读取 zip 数据包清单，供导入前确认服务日与版本；不修改本机数据。
@@ -256,33 +356,44 @@ impl TrainFfi {
 
     /// 导入本地 zip 数据包；成功后整体替换本机数据目录。
     pub fn import_package_zip(&self, path: String) -> Result<String, FfiError> {
-        let runtime = runtime()?;
-        let progress = self.progress.clone();
-        let summary = runtime
-            .block_on(import_package_zip_with_log(
-                Path::new(&path),
-                &self.cache_root(),
-                &self.data_dir,
-                &|line| {
-                    if let Ok(mut current) = progress.lock() {
-                        *current = line.to_string();
-                    }
-                },
-            ))
-            .map_err(FfiError::new)?;
-        self.record_import(&summary, false);
-        self.invalidate_station_index();
-        self.set_progress(format!(
-            "已导入数据包：服务日 {}，数据版本 {}",
-            summary.manifest.service_date, summary.manifest.data_version
-        ));
-        Ok(serde_json::json!({
-            "bundleId": summary.manifest.bundle_id,
-            "serviceDate": summary.manifest.service_date,
-            "dataVersion": summary.manifest.data_version,
-            "baseFiles": summary.base_files,
+        timed("import-package-zip", || {
+            let started = Instant::now();
+            let runtime = runtime()?;
+            let progress = self.progress.clone();
+            let summary = runtime
+                .block_on(import_package_zip_with_log(
+                    Path::new(&path),
+                    &self.cache_root(),
+                    &self.data_dir,
+                    &|line| {
+                        log::debug!("import-package-zip progress: {line}");
+                        if let Ok(mut current) = progress.lock() {
+                            *current = line.to_string();
+                        }
+                    },
+                ))
+                .map_err(FfiError::new)?;
+            self.record_import(&summary, false);
+            self.invalidate_station_index();
+            self.set_progress(format!(
+                "已导入数据包：服务日 {}，数据版本 {}",
+                summary.manifest.service_date, summary.manifest.data_version
+            ));
+            log::info!(
+                "import-package-zip: service date {}, version {}, {} base files, {} ms",
+                summary.manifest.service_date,
+                summary.manifest.data_version,
+                summary.base_files,
+                started.elapsed().as_millis()
+            );
+            Ok(serde_json::json!({
+                "bundleId": summary.manifest.bundle_id,
+                "serviceDate": summary.manifest.service_date,
+                "dataVersion": summary.manifest.data_version,
+                "baseFiles": summary.base_files,
+            })
+            .to_string())
         })
-        .to_string())
     }
 
     /// 返回本机数据源设置；地址只展示协议与主机，避免泄露路径中的 token。
@@ -309,41 +420,43 @@ impl TrainFfi {
     /// `import_now` 为 `true` 时校验成功后立即按已保存配置更新数据；失败不会回滚
     /// 已保存的设置，错误消息带阶段前缀，调用方据此保留输入并提示重试。
     pub fn connect_data_source(&self, url: String, import_now: bool) -> Result<String, FfiError> {
-        let runtime = runtime()?;
-        let url = url.trim();
-        self.set_progress("正在校验数据源地址 ...");
-        let config = runtime
-            .block_on(data_source::resolve_url_async(&AsyncNetworkBridge, url))
-            .map_err(|error| FfiError::new(format!("地址校验失败：{error}")))?;
-        let path = data_source::path_for_data_dir(&self.data_dir);
-        self.set_progress("正在保存数据源 ...");
-        runtime
-            .block_on(data_source::save_config_async(&path, url, &config))
-            .map_err(|error| FfiError::new(format!("保存数据源失败：{error}")))?;
-        if !import_now {
-            self.set_progress("数据源地址已保存");
-            let status = data_source_status(&self.data_dir)?;
-            let mut output = match serde_json::from_str::<serde_json::Value>(&status) {
-                Ok(serde_json::Value::Object(map)) => map,
-                _ => serde_json::Map::new(),
+        timed("connect-data-source", || {
+            let runtime = runtime()?;
+            let url = url.trim();
+            self.set_progress("正在校验数据源地址 ...");
+            let config = runtime
+                .block_on(data_source::resolve_url_async(&AsyncNetworkBridge, url))
+                .map_err(|error| FfiError::new(format!("地址校验失败：{error}")))?;
+            let path = data_source::path_for_data_dir(&self.data_dir);
+            self.set_progress("正在保存数据源 ...");
+            runtime
+                .block_on(data_source::save_config_async(&path, url, &config))
+                .map_err(|error| FfiError::new(format!("保存数据源失败：{error}")))?;
+            if !import_now {
+                self.set_progress("数据源地址已保存");
+                let status = data_source_status(&self.data_dir)?;
+                let mut output = match serde_json::from_str::<serde_json::Value>(&status) {
+                    Ok(serde_json::Value::Object(map)) => map,
+                    _ => serde_json::Map::new(),
+                };
+                output.insert("connected".to_string(), serde_json::Value::Bool(true));
+                output.insert("imported".to_string(), serde_json::Value::Bool(false));
+                return Ok(serde_json::Value::Object(output).to_string());
             };
-            output.insert("connected".to_string(), serde_json::Value::Bool(true));
-            output.insert("imported".to_string(), serde_json::Value::Bool(false));
-            return Ok(serde_json::Value::Object(output).to_string());
-        }
-        let loaded = data_source::LoadedDataSource {
-            origin: data_source::SourceOrigin::File,
-            url: Some(url.to_string()),
-            config,
-        };
-        let mut output = self
-            .update_with_loaded(&runtime, &loaded)
-            .map_err(|error| FfiError::new(format!("导入失败：{error}")))?;
-        if let serde_json::Value::Object(map) = &mut output {
-            map.insert("connected".to_string(), serde_json::Value::Bool(true));
-            map.insert("imported".to_string(), serde_json::Value::Bool(true));
-        }
-        Ok(output.to_string())
+            let loaded = data_source::LoadedDataSource {
+                origin: data_source::SourceOrigin::File,
+                url: Some(url.to_string()),
+                config,
+            };
+            let mut output = self
+                .update_with_loaded(&runtime, &loaded)
+                .map_err(|error| FfiError::new(format!("导入失败：{error}")))?;
+            if let serde_json::Value::Object(map) = &mut output {
+                map.insert("connected".to_string(), serde_json::Value::Bool(true));
+                map.insert("imported".to_string(), serde_json::Value::Bool(true));
+            }
+            Ok(output.to_string())
+        })
     }
 
     /// 清除本机数据源设置；已导入的数据不受影响。
@@ -358,15 +471,17 @@ impl TrainFfi {
 
     /// 按已保存的数据源显式更新；增量来源与完整数据包都支持。
     pub fn update_from_source(&self) -> Result<String, FfiError> {
-        let runtime = runtime()?;
-        self.set_progress("正在读取数据源设置 ...");
-        let loaded = runtime
-            .block_on(data_source::resolve_async(
-                &AsyncNetworkBridge,
-                &self.data_dir,
-            ))
-            .map_err(FfiError::new)?;
-        Ok(self.update_with_loaded(&runtime, &loaded)?.to_string())
+        timed("update-from-source", || {
+            let runtime = runtime()?;
+            self.set_progress("正在读取数据源设置 ...");
+            let loaded = runtime
+                .block_on(data_source::resolve_async(
+                    &AsyncNetworkBridge,
+                    &self.data_dir,
+                ))
+                .map_err(FfiError::new)?;
+            Ok(self.update_with_loaded(&runtime, &loaded)?.to_string())
+        })
     }
 }
 
@@ -650,6 +765,7 @@ fn count_data_files(data_dir: &Path) -> u64 {
 }
 
 fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
+    let started = Instant::now();
     let from = input.from.trim();
     let to = input.to.trim();
     if from.is_empty() || to.is_empty() {
@@ -680,6 +796,18 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
     } else {
         DESKTOP_PROFILE
     };
+    let origin_count = origin_candidates.as_ref().map_or(0, Vec::len);
+    let destination_count = destination_candidates.as_ref().map_or(0, Vec::len);
+    log::debug!(
+        "search: from {from} to {to} date {} mode {:?} mobile {} candidates {origin_count}->{destination_count}",
+        if travel_date.is_empty() {
+            "(none)"
+        } else {
+            travel_date
+        },
+        input.mode,
+        input.mobile
+    );
     let cache_root = data_dir.parent().unwrap_or(data_dir).join("cache");
     let origin_candidates_for_run = origin_candidates.clone();
     let destination_candidates_for_run = destination_candidates.clone();
@@ -697,6 +825,10 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
             sync: None,
         },
         |data, _context| {
+            log::debug!(
+                "search: data loaded at {} ms, preparing options",
+                started.elapsed().as_millis()
+            );
             let mut options = request
                 .resolve(&data.timetable)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -708,6 +840,12 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
                 .map(|station| station.name.clone())
                 .collect();
             let city_index = filter_city_index(load_city_index(&cache_root), &known);
+            log::debug!(
+                "search: options ready at {} ms, {} stations, {} city groups",
+                started.elapsed().as_millis(),
+                data.timetable.stations.len(),
+                city_index.len()
+            );
             Ok(PreparedSearch {
                 options,
                 city_index,
@@ -724,14 +862,14 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
             if origin_uses_city_semantics(from, &origin_candidates_for_run, city_index) {
                 options.include_same_city_at_start = false;
             }
-            match (origin, destination) {
-                (None, None) => Ok(search_product(
+            let outcome: train_core::SearchOutcome = match (origin, destination) {
+                (None, None) => Ok::<_, anyhow::Error>(search_product(
                     data, from, to, &options, profile, &extras, None,
                 )),
                 (origin, destination) => {
                     let origin = origin.unwrap_or_else(|| vec![from.to_string()]);
                     let destination = destination.unwrap_or_else(|| vec![to.to_string()]);
-                    Ok(search_product_set(
+                    Ok::<_, anyhow::Error>(search_product_set(
                         data,
                         &origin,
                         &destination,
@@ -742,10 +880,23 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
                         None,
                     ))
                 }
-            }
+            }?;
+            log::debug!(
+                "search: engine returned {} journeys, {} hubs, {} ms",
+                outcome.journeys.len(),
+                outcome.hubs.as_ref().map_or(0, Vec::len),
+                started.elapsed().as_millis()
+            );
+            Ok(outcome)
         },
     )
-    .map_err(failure)?;
+    .map_err(failure_chain)?;
+    log::info!(
+        "search: {} journeys, truncated {}, {} ms",
+        result.outcome.journeys.len(),
+        result.outcome.truncated,
+        started.elapsed().as_millis()
+    );
     serde_json::to_string(&result.outcome).map_err(failure)
 }
 

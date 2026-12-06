@@ -266,12 +266,12 @@ pub fn load_search_data(
     match load_dated_data(data_dir, date, max_arrival_days, db) {
         Ok(Some(data)) => Ok(data),
         Ok(None) => {
-            eprintln!("警告：{date} 没有可用的日期快照，回退到单份时刻表。");
+            log::warn!("警告：{date} 没有可用的日期快照，回退到单份时刻表。");
             load_data(data_dir)
         }
         Err(error) if db.is_some() => Err(error),
         Err(error) => {
-            eprintln!("警告：日期快照不可用，回退到单份时刻表：{error}");
+            log::warn!("警告：日期快照不可用，回退到单份时刻表：{error}");
             load_data(data_dir)
         }
     }
@@ -492,14 +492,14 @@ fn migrate_app_dir(base: &Path) -> PathBuf {
     }
     match fs::rename(&legacy, &current) {
         Ok(()) => {
-            eprintln!("已将本机目录迁移到 {}", current.display());
+            log::info!("已将本机目录迁移到 {}", current.display());
             current
         }
         Err(error) => {
             if current.exists() {
                 return current;
             }
-            eprintln!(
+            log::warn!(
                 "无法迁移 {} 到 {}：{error}；继续使用旧目录。",
                 legacy.display(),
                 current.display()
