@@ -12,7 +12,8 @@
 git clone https://github.com/mtul0729/yizhuan.git
 cd yizhuan
 cargo build -p train-cli
-./target/debug/yizhuan data import --from <可信数据包目录>
+./target/debug/yizhuan data source set <你的 source.json 地址>
+./target/debug/yizhuan update --apply
 ```
 
 然后在这个目录里对 agent 说“帮我规划下周末北京去杭州，别太折腾”。agent 会自动读取
@@ -23,9 +24,10 @@ cargo build -p train-cli
 skill 不需要安装，也不需要 Bun。Web UI 仍然是可选界面；部署方式见下文。
 
 公开仓库只包含代码、数据格式、测试，以及人工维护 / 公开知识来源的参考文件，
-不附带时刻表等上游派生数据。完整数据包请从你信任的来源取得，或由已有数据的
-朋友用 `data export --with-base` 导出后私下分享。如果还没有数据，直接告诉
-agent，它会先帮你确认和导入数据，再开始规划。
+不附带时刻表等上游派生数据。首次使用不需要完整数据包：配置一个返回
+`source.json` 的数据源地址，`yizhuan update --apply` 会从空数据目录初始化。
+朋友分享的完整数据包仍然可以通过 `data import` 导入，但它只是可选的离线加速
+方式。如果还没有数据源，直接告诉 agent，它会先帮你确认数据源，再开始规划。
 
 把列车中转查询的思路落到 Rust 核心与本机 Axum 服务；Rust 服务是唯一后端。
 这个项目最初源于群友的讨论与灵感，在此致敬群友。浏览器只提交查询参数并渲染
@@ -71,7 +73,8 @@ Pull Request、Wiki 或 Release。问题与合并请求请优先提交到 GitHub
 `yizhuan-0.0.1-x64-setup.exe`。安装包按当前用户安装，不需要管理员权限；
 安装包没有代码签名，SmartScreen 提示“未知发布者”时点“更多信息”→“仍要运行”。
 安装完成后会启动驿转并打开 `http://127.0.0.1:8766/`。安装包不含时刻表数据，
-首次使用需要导入可信来源的数据包。
+首次使用在页面“数据源”面板填写自己的 `source.json` 地址，然后点“一键更新”即可
+从空目录初始化；也仍然可以导入朋友分享的完整数据包。
 
 想从源码运行，或需要使用 `-Lan`、自定义端口等参数：
 
@@ -127,18 +130,19 @@ Windows PowerShell 5.1。
 站名、经纬度、完整同城表和 12306 relay 时间属于 `source-required`，不随公开
 仓库或公开构建分发。导入后的可写数据在
 `~/.local/state/yizhuan/data`（Windows 为 `%LOCALAPPDATA%\yizhuan\data`）。
-公开构建不内置任何上游数据地址。首次使用时，可以导入朋友分享的数据包，
-也可以填写自己的数据源地址：
+公开构建不内置任何上游数据地址。首次使用时填写自己的数据源地址，从空数据目录
+初始化；朋友分享的完整数据包是可选的离线导入方式：
 
 ```bash
 yizhuan data source set https://example.com/source.json
-yizhuan data source show
+yizhuan update --apply
 ```
 
 数据源地址返回一个 `source.json`，里面再列出增量来源或完整数据包。设置保存在
 `~/.local/state/yizhuan/数据源.json`，删除或替换 `data/` 不会丢。配置后，页面
-按钮或 `yizhuan update --apply` 会按需拉取；没有配置时只提示导入数据包，不会
-静默联网。私有部署仍可用 `YIZHUAN_DATA_SOURCE_URL`、
+按钮或 `yizhuan update --apply` 会按需拉取；没有配置时只提示配置数据源，不会
+静默联网。`lulutong` 类型的数据源会生成时刻表、站台和站点清单等主数据；
+`yizhuan-package` 类型则导入完整数据包，两者都能从空目录开始。私有部署仍可用 `YIZHUAN_DATA_SOURCE_URL`、
 `YIZHUAN_LULUTONG_VERSION_URL` 和 `YIZHUAN_LULUTONG_DATA_URLS` 预置来源。
 
 ## 结构
@@ -159,9 +163,10 @@ yizhuan data source show
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
 - `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划与数据运维 skill，
   覆盖全部 CLI 命令；在仓库根目录启动 Codex 即自动发现。
-- `data/base/`：数据目录占位与格式说明；公开仓库不分发真实时刻表。用
-  `yizhuan data import --from <数据包>` 导入可信来源的数据包，数据落到本机
-  state 目录。普通实例导出的候选批次只用于维护者人工 diff / 合并，不自动回流。
+- `data/base/`：数据目录占位与格式说明；公开仓库不分发真实时刻表。配置数据源后
+  用 `yizhuan update --apply` 从空目录初始化，数据落到本机 state 目录；也可以
+  用 `yizhuan data import --from <数据包>` 导入朋友分享的数据包。普通实例导出的
+  候选批次只用于维护者人工 diff / 合并，不自动回流。
 
 核心数据加载顺序：站名 → 经纬度 → 时刻表 → 补站 → 双编号分组 →
 同城关系。浏览器首屏只下载页面壳和基础数据，搜索与快照读取都在服务端完成。
@@ -208,7 +213,7 @@ nix develop .#android     # Android SDK/JDK 开发环境
 
 冒烟脚本用 `CHROME_PATH` 指定的 Chromium，devShell 已设置好；也可以用同一个
 `APP_URL` 指向正在运行的服务。
-`accept:web` 使用 `data/base` 下的本地数据副本（需要先导入数据包）、放入
+`accept:web` 使用 `data/base` 下的本地数据副本（需要本机已有数据）、放入
 12306 站名 fixture 并自行启动服务，不读写正式数据、设置或缓存；截图和通过项落在
 `/tmp/yizhuan-acceptance/<时间>/`（Windows 在 `%TEMP%` 下）。验证已运行的服务时传
 `--url http://127.0.0.1:5173/`。

@@ -25,7 +25,8 @@
    搜索、按需同步、在线增强和 `/api/snapshots/*` 接口。
 2. `POST /api/update` 或页面上的更新按钮：按用户配置的数据源更新时刻表，只写
    本机 state；写入前备份主数据文件，失败自动回滚。公开构建不内置任何上游
-   地址；未配置数据源时更新会明确失败并提示先填写数据源或导入数据包。
+   地址；未配置数据源时更新会明确失败并提示先填写数据源。首次更新可以直接
+   在空数据目录上运行，`lulutong` 数据源会生成主数据文件。
 3. `POST /api/snapshots/sync` 或手动 `snapshots sync`：
    按预算补未来日期的快照；需要时再手动跑 `snapshots prune`。
 4. 前端发布：改 UI 后手动 `bun run build` 并 `rsync` 到 `state/www`。
@@ -34,8 +35,10 @@
 避免无人值守任务在数据源异常时反复联网。
 
 公开仓库只附带 `manual` / `public-knowledge` 来源的参考文件，不附带时刻表等
-上游派生数据。首次使用时用 `yizhuan data import --from <数据包>` 把可信数据
-写入状态目录；之后由更新接口和服务维护，不接收 Git 仓库内的写操作。
+上游派生数据。首次使用时配置用户自己的 `source.json` 地址并运行
+`yizhuan update --apply`，从空状态目录生成时刻表；朋友分享的完整数据包仍可用
+`yizhuan data import --from <数据包>` 导入，但不是必需步骤。之后由更新接口和
+服务维护，不接收 Git 仓库内的写操作。
 
 ## 数据源设置
 
@@ -192,13 +195,13 @@ systemctl --user enable --now yizhuan-web.service
 
 第一次启动会：
 
-1. 发现 `data/` 为空时提示先运行 `yizhuan data import --from <数据包>`；
-2. 数据包内的静态参考文件随导入一起写入；
+1. 发现 `data/` 为空时提示先配置数据源并运行 `yizhuan update --apply`；
+2. 首次更新生成时刻表、站台和站点清单等主数据；
 3. 执行 `cargo build --release -p train-service`；
 4. 运行 `target/release/yizhuan-server`。
 
 时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。没有配置
-数据源时，请先填写数据源地址，或用 `yizhuan data import --from <数据包>` 导入。
+数据源时，请先填写数据源地址；也可以导入朋友分享的完整数据包。
 生成物（时刻表、站台、站名列表）由更新器重建；`普速卧铺规则.txt` 和
 `手动停靠站.txt` 属于用户可编辑文件，同步时不会覆盖本机版本。
 

@@ -11,9 +11,9 @@ Codex 会自动发现，不需要另外安装。
 
 用户不需要先学命令，也不需要启动 Web 服务。把仓库克隆到本机、构建一次 CLI，在仓库
 根目录打开 agent，直接说“下周末去杭州，别太折腾”即可。你负责把需求翻译成下面的
-命令，并在写入数据前征得同意。公开仓库不附带真实时刻表数据，首次使用要先导入
-用户信任的数据包，或保存用户自己提供的 `source.json` 地址；没有数据时先处理
-数据，再开始规划。
+命令，并在写入数据前征得同意。公开仓库不附带真实时刻表数据，但首次使用不需要
+人工整理的完整数据包：保存用户自己提供的 `source.json` 地址后，`lulutong` 数据源
+可以从空数据目录生成时刻表。没有数据时先处理数据，再开始规划。
 
 ## 找到 CLI
 
@@ -23,8 +23,8 @@ Codex 会自动发现，不需要另外安装。
    `cargo build -p train-cli`，再运行 `target/debug/yizhuan --version`
 2. `yizhuan --version`
 
-仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun。数据只用用户提供的
-数据包或数据源 URL，不要自行编造下载地址。
+仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun。数据只用用户提供或
+确认的数据源 URL；不要自行编造下载地址。
 下文用 `yizhuan` 代指实际入口。凡是要引用给用户的时刻、车次、票价，都用
 `--json` 调用。都找不到时先问用户仓库或数据目录的位置。
 
@@ -35,10 +35,17 @@ yizhuan info --json
 yizhuan snapshots list --json
 ```
 
-如果报“找不到时刻表数据”，不要继续猜车次，也不要从非官方渠道下载数据。先问用户：
-“你是否有朋友分享的数据包，或自己已有的数据目录？”拿到路径并确认后执行
-`yizhuan data import --from <数据包目录>`，再重新运行上面的检查。数据来源和使用
-范围由用户自行确认，不要替用户判断是否“完全合法”。
+如果报“找不到时刻表数据”，不要继续猜车次，也不要自行编造数据地址。先运行
+`yizhuan data source show --json`：
+
+- 已配置数据源：确认用户同意联网后运行 `yizhuan update --apply`，再重新检查。
+- 未配置数据源：请用户给出一个返回 `source.json` 的 URL，确认后运行
+  `yizhuan data source set <url>`，再运行 `yizhuan update --apply`。
+- 用户有朋友分享的完整数据包：仍可执行 `yizhuan data import --from <数据包目录>`；
+  这只是可选路径，不是首次使用的必要条件。
+
+数据来源和使用范围由用户自行确认，不要替用户判断是否“完全合法”。没有数据源时，
+不要从非官方渠道下载数据。
 
 `info` 给出数据版本和开行日期；`snapshots list` 给出已缓存的乘车日。`info` 不保证
 目标日已有快照，实际使用日期以搜索结果的 `dataAsOf` 为准。目标日期不在覆盖范围
@@ -285,8 +292,9 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 
   保存前 CLI 会联网读取并校验 `source.json`；失败不会覆盖旧设置。设置的常用命令是
   `yizhuan data source show` 和 `yizhuan data source clear`。不要猜测或拼接上游
-  地址；用户没给地址时，就回到数据包导入。
-- 没有数据时先问用户是否有可信来源的数据包。导入会写入本机 state，先说明再执行：
+  地址。保存后运行 `yizhuan update --apply`，即可从空目录初始化。
+- 用户没有数据源、但有朋友分享的完整数据包时，可以用 `data import`。导入会写入
+  本机 state，先说明再执行：
 
   ```bash
   yizhuan data import --from <数据包目录>
@@ -323,9 +331,9 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 
 更新和同步都可能访问外网。公开构建不内置任何上游地址；先运行
 `yizhuan data source show --json`。未配置时请用户提供 `source.json` 地址并用
-`yizhuan data source set` 保存，或改为导入数据包。不要把具体来源地址写进回复或
-提交到仓库。失败时先说明是网络、上游还是本地数据问题，不要反复重试同一个写入
-命令。
+`yizhuan data source set` 保存；用户主动提供完整数据包时才改为 `data import`。
+不要把具体来源地址写进回复或提交到仓库。失败时先说明是网络、上游还是本地数据
+问题，不要反复重试同一个写入命令。
 
 ## 写入与错误处理
 
