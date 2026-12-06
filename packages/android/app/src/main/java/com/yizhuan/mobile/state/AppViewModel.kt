@@ -67,7 +67,8 @@ class AppViewModel(
             originCandidates = initialForm.originCandidates,
             destinationCandidates = initialForm.destinationCandidates,
             date = initialForm.date,
-            searchParameters = initialForm.searchParameters,
+            searchParameters = formStore.searchParameters()
+                ?: initialForm.searchParameters,
             recentQueries = formStore.recentQueries(),
         ),
     )
@@ -1023,6 +1024,7 @@ class AppViewModel(
 
     private fun persistForm(state: AppUiState) {
         formState.persist(state)
+        formStore.saveSearchParameters(state.searchParameters)
     }
 
     private fun updateForm(transform: (AppUiState) -> AppUiState) {

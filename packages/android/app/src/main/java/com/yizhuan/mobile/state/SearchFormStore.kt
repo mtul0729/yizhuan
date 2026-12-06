@@ -3,6 +3,17 @@ package com.yizhuan.mobile.state
 import android.content.SharedPreferences
 
 internal class SearchFormStore(private val prefs: SharedPreferences) {
+    fun searchParameters(): SearchParameters? {
+        val raw = prefs.getString(KEY_SEARCH_PARAMETERS, null) ?: return null
+        return SearchParameters.fromPersistenceJson(raw)
+    }
+
+    fun saveSearchParameters(parameters: SearchParameters) {
+        prefs.edit()
+            .putString(KEY_SEARCH_PARAMETERS, parameters.persistenceJson())
+            .apply()
+    }
+
     fun recentStations(): List<String> =
         prefs.getString(KEY_RECENT_STATIONS, "")
             .orEmpty()
@@ -32,6 +43,7 @@ internal class SearchFormStore(private val prefs: SharedPreferences) {
     }
 
     private companion object {
+        const val KEY_SEARCH_PARAMETERS = "search-parameters-v1"
         const val KEY_RECENT_STATIONS = "recent-stations"
         const val KEY_RECENT_QUERIES = "recent-queries"
         const val MAX_RECENT_STATIONS = 6
