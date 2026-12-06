@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import com.yizhuan.mobile.data.PackageDirectoryCopier
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
+import com.yizhuan.mobile.data.StationSuggestion
+import com.yizhuan.mobile.data.parseStationSuggestions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,6 +20,7 @@ import uniffi.train_ffi.SearchMode
 import uniffi.train_ffi.TrainFfi
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val ffi by lazy {
@@ -25,6 +28,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val suggestVersion = AtomicInteger(0)
+    private val recentPrefs by lazy {
+        getApplication<Application>().getSharedPreferences(
+            "station-picker",
+            Application.MODE_PRIVATE,
+        )
+    }
     private var progressPoller: Runnable? = null
     private val mutableUiState = MutableStateFlow(AppUiState())
     val uiState = mutableUiState.asStateFlow()
@@ -43,6 +53,111 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onDateChanged(value: String) {
         mutableUiState.update { it.copy(date = value) }
+    }
+
+    fun openStationPicker(target: StationTarget) {
+        if (mutableUiState.value.busy) return
+        suggestVersion.incrementAndGet()
+        mutableUiState.update {
+            it.copy(
+                stationPicker = StationPickerUi(
+                    target = target,
+                    recent = readRecentStations(),
+                ),
+            )
+        }
+    }
+
+    fun closeStationPicker() {
+        suggestVersion.incrementAndGet()
+        mutableUiState.update { it.copy(stationPicker = StationPickerUi()) }
+    }
+
+    fun onStationQueryChanged(value: String) {
+        val query = value.trim()
+        val version = suggestVersion.incrementAndGet()
+        mutableUiState.update {
+            it.copy(
+                stationPicker = it.stationPicker.copy(
+                    query = query,
+                    suggestions = emptyList(),
+                    suggesting = query.isNotEmpty(),
+                    expandedCities = emptySet(),
+                    error = null,
+                ),
+            )
+        }
+        if (query.isEmpty()) return
+        executor.execute {
+            val result = runCatching { ffi.suggestStations(query, 8) }
+            mainHandler.post {
+                if (suggestVersion.get() != version) return@post
+                val picker = mutableUiState.value.stationPicker
+                if (picker.target == null || picker.query != query) return@post
+                result.fold(
+                    onSuccess = { raw ->
+                        mutableUiState.update {
+                            it.copy(
+                                stationPicker = it.stationPicker.copy(
+                                    suggestions = parseStationSuggestions(raw),
+                                    suggesting = false,
+                                ),
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        mutableUiState.update {
+                            it.copy(
+                                stationPicker = it.stationPicker.copy(
+                                    suggestions = emptyList(),
+                                    suggesting = false,
+                                    error = errorText(error),
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    fun onStationSuggestionClick(suggestion: StationSuggestion) {
+        if (suggestion.isCity) {
+            toggleCity(suggestion.name)
+        } else {
+            selectStation(suggestion.name)
+        }
+    }
+
+    fun toggleCity(name: String) {
+        mutableUiState.update { state ->
+            val expanded = state.stationPicker.expandedCities
+            state.copy(
+                stationPicker = state.stationPicker.copy(
+                    expandedCities = if (name in expanded) {
+                        expanded - name
+                    } else {
+                        expanded + name
+                    },
+                ),
+            )
+        }
+    }
+
+    fun selectStation(name: String) {
+        val station = name.trim()
+        if (station.isEmpty()) return
+        val target = mutableUiState.value.stationPicker.target ?: return
+        suggestVersion.incrementAndGet()
+        val recent = rememberRecentStation(station)
+        mutableUiState.update {
+            it.copy(
+                from = if (target == StationTarget.From) station else it.from,
+                to = if (target == StationTarget.To) station else it.to,
+                stationPicker = StationPickerUi(recent = recent),
+                searchMessage = null,
+            )
+        }
     }
 
     fun onSourceUrlChanged(value: String) {
@@ -600,7 +715,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         uri.lastPathSegment ?: "数据包.zip"
     }
 
-    private fun errorText(error: Exception): String =
+    private fun readRecentStations(): List<String> =
+        recentPrefs.getString(KEY_RECENT_STATIONS, "")
+            .orEmpty()
+            .split('\n')
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+            .take(MAX_RECENT_STATIONS)
+
+    private fun rememberRecentStation(station: String): List<String> {
+        val recent = (listOf(station) + readRecentStations())
+            .distinct()
+            .take(MAX_RECENT_STATIONS)
+        recentPrefs.edit()
+            .putString(KEY_RECENT_STATIONS, recent.joinToString("\n"))
+            .apply()
+        return recent
+    }
+
+    private fun errorText(error: Throwable): String =
         error.message ?: error.javaClass.simpleName
 
     private fun startProgressPolling() {
@@ -634,5 +768,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         stopProgressPolling()
         executor.shutdownNow()
         super.onCleared()
+    }
+
+    private companion object {
+        const val KEY_RECENT_STATIONS = "recent-stations"
+        const val MAX_RECENT_STATIONS = 6
     }
 }

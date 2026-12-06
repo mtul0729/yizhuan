@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yizhuan.mobile.state.AppScreen
 import com.yizhuan.mobile.state.AppViewModel
+import com.yizhuan.mobile.ui.search.StationPickerSheet
 
 @Composable
 fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
@@ -95,8 +96,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 )
                 AppScreen.Search -> SearchScreen(
                     state = state,
-                    onFromChanged = viewModel::onFromChanged,
-                    onToChanged = viewModel::onToChanged,
+                    onOpenStationPicker = viewModel::openStationPicker,
                     onDateChanged = viewModel::onDateChanged,
                     onSearch = viewModel::runSearch,
                     onRelaxTransfer = viewModel::relaxTransfer,
@@ -116,6 +116,20 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 )
             }
         }
+    }
+
+    val picker = state.stationPicker
+    if (picker.target != null) {
+        StationPickerSheet(
+            picker = picker,
+            selectedFrom = state.from,
+            selectedTo = state.to,
+            onDismiss = viewModel::closeStationPicker,
+            onQueryChanged = viewModel::onStationQueryChanged,
+            onSuggestionClick = viewModel::onStationSuggestionClick,
+            onStationSelect = viewModel::selectStation,
+            onToggleCity = viewModel::toggleCity,
+        )
     }
 
     state.pendingZip?.let { pending ->

@@ -1,6 +1,7 @@
 package com.yizhuan.mobile.state
 
 import com.yizhuan.mobile.data.SearchOutcomeDto
+import com.yizhuan.mobile.data.StationSuggestion
 
 enum class AppScreen {
     Loading,
@@ -45,6 +46,21 @@ data class PendingZip(
     val dataVersion: String,
 )
 
+enum class StationTarget {
+    From,
+    To,
+}
+
+data class StationPickerUi(
+    val target: StationTarget? = null,
+    val query: String = "",
+    val suggestions: List<StationSuggestion> = emptyList(),
+    val suggesting: Boolean = false,
+    val expandedCities: Set<String> = emptySet(),
+    val recent: List<String> = emptyList(),
+    val error: String? = null,
+)
+
 data class AppUiState(
     val screen: AppScreen = AppScreen.Loading,
     val dataStatus: DataStatusUi = DataStatusUi(),
@@ -66,4 +82,5 @@ data class AppUiState(
     val sourceMessage: ActionMessage? = null,
     val searchMessage: ActionMessage? = null,
     val pendingZip: PendingZip? = null,
+    val stationPicker: StationPickerUi = StationPickerUi(),
 )
