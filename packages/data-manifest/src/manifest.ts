@@ -130,7 +130,7 @@ function isIsoDate(text: string): boolean {
 }
 
 /** 时刻表头里的 `2026/11/26` 或 `2026-11-26` 统一成 ISO。 */
-function normalizeServiceDate(text: string): string {
+export function normalizeServiceDate(text: string): string {
   const value = text.trim();
   const slash = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(value);
   if (slash) {

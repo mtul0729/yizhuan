@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DATA_MANIFEST_SCHEMA_VERSION,
+  normalizeServiceDate,
   parseDataManifest,
   readTimetableHeader,
   type DataManifest,
@@ -126,8 +127,10 @@ export function verifyDataManifest(dataDir: string, expected?: DataManifest): st
   if (manifest.dataVersion !== actual.dataVersion) {
     problems.push('dataVersion 不一致：' + manifest.dataVersion + ' → ' + actual.dataVersion);
   }
-  if (manifest.serviceDate !== actual.serviceDate) {
-    problems.push('serviceDate 不一致：' + manifest.serviceDate + ' → ' + actual.serviceDate);
+  const manifestDate = normalizeServiceDate(manifest.serviceDate) || manifest.serviceDate;
+  const actualDate = normalizeServiceDate(actual.serviceDate) || actual.serviceDate;
+  if (manifestDate !== actualDate) {
+    problems.push('serviceDate 不一致：' + manifestDate + ' → ' + actualDate);
   }
 
   const expectedByName = new Map(manifest.files.map((file) => [file.name, file]));

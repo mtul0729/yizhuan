@@ -76,6 +76,18 @@ describe('数据清单', () => {
     expect(verifyDataManifest(dir)).toEqual([]);
   });
 
+  it('清单与时刻表的开行日期允许斜杠和 ISO 两种写法', () => {
+    const dir = makeDataDir();
+    writeDataManifest(dir);
+    const manifest = readDataManifest(dir);
+    writeFileSync(
+      path.join(dir, '数据清单.json'),
+      JSON.stringify({ ...manifest, serviceDate: '2026-01-01' }),
+      'utf8',
+    );
+    expect(verifyDataManifest(dir)).toEqual([]);
+  });
+
   it('文件被改动后报告大小和哈希差异', () => {
     const dir = makeDataDir();
     writeDataManifest(dir);
