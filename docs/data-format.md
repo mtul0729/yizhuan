@@ -293,8 +293,9 @@ yizhuan provenance --kind manual-stop --all
 
 ## 数据源描述文件（`source.json`）
 
-公开构建不内置上游地址。用户保存一个 `source.json` 地址后，更新入口先读取
-它并缓存完整配置。设置文件是状态根的 `数据源.json`，与 `data/` 同级：
+公开构建不内置上游地址。用户保存一个 `source.json` 地址，或用本地文件注册
+来源后，更新入口先读取它并缓存完整配置。设置文件是状态根的 `数据源.json`，
+与 `data/` 同级：
 
 ```json
 {
@@ -310,6 +311,10 @@ yizhuan provenance --kind manual-stop --all
   }
 }
 ```
+
+`url` 与 `path` 二选一：`url` 是远端地址，`path` 是本地 `source.json` 的
+绝对路径。读取本地文件时不联网，且每次更新都重新读取，编辑地址后立即生效；
+`config` 只是上次校验成功的缓存。
 
 `source.json` 用 `origins`、`lulutong`、`package` 三段描述能力，至少存在一段：
 

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
 
 #[derive(Debug, Args)]
 pub(crate) struct DataSourceArgs {
@@ -12,7 +12,7 @@ pub(crate) struct DataSourceArgs {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum DataSourceCommand {
-    /// 拉取并校验 source.json，然后保存数据源地址
+    /// 拉取远程 source.json 或读取本地文件，校验后保存数据源
     Set(DataSourceSetArgs),
     /// 查看当前数据源
     Show(DataSourceShowArgs),
@@ -31,9 +31,17 @@ impl DataSourceCommand {
 }
 
 #[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("source")
+        .required(true)
+        .args(["url", "file"])
+))]
 pub(crate) struct DataSourceSetArgs {
     /// source.json 的 http/https 地址
-    pub(crate) url: String,
+    pub(crate) url: Option<String>,
+    /// 本地 source.json 文件路径
+    #[arg(long, value_name = "PATH")]
+    pub(crate) file: Option<PathBuf>,
     /// 数据目录；设置文件写在它的上一级
     #[arg(long, default_value_os_t = train_host::snapshots::state_data_dir())]
     pub(crate) data_dir: PathBuf,

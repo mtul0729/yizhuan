@@ -248,6 +248,36 @@ fn data_source_set_rejects_non_http_urls() {
 }
 
 #[test]
+fn data_source_set_accepts_local_source_file() {
+    let temp = TempDir::new("data-source-file");
+    let source = temp.0.join("source.json");
+    fs::write(
+        &source,
+        r#"{"schema":2,"lulutong":{"versionUrl":"https://example.test/android.ver","dataUrls":["https://example.test/an.db"]}}"#,
+    )
+    .unwrap();
+    let output = Command::new(binary())
+        .env_remove("YIZHUAN_DATA_SOURCE_URL")
+        .env_remove("YIZHUAN_LULUTONG_VERSION_URL")
+        .args(["data", "source", "set", "--file"])
+        .arg(&source)
+        .args(["--json", "--data-dir"])
+        .arg(temp.0.join("data"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["configured"], true);
+    assert_eq!(payload["origin"], "file");
+    assert_eq!(payload["url"], serde_json::Value::Null);
+    assert_eq!(payload["capabilities"]["incrementalUpdate"], true);
+}
+
+#[test]
 fn json_as_a_value_does_not_switch_output_mode() {
     let output = Command::new(binary())
         .env_remove("YIZHUAN_JSON")

@@ -135,6 +135,7 @@ Windows PowerShell 5.1。
 
 ```bash
 yizhuan data source set https://example.com/source.json
+yizhuan data source set --file /path/to/source.json
 yizhuan update --apply
 ```
 

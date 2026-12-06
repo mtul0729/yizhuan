@@ -251,14 +251,46 @@ pub struct DataSourceCapabilities {
     pub online_origins: Vec<String>,
 }
 
-/// 本地设置文件；`config` 是上次校验成功后的缓存。
+/// 本地设置文件；来源是远端地址或本地 `source.json`，`config` 是上次校验
+/// 成功后的缓存。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataSourceFile {
     pub schema: u32,
-    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<DataSourceConfig>,
+}
+
+impl DataSourceFile {
+    fn validate(&mut self) -> Result<(), String> {
+        if self.schema != DATA_SOURCE_SCHEMA {
+            return Err(format!(
+                "不支持的数据源设置 schema：{}（当前只支持 {DATA_SOURCE_SCHEMA}）",
+                self.schema
+            ));
+        }
+        match (&self.url, &self.path) {
+            (Some(url), None) => validate_url(url)?,
+            (None, Some(path)) => {
+                if path.trim().is_empty() {
+                    return Err("本地数据源路径不能为空".to_string());
+                }
+                if !Path::new(path).is_absolute() {
+                    return Err("本地数据源路径必须是绝对路径".to_string());
+                }
+            }
+            _ => return Err("数据源设置必须且只能包含 url 或 path".to_string()),
+        }
+        if let Some(config) = &mut self.config {
+            config.normalize()?;
+            config.validate()?;
+        }
+        Ok(())
+    }
 }
 
 /// 数据源在设置页/CLI 中的展示状态。
@@ -390,37 +422,19 @@ pub async fn load_file(path: &Path) -> Result<Option<DataSourceFile>, String> {
     }
     let mut file: DataSourceFile = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|error| format!("数据源设置解析失败：{error}"))?;
-    if file.schema != DATA_SOURCE_SCHEMA {
-        return Err(format!(
-            "不支持的数据源设置 schema：{}（当前只支持 {DATA_SOURCE_SCHEMA}）",
-            file.schema
-        ));
-    }
-    validate_url(&file.url)?;
-    if let Some(config) = &mut file.config {
-        config.normalize()?;
-        config.validate()?;
-    }
+    file.validate()?;
     Ok(Some(file))
 }
 
 pub async fn save_file(path: &Path, file: &DataSourceFile) -> Result<(), String> {
-    if file.schema != DATA_SOURCE_SCHEMA {
-        return Err(format!(
-            "不支持的数据源设置 schema：{}（当前只支持 {DATA_SOURCE_SCHEMA}）",
-            file.schema
-        ));
-    }
-    validate_url(&file.url)?;
-    if let Some(config) = &file.config {
-        config.validate()?;
-    }
+    let mut file = file.clone();
+    file.validate()?;
     if let Some(parent) = path.parent()
         && let Err(error) = tokio::fs::create_dir_all(parent).await
     {
         return Err(format!("创建数据源设置目录失败：{error}"));
     }
-    let text = serde_json::to_string_pretty(file)
+    let text = serde_json::to_string_pretty(&file)
         .map_err(|error| format!("序列化数据源设置失败：{error}"))?;
     tokio::fs::write(path, text.as_bytes())
         .await
@@ -438,7 +452,8 @@ pub async fn save_config_async(
         path,
         &DataSourceFile {
             schema: DATA_SOURCE_SCHEMA,
-            url: url.trim().to_string(),
+            url: Some(url.trim().to_string()),
+            path: None,
             config: Some(config.clone()),
         },
     )
@@ -451,11 +466,44 @@ pub async fn save_url_async(path: &Path, url: &str) -> Result<(), String> {
         path,
         &DataSourceFile {
             schema: DATA_SOURCE_SCHEMA,
-            url: url.trim().to_string(),
+            url: Some(url.trim().to_string()),
+            path: None,
             config: None,
         },
     )
     .await
+}
+
+/// 保存本地 `source.json` 路径；更新时重新读取文件，确保地址变更立即生效。
+pub async fn save_local_async(
+    path: &Path,
+    source_path: &Path,
+    config: &DataSourceConfig,
+) -> Result<(), String> {
+    let source_path = source_path
+        .to_str()
+        .ok_or_else(|| "本地数据源路径不是有效 UTF-8".to_string())?;
+    save_file(
+        path,
+        &DataSourceFile {
+            schema: DATA_SOURCE_SCHEMA,
+            url: None,
+            path: Some(source_path.to_string()),
+            config: Some(config.clone()),
+        },
+    )
+    .await
+}
+
+/// 读取并校验本地 `source.json`。
+pub async fn load_document_async(source_path: &Path) -> Result<DataSourceConfig, String> {
+    let text = tokio::fs::read_to_string(source_path)
+        .await
+        .map_err(|error| format!("读取数据源文件失败：{}：{error}", source_path.display()))?;
+    if text.trim().is_empty() {
+        return Err("数据源文件为空".to_string());
+    }
+    parse_source_document(&text)
 }
 
 pub async fn clear_file(path: &Path) -> Result<(), String> {
@@ -555,18 +603,40 @@ pub async fn status(data_dir: &Path) -> Result<DataSourceStatus, String> {
     }
     match load_file(&path).await? {
         Some(file) => {
-            let summary = file
-                .config
-                .as_ref()
-                .map(DataSourceConfig::summary)
-                .unwrap_or_else(|| "已保存，更新时校验".to_string());
-            Ok(status_for(
-                &path,
-                SourceOrigin::File,
-                Some(file.url),
-                file.config.as_ref(),
-                summary,
-            ))
+            let (url, config, summary) = if let Some(source_path) = &file.path {
+                let summary = match load_document_async(Path::new(source_path)).await {
+                    Ok(config) => {
+                        let summary = format!("本地来源 {}：{}", source_path, config.summary());
+                        return Ok(status_for(
+                            &path,
+                            SourceOrigin::File,
+                            None,
+                            Some(&config),
+                            summary,
+                        ));
+                    }
+                    Err(error) => match &file.config {
+                        Some(config) => format!(
+                            "本地来源 {}（当前读取失败）：{}；缓存：{}",
+                            source_path,
+                            error,
+                            config.summary()
+                        ),
+                        None => format!("本地来源 {}（当前读取失败）：{error}", source_path),
+                    },
+                };
+                (None, file.config.as_ref(), summary)
+            } else {
+                (
+                    file.url.clone(),
+                    file.config.as_ref(),
+                    file.config
+                        .as_ref()
+                        .map(DataSourceConfig::summary)
+                        .unwrap_or_else(|| "已保存，更新时校验".to_string()),
+                )
+            };
+            Ok(status_for(&path, SourceOrigin::File, url, config, summary))
         }
         None => Ok(DataSourceStatus {
             configured: false,
@@ -604,20 +674,29 @@ pub async fn resolve_async<B: AsyncUpdateBridge + ?Sized>(
     let Some(file) = load_file(&path).await? else {
         return Err(SOURCE_HINT.to_string());
     };
+    if let Some(source_path) = &file.path {
+        let config = load_document_async(Path::new(source_path)).await?;
+        return Ok(LoadedDataSource {
+            origin: SourceOrigin::File,
+            url: None,
+            config,
+        });
+    }
     if let Some(config) = file.config {
         return Ok(LoadedDataSource {
             origin: SourceOrigin::File,
-            url: Some(file.url),
+            url: file.url,
             config,
         });
     }
 
     // 只存 URL 的设置文件：联网补一次缓存。
-    let config = resolve_url_async(bridge, &file.url).await?;
-    save_config_async(&path, &file.url, &config).await?;
+    let url = file.url.ok_or_else(|| "数据源设置缺少地址".to_string())?;
+    let config = resolve_url_async(bridge, &url).await?;
+    save_config_async(&path, &url, &config).await?;
     Ok(LoadedDataSource {
         origin: SourceOrigin::File,
-        url: Some(file.url),
+        url: Some(url),
         config,
     })
 }
@@ -806,10 +885,90 @@ mod tests {
             .unwrap();
         let loaded = load_file(&path).await.unwrap().unwrap();
         assert_eq!(loaded.schema, DATA_SOURCE_SCHEMA);
-        assert_eq!(loaded.url, "https://example.com/source.json");
+        assert_eq!(
+            loaded.url.as_deref(),
+            Some("https://example.com/source.json")
+        );
         assert!(loaded.config.unwrap().capabilities().incremental_update);
         clear_file(&path).await.unwrap();
         assert!(load_file(&path).await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn saves_and_rereads_local_source() {
+        struct NoopBridge;
+
+        #[async_trait::async_trait]
+        impl AsyncUpdateBridge for NoopBridge {
+            async fn fetch_text(&self, _url: &str) -> Result<String, String> {
+                Err("本地来源不应联网".to_string())
+            }
+
+            async fn download(&self, _url: &str, _target: &Path) -> Result<(), String> {
+                Err("本地来源不应联网".to_string())
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "yizhuan-local-source-test-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_millisecond()
+        ));
+        let data_dir = root.join("data");
+        let settings = path_for_data_dir(&data_dir);
+        let source_path = root.join("source.json");
+        tokio::fs::create_dir_all(&root).await.unwrap();
+        tokio::fs::write(
+            &source_path,
+            r#"{"schema":2,"lulutong":{"versionUrl":"https://example.com/android.ver","dataUrls":[]}}"#,
+        )
+        .await
+        .unwrap();
+        let config = load_document_async(&source_path).await.unwrap();
+        save_local_async(&settings, &source_path, &config)
+            .await
+            .unwrap();
+
+        let file = load_file(&settings).await.unwrap().unwrap();
+        assert_eq!(file.url, None);
+        assert_eq!(file.path.as_deref(), source_path.to_str());
+
+        tokio::fs::write(
+            &source_path,
+            r#"{"schema":2,"lulutong":{"versionUrl":"https://changed.example.com/android.ver","dataUrls":[]}}"#,
+        )
+        .await
+        .unwrap();
+        let loaded = resolve_async(&NoopBridge, &data_dir).await.unwrap();
+        assert_eq!(
+            loaded.config.lulutong.unwrap().version_url,
+            "https://changed.example.com/android.ver"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rejects_settings_with_both_or_no_source() {
+        let root = std::env::temp_dir().join(format!(
+            "yizhuan-source-shape-test-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_millisecond()
+        ));
+        let path = root.join("数据源.json");
+        tokio::fs::create_dir_all(&root).await.unwrap();
+        tokio::fs::write(
+            &path,
+            r#"{"schema":2,"url":"https://example.com/source.json","path":"/tmp/source.json"}"#,
+        )
+        .await
+        .unwrap();
+        let error = load_file(&path).await.unwrap_err();
+        assert!(error.contains("只能包含"));
+
+        tokio::fs::write(&path, r#"{"schema":2}"#).await.unwrap();
+        let error = load_file(&path).await.unwrap_err();
+        assert!(error.contains("只能包含"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

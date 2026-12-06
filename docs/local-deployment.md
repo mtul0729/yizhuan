@@ -47,6 +47,7 @@
 
 ```bash
 yizhuan data source set https://example.com/source.json
+yizhuan data source set --file /path/to/source.json
 yizhuan data source show
 yizhuan data source clear
 ```
@@ -54,6 +55,8 @@ yizhuan data source clear
 页面的“数据源”面板调用同一组 `GET/PUT/DELETE /api/data-source` 接口。保存前
 服务会先联网读取并校验 `source.json`，失败不会覆盖旧设置。设置保存在状态根的
 `数据源.json`，不在 `data/` 内；整包导入替换数据目录时不会丢失。
+`--file` 只在本机 CLI 可用，适合私有部署把来源固定在本地文件；每次更新都会
+重新读取该文件，页面只接受 URL。
 
 数据源文件按能力分组：
 

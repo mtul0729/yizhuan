@@ -42,14 +42,22 @@ pub(crate) fn run_data_source(args: DataSourceArgs) -> Result<ExitCode> {
 
 fn run_set(args: DataSourceSetArgs) -> Result<ExitCode> {
     let data_dir = absolute_path(&args.data_dir);
-    let config = block_on(data_source::resolve_url_async(
-        &AsyncNetworkBridge,
-        &args.url,
-    ))
-    .map_err(anyhow::Error::msg)?;
     let path = data_source::path_for_data_dir(&data_dir);
-    block_on(data_source::save_config_async(&path, &args.url, &config))
-        .map_err(anyhow::Error::msg)?;
+    if let Some(file) = args.file {
+        let source_path = absolute_path(&file);
+        let config =
+            block_on(data_source::load_document_async(&source_path)).map_err(anyhow::Error::msg)?;
+        block_on(data_source::save_local_async(&path, &source_path, &config))
+            .map_err(anyhow::Error::msg)?;
+    } else {
+        let url = args
+            .url
+            .ok_or_else(|| anyhow::Error::msg("缺少 source.json 地址或 --file"))?;
+        let config = block_on(data_source::resolve_url_async(&AsyncNetworkBridge, &url))
+            .map_err(anyhow::Error::msg)?;
+        block_on(data_source::save_config_async(&path, &url, &config))
+            .map_err(anyhow::Error::msg)?;
+    }
     let status = block_on(data_source::status(&data_dir)).map_err(anyhow::Error::msg)?;
     print_status(&status, args.json)?;
     if !args.json {
