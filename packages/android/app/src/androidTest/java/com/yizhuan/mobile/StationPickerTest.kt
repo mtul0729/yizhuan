@@ -10,12 +10,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.then
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.StationSuggestion
 import com.yizhuan.mobile.state.CANDIDATE_KIND_CITY
@@ -203,6 +210,76 @@ class StationPickerTest {
         composeRule.onNodeWithTag("suggestion-station-北京")
             .assertIsEnabled()
             .assertTextEquals("北京")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun trayAndCompleteStayVisibleAtTwoHundredPercentFontOnSmallScreen() {
+        composeRule.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.FontScale(2f) then
+                    DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)),
+            ) {
+                MaterialTheme {
+                    StationPickerScreen(
+                        picker = StationPickerUi(
+                            target = StationTarget.From,
+                            initialCandidates = listOf(beijingCandidate),
+                            draftCandidates = listOf(beijingCandidate),
+                            query = "北京",
+                            suggestions = listOf(beijing, beijingStation),
+                        ),
+                        onBack = {},
+                        onQueryChanged = {},
+                        onSuggestionToggle = {},
+                        onStationToggle = {},
+                        onToggleCity = {},
+                        onRemoveCandidate = {},
+                        onClear = {},
+                        onComplete = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("station-picker-screen").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 1/4").assertIsDisplayed()
+        composeRule.onNodeWithTag("station-picker-complete").assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun pickerControlsStayVisibleInCompactLandscape() {
+        composeRule.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(640.dp, 320.dp)),
+            ) {
+                MaterialTheme {
+                    StationPickerScreen(
+                        picker = StationPickerUi(
+                            target = StationTarget.To,
+                            initialCandidates = listOf(beijingCandidate),
+                            draftCandidates = listOf(beijingCandidate),
+                            query = "北京",
+                            suggestions = listOf(beijing, beijingStation),
+                        ),
+                        onBack = {},
+                        onQueryChanged = {},
+                        onSuggestionToggle = {},
+                        onStationToggle = {},
+                        onToggleCity = {},
+                        onRemoveCandidate = {},
+                        onClear = {},
+                        onComplete = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("返回").assertIsDisplayed()
+        composeRule.onNodeWithTag("suggestion-city-北京").assertIsDisplayed()
+        composeRule.onNodeWithText("已选 1/4").assertIsDisplayed()
+        composeRule.onNodeWithTag("station-picker-complete").assertIsDisplayed()
     }
 
     @Test

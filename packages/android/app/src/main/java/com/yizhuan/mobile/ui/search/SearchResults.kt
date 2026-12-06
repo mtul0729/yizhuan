@@ -27,6 +27,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.data.HubRecommendationDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
@@ -175,6 +179,7 @@ fun SearchResults(
                 FilterControls(
                     candidateTotal = outcome.views.size,
                     stationTotal = candidateFiltered.size,
+                    visibleTotal = filtered.size,
                     showCandidateFilters = showCandidateFilters,
                     showStationFilters = showStationFilters,
                     originCandidateOptions = originCandidateOptions,
@@ -315,6 +320,7 @@ private fun ResultHeader(
 private fun FilterControls(
     candidateTotal: Int,
     stationTotal: Int,
+    visibleTotal: Int,
     showCandidateFilters: Boolean,
     showStationFilters: Boolean,
     originCandidateOptions: List<CandidateFilterOption>,
@@ -352,6 +358,7 @@ private fun FilterControls(
             Text(
                 text = "按候选查看",
                 style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.semantics { heading() },
             )
             CandidateFilterRow(
                 label = "出发候选",
@@ -372,6 +379,7 @@ private fun FilterControls(
             Text(
                 text = "按实际车站筛选",
                 style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.semantics { heading() },
             )
             StationFilterRow(
                 label = "出发站",
@@ -388,6 +396,16 @@ private fun FilterControls(
                 selected = toFilter,
                 onSelected = onToSelected,
                 onShowMore = onShowToDialog,
+            )
+        }
+        if (hasActiveFilter) {
+            Text(
+                text = "筛选后显示 $visibleTotal / 共 $candidateTotal 个方案",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
         }
     }
@@ -526,6 +544,9 @@ private fun FilterEmptyState() {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
+        },
     ) {
         Column(
             modifier = Modifier

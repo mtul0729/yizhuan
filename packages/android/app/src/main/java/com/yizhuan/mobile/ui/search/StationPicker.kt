@@ -5,7 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,78 +88,85 @@ fun StationPickerScreen(
 
     BackHandler(onBack = onBack)
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .imePadding()
-            .testTag("station-picker-screen"),
+            .imePadding(),
     ) {
-        Row(
+        val compactHeight = maxHeight < 400.dp
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .testTag("station-picker-screen"),
         ) {
-            TextButton(onClick = onBack) {
-                Text("返回")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .heightIn(min = if (compactHeight) 48.dp else 56.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onBack) {
+                    Text("返回")
+                }
+                Text(
+                    text = if (picker.target == StationTarget.To) {
+                        "选择目的站"
+                    } else {
+                        "选择出发站"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                )
+                TextButton(
+                    onClick = { confirmClear = true },
+                    enabled = picker.draftCandidates.isNotEmpty(),
+                ) {
+                    Text("清空")
+                }
             }
-            Text(
-                text = if (picker.target == StationTarget.To) {
-                    "选择目的站"
-                } else {
-                    "选择出发站"
-                },
-                style = MaterialTheme.typography.titleMedium,
+
+            StationSearchField(
+                query = picker.query,
+                focusRequester = focusRequester,
+                onQueryChanged = onQueryChanged,
+                onSearch = { focusManager.clearFocus() },
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(Modifier.height(if (compactHeight) 4.dp else 8.dp))
+
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 8.dp),
-            )
-            TextButton(
-                onClick = { confirmClear = true },
-                enabled = picker.draftCandidates.isNotEmpty(),
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
             ) {
-                Text("清空")
+                if (picker.query.isEmpty()) {
+                    RecentStations(
+                        recent = picker.recent,
+                        selected = picker.draftCandidates,
+                        onToggle = onStationToggle,
+                    )
+                } else {
+                    SuggestionList(
+                        picker = picker,
+                        onSuggestionToggle = onSuggestionToggle,
+                        onStationToggle = onStationToggle,
+                        onToggleCity = onToggleCity,
+                    )
+                }
             }
+
+            CandidateTray(
+                candidates = picker.draftCandidates,
+                onRemove = onRemoveCandidate,
+                onComplete = onComplete,
+                compact = compactHeight,
+            )
         }
-
-        StationSearchField(
-            query = picker.query,
-            focusRequester = focusRequester,
-            onQueryChanged = onQueryChanged,
-            onSearch = { focusManager.clearFocus() },
-            modifier = Modifier.padding(horizontal = 20.dp),
-        )
-        Spacer(Modifier.height(8.dp))
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-        ) {
-            if (picker.query.isEmpty()) {
-                RecentStations(
-                    recent = picker.recent,
-                    selected = picker.draftCandidates,
-                    onToggle = onStationToggle,
-                )
-            } else {
-                SuggestionList(
-                    picker = picker,
-                    onSuggestionToggle = onSuggestionToggle,
-                    onStationToggle = onStationToggle,
-                    onToggleCity = onToggleCity,
-                )
-            }
-        }
-
-        CandidateTray(
-            candidates = picker.draftCandidates,
-            onRemove = onRemoveCandidate,
-            onComplete = onComplete,
-        )
     }
 
     if (picker.discardPrompt) {
@@ -489,12 +498,53 @@ private fun CandidateTray(
     candidates: List<StationCandidate>,
     onRemove: (String) -> Unit,
     onComplete: () -> Unit,
+    compact: Boolean = false,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         tonalElevation = 3.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
+        if (compact) {
+            Row(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "已选 ${candidates.size}/$MAX_CANDIDATE_NAMES",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    candidates.forEach { candidate ->
+                        DraftCandidateChip(
+                            candidate = candidate,
+                            candidates = candidates,
+                            onRemove = { onRemove(candidate.name) },
+                        )
+                    }
+                }
+                Button(
+                    onClick = onComplete,
+                    enabled = candidates.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("station-picker-complete"),
+                ) {
+                    Text("完成")
+                }
+            }
+            return@Surface
+        }
         Column(
             modifier = Modifier
                 .navigationBarsPadding()

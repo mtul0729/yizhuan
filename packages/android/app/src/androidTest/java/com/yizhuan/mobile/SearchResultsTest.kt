@@ -6,12 +6,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.then
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
@@ -182,23 +189,91 @@ class SearchResultsTest {
             .assertIsDisplayed()
 
         composeRule.onNodeWithText("北京（2 站） · 2 个").performClick()
+        composeRule.onNodeWithText("筛选后显示 2 / 共 3 个方案")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("G2").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("G3").assertDoesNotExist()
 
         composeRule.onNodeWithText("上海虹桥 (1)").performScrollTo().performClick()
+        composeRule.onNodeWithText("筛选后显示 1 / 共 3 个方案")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("G2").assertDoesNotExist()
 
         composeRule.onNodeWithText("南京南 · 0 个")
             .performScrollTo()
             .performClick()
+        composeRule.onNodeWithText("筛选后显示 0 / 共 3 个方案")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithText("当前筛选下无方案").assertIsDisplayed()
 
         composeRule.onNodeWithText("清除筛选").performClick()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("筛选后显示", substring = true)
+                .fetchSemanticsNodes()
+                .size,
+        )
         composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("G2").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("G3").performScrollTo().assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun filtersAndCardsStayReachableAtTwoHundredPercentFontOnSmallScreen() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "北京西", "杭州东"), arrive("杭州东"))),
+        )
+        val beijing = StationCandidate(
+            name = "北京",
+            kind = CANDIDATE_KIND_CITY,
+            stationCount = 2,
+            stations = listOf("北京南", "北京西"),
+        )
+
+        composeRule.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.FontScale(2f) then
+                    DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)),
+            ) {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        SearchResults(
+                            outcome = outcome,
+                            queryFrom = "北京",
+                            queryTo = "上海",
+                            originCandidates = listOf(
+                                beijing,
+                                StationCandidate("天津"),
+                            ),
+                            destinationCandidates = listOf(
+                                StationCandidate("上海虹桥"),
+                                StationCandidate("杭州东"),
+                            ),
+                            canRelaxTransfer = true,
+                            onEditDate = {},
+                            onEditStations = {},
+                            onRelaxTransfer = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("北京（2 站） · 2 个")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithText("筛选后显示 2 / 共 2 个方案")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G2").performScrollTo().assertIsDisplayed()
     }
 
     private fun parseOutcome(vararg views: String): SearchOutcomeDto {
