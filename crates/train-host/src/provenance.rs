@@ -58,6 +58,7 @@ pub struct ProvenanceFilter {
 fn source_label(source: CityLinkSource) -> &'static str {
     match source {
         CityLinkSource::Local => "同城车站.txt",
+        CityLinkSource::LocalPublic => "同城车站-公开知识.txt",
         CityLinkSource::Official => "同城换乘时间.txt（12306 relay_time）",
         CityLinkSource::Auto => "站名前缀+距离估算",
     }
@@ -94,8 +95,9 @@ pub fn build(
             }
             let index = match link.source {
                 CityLinkSource::Local => 0,
-                CityLinkSource::Official => 1,
-                CityLinkSource::Auto => 2,
+                CityLinkSource::LocalPublic => 1,
+                CityLinkSource::Official => 2,
+                CityLinkSource::Auto => 3,
             };
             counts[index] += 1;
             if link.source == CityLinkSource::Auto {
@@ -124,14 +126,20 @@ pub fn build(
         }
     }
 
-    let sources: [(usize, &str); 3] = [(0, "local"), (1, "official"), (2, "auto")];
+    let sources: [(usize, &str); 4] = [
+        (0, "local"),
+        (1, "local-public"),
+        (2, "official"),
+        (3, "auto"),
+    ];
     for (index, key) in sources {
         if counts[index] == 0 {
             continue;
         }
         let source = match index {
             0 => CityLinkSource::Local,
-            1 => CityLinkSource::Official,
+            1 => CityLinkSource::LocalPublic,
+            2 => CityLinkSource::Official,
             _ => CityLinkSource::Auto,
         };
         records.push(ProvenanceRecord {

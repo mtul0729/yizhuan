@@ -37,12 +37,19 @@ export {
   DATA_MANIFEST_FILE,
   MANIFEST_DATA_FILES,
   OPTIONAL_DATA_FILES,
+  PUBLIC_DATA_FILES,
   SEED_SYNC_DATA_FILES,
+  SOURCE_REQUIRED_DATA_FILES,
   UPDATE_REQUIRED_DATA_FILES,
   USER_EDITABLE_DATA_FILES,
+  dataFileSpec,
+  isPublicDataFile,
+  isSourceRequiredDataFile,
 } from './dataManifest';
 export type {
   DataFileRole,
+  DataFileSource,
+  DataFileDistribution,
   DataFileSpec,
   DataManifest,
   DataManifestFile,
@@ -94,6 +101,7 @@ export { identitySourcePriority } from './identity';
 export {
   PROVENANCE_PRIORITY_AUTO,
   PROVENANCE_PRIORITY_LOCAL,
+  PROVENANCE_PRIORITY_LOCAL_PUBLIC,
   PROVENANCE_PRIORITY_LULUTONG,
   PROVENANCE_PRIORITY_MANUAL,
   PROVENANCE_PRIORITY_OFFICIAL,

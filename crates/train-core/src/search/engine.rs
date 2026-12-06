@@ -71,8 +71,9 @@ impl Label {
     fn city_source(&self) -> Option<CityLinkSource> {
         match self.city_source {
             1 => Some(CityLinkSource::Local),
-            2 => Some(CityLinkSource::Official),
-            3 => Some(CityLinkSource::Auto),
+            2 => Some(CityLinkSource::LocalPublic),
+            3 => Some(CityLinkSource::Official),
+            4 => Some(CityLinkSource::Auto),
             _ => None,
         }
     }
@@ -863,7 +864,8 @@ fn ceil_day_offset(minutes: i32) -> i32 {
 fn city_source_code(source: CityLinkSource) -> u8 {
     match source {
         CityLinkSource::Local => 1,
-        CityLinkSource::Official => 2,
-        CityLinkSource::Auto => 3,
+        CityLinkSource::LocalPublic => 2,
+        CityLinkSource::Official => 3,
+        CityLinkSource::Auto => 4,
     }
 }

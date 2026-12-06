@@ -34,6 +34,7 @@ struct DataInputs {
     seat_rules: String,
     excluded: String,
     local: String,
+    public_local: String,
     official: String,
 }
 
@@ -60,6 +61,7 @@ async fn read_inputs_async(path: &Path) -> Result<DataInputs> {
         seat_rules: read_optional_async(path, "普速卧铺规则.txt").await?,
         excluded: read_optional_async(path, "假同城车站.txt").await?,
         local: read_optional_async(path, "同城车站.txt").await?,
+        public_local: read_optional_async(path, "同城车站-公开知识.txt").await?,
         official: read_optional_async(path, "同城换乘时间.txt").await?,
     })
 }
@@ -74,6 +76,7 @@ fn read_inputs_sync(path: &Path) -> Result<DataInputs> {
         seat_rules: read_optional(path, "普速卧铺规则.txt")?,
         excluded: read_optional(path, "假同城车站.txt")?,
         local: read_optional(path, "同城车站.txt")?,
+        public_local: read_optional(path, "同城车站-公开知识.txt")?,
         official: read_optional(path, "同城换乘时间.txt")?,
     })
 }
@@ -106,6 +109,7 @@ fn build_loaded_data(path: &Path, inputs: DataInputs) -> Result<LoadedData> {
         &mut timetable,
         &inputs.excluded,
         &inputs.local,
+        &inputs.public_local,
         &inputs.official,
         &checked_at,
     );
@@ -120,8 +124,16 @@ fn build_loaded_data(path: &Path, inputs: DataInputs) -> Result<LoadedData> {
 pub fn build_city_links(timetable: &mut Timetable, path: &Path, checked_at: &str) -> Result<()> {
     let excluded = read_optional(path, "假同城车站.txt")?;
     let local = read_optional(path, "同城车站.txt")?;
+    let public_local = read_optional(path, "同城车站-公开知识.txt")?;
     let official = read_optional(path, "同城换乘时间.txt")?;
-    build_city_links_from_texts(timetable, &excluded, &local, &official, checked_at);
+    build_city_links_from_texts(
+        timetable,
+        &excluded,
+        &local,
+        &public_local,
+        &official,
+        checked_at,
+    );
     Ok(())
 }
 
@@ -129,10 +141,18 @@ fn build_city_links_from_texts(
     timetable: &mut Timetable,
     excluded: &str,
     local: &str,
+    public_local: &str,
     official: &str,
     checked_at: &str,
 ) {
-    city_link::build(timetable, excluded, local, official, checked_at);
+    city_link::build(
+        timetable,
+        excluded,
+        local,
+        public_local,
+        official,
+        checked_at,
+    );
 }
 
 /// 从路路通 `runtime/station_name.js` 读取 12306 城市分组。

@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use crate::data::TIMETABLE_FILE;
 
 pub const DATA_MANIFEST_FILE: &str = "数据清单.json";
-pub const DATA_MANIFEST_SCHEMA_VERSION: u32 = 1;
+pub const DATA_MANIFEST_SCHEMA_VERSION: u32 = 2;
 
 /// 更新器生成、并由数据清单校验的文件。
 pub const MANIFEST_DATA_FILES: [&str; 5] = [
@@ -26,18 +26,39 @@ pub const MANIFEST_DATA_FILES: [&str; 5] = [
 ];
 
 /// 完整数据包 `base/` 中应包含的全部静态参考文件。
-pub const BASE_DATA_FILES: [&str; 10] = [
+pub const BASE_DATA_FILES: [&str; 11] = [
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
     "全国火车站列表.txt",
     "火车站经纬度.txt",
     "同城车站.txt",
+    "同城车站-公开知识.txt",
     "同城换乘时间.txt",
     "假同城车站.txt",
     "普速卧铺规则.txt",
     "手动停靠站.txt",
 ];
+
+/// 数据清单里每个生成文件的来源与再分发边界。
+///
+/// 必须与 `packages/data-manifest/src/dataFiles.ts` 保持一致；生成数据全部
+/// 依赖上游或上游派生，因此都不能随公开构建分发。
+const MANIFEST_FILE_META: [(&str, &str, &str); 5] = [
+    ("列车时刻表.txt", "lulutong", "source-required"),
+    ("车次双编号.txt", "lulutong", "source-required"),
+    ("站台信息.txt", "lulutong", "source-required"),
+    ("全国火车站列表.txt", "12306", "source-required"),
+    ("火车站经纬度.txt", "computed", "source-required"),
+];
+
+fn manifest_file_meta(name: &str) -> Result<(&'static str, &'static str)> {
+    MANIFEST_FILE_META
+        .iter()
+        .find(|(file, _, _)| *file == name)
+        .map(|(_, source, distribution)| (*source, *distribution))
+        .with_context(|| format!("数据清单缺少文件来源定义：{name}"))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +66,8 @@ pub struct ManifestFile {
     pub name: String,
     pub size: u64,
     pub sha256: String,
+    pub source: String,
+    pub distribution: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,10 +181,13 @@ pub async fn generate(data_dir: &Path) -> Result<DataManifest> {
         if size == 0 {
             bail!("无法生成数据清单：文件为空 {name}");
         }
+        let (source, distribution) = manifest_file_meta(name)?;
         files.push(ManifestFile {
             name: name.to_string(),
             size,
             sha256: sha256_file(&path).await?,
+            source: source.to_string(),
+            distribution: distribution.to_string(),
         });
     }
 
@@ -209,14 +235,35 @@ pub async fn read(data_dir: &Path) -> Result<DataManifest> {
     let text = tokio::fs::read_to_string(&path)
         .await
         .with_context(|| format!("缺少 {DATA_MANIFEST_FILE}：{}", data_dir.display()))?;
-    let manifest: DataManifest = serde_json::from_str(&text)
+    let value: serde_json::Value = serde_json::from_str(&text)
         .with_context(|| format!("数据清单不是合法 JSON：{}", path.display()))?;
-    if manifest.schema_version != DATA_MANIFEST_SCHEMA_VERSION {
+    let schema_version = value
+        .get("schemaVersion")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if schema_version != u64::from(DATA_MANIFEST_SCHEMA_VERSION) {
         bail!(
             "数据清单 schemaVersion 不受支持：{}（当前支持 {}）",
-            manifest.schema_version,
+            schema_version,
             DATA_MANIFEST_SCHEMA_VERSION
         );
+    }
+    let manifest: DataManifest = serde_json::from_value(value)
+        .with_context(|| format!("数据清单字段不完整或类型错误：{}", path.display()))?;
+    for file in &manifest.files {
+        if !matches!(
+            file.source.as_str(),
+            "manual" | "public-knowledge" | "computed" | "12306" | "lulutong"
+        ) {
+            bail!("数据清单 {} 的 source 不合法：{}", file.name, file.source);
+        }
+        if !matches!(file.distribution.as_str(), "public" | "source-required") {
+            bail!(
+                "数据清单 {} 的 distribution 不合法：{}",
+                file.name,
+                file.distribution
+            );
+        }
     }
     Ok(manifest)
 }
@@ -267,6 +314,18 @@ pub async fn verify_against(data_dir: &Path, expected: &DataManifest) -> Result<
         }
         if !expected.sha256.eq_ignore_ascii_case(&file.sha256) {
             problems.push(format!("{} SHA-256 不一致", file.name));
+        }
+        if expected.source != file.source {
+            problems.push(format!(
+                "{} 来源不一致：{} → {}",
+                file.name, expected.source, file.source
+            ));
+        }
+        if expected.distribution != file.distribution {
+            problems.push(format!(
+                "{} 分发边界不一致：{} → {}",
+                file.name, expected.distribution, file.distribution
+            ));
         }
     }
     for file in &expected.files {
@@ -333,6 +392,14 @@ mod tests {
         let dir = make_data_dir();
         let manifest = write(&dir).await.unwrap();
         assert_eq!(manifest.schema_version, DATA_MANIFEST_SCHEMA_VERSION);
+        assert_eq!(
+            manifest
+                .files
+                .iter()
+                .find(|file| file.name == TIMETABLE_FILE)
+                .map(|file| (file.source.as_str(), file.distribution.as_str())),
+            Some(("lulutong", "source-required"))
+        );
         assert!(dir.join(DATA_MANIFEST_FILE).is_file());
         assert!(verify_against(&dir, &manifest).await.unwrap().is_empty());
 
@@ -348,6 +415,19 @@ mod tests {
         let manifest = generate(&dir).await.unwrap();
         fs::remove_file(dir.join("站台信息.txt")).unwrap();
         assert!(verify_against(&dir, &manifest).await.is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn reports_unsupported_schema_instead_of_invalid_json() {
+        let dir = make_data_dir();
+        write_file(
+            &dir,
+            DATA_MANIFEST_FILE,
+            r#"{"schemaVersion":1,"dataVersion":"20260101","serviceDate":"2026-01-01","generatedAt":"","files":[]}"#,
+        );
+        let error = read(&dir).await.unwrap_err().to_string();
+        assert!(error.contains("schemaVersion 不受支持"), "{error}");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

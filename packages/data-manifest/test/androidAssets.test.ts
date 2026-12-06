@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { BUNDLED_DATA_FILES, DATA_MANIFEST_FILE } from '../src/dataFiles';
+import {
+  DATA_MANIFEST_FILE,
+  PUBLIC_DATA_FILES,
+  SOURCE_REQUIRED_DATA_FILES,
+} from '../src/dataFiles';
 
 const gradleFile = path.join(
   import.meta.dir,
@@ -13,16 +17,25 @@ const gradleFile = path.join(
 );
 
 describe('Android assets 白名单', () => {
-  test('只暂存 bundled 角色中的真实数据文件', () => {
+  test('公开构建只暂存 public 文件，上游派生文件单独列出', () => {
     const source = readFileSync(gradleFile, 'utf8');
-    const block = source.match(/val requiredDataFiles = listOf\(([\s\S]*?)\)/);
-    expect(block).not.toBeNull();
-    const names = [...(block?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(
+    const publicBlock = source.match(/val publicDataFiles = listOf\(([\s\S]*?)\)/);
+    expect(publicBlock).not.toBeNull();
+    const publicNames = [...(publicBlock?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(
       (row) => row[1],
     );
-    expect(names).toEqual(
-      BUNDLED_DATA_FILES.filter((name) => name !== DATA_MANIFEST_FILE),
+    expect(publicNames).toEqual(
+      PUBLIC_DATA_FILES.filter((name) => name !== DATA_MANIFEST_FILE),
     );
+
+    const sourceBlock = source.match(
+      /val sourceRequiredDataFiles = listOf\(([\s\S]*?)\)/,
+    );
+    expect(sourceBlock).not.toBeNull();
+    const sourceNames = [...(sourceBlock?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(
+      (row) => row[1],
+    );
+    expect(sourceNames).toEqual([...SOURCE_REQUIRED_DATA_FILES]);
   });
 
   test('数据清单可选，运行态数据库默认排除', () => {
@@ -32,5 +45,6 @@ describe('Android assets 白名单', () => {
     );
     expect(source).toContain('if (includeRuntimeDb.get())');
     expect(source).toContain('include("snapshots.db")');
+    expect(source).toContain('if (includeSourceRequiredData.get())');
   });
 });

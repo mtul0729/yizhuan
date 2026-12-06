@@ -1,7 +1,7 @@
 import type { JourneyView } from './journeyView';
 
-/** 同城接驳边的时间来源：本地核实表、12306 官方兜底、前缀距离估算。 */
-export type CityLinkSource = 'local' | 'official' | 'auto';
+/** 同城接驳边的时间来源：完整本地表、公开知识表、12306 官方兜底、前缀距离估算。 */
+export type CityLinkSource = 'local' | 'local-public' | 'official' | 'auto';
 
 /** 同城接驳边。to 为目标站整数 ID，minutes 为接驳耗时。 */
 export interface CityLink {

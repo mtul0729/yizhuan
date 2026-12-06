@@ -57,6 +57,16 @@ describe('数据清单', () => {
       '火车站经纬度.txt',
     ]);
     for (const file of manifest.files) expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(manifest.files.find((file) => file.name === '列车时刻表.txt')).toMatchObject({
+      source: 'lulutong',
+      distribution: 'source-required',
+    });
+    expect(
+      manifest.files.find((file) => file.name === '全国火车站列表.txt'),
+    ).toMatchObject({
+      source: '12306',
+      distribution: 'source-required',
+    });
   });
 
   it('写入后可读且校验通过', () => {
@@ -102,6 +112,6 @@ describe('数据清单', () => {
     writeDataManifest(dir);
     const text = readFileSync(path.join(dir, '数据清单.json'), 'utf8');
     expect(text.endsWith('\n')).toBe(true);
-    expect(JSON.parse(text).schemaVersion).toBe(1);
+    expect(JSON.parse(text).schemaVersion).toBe(2);
   });
 });

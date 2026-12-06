@@ -1,12 +1,18 @@
 /** 数据清单的纯校验逻辑：不依赖文件系统或平台桥。 */
-import { DATA_MANIFEST_FILE } from './dataFiles';
+import {
+  DATA_MANIFEST_FILE,
+  type DataFileDistribution,
+  type DataFileSource,
+} from './dataFiles';
 
-export const DATA_MANIFEST_SCHEMA_VERSION = 1;
+export const DATA_MANIFEST_SCHEMA_VERSION = 2;
 
 export interface DataManifestFile {
   name: string;
   size: number;
   sha256: string;
+  source: DataFileSource;
+  distribution: DataFileDistribution;
 }
 
 export interface DataManifest {
@@ -24,6 +30,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function stringField(object: Record<string, unknown>, name: string): string {
   const value = object[name];
   return typeof value === 'string' ? value : '';
+}
+
+const DATA_FILE_SOURCES: readonly DataFileSource[] = [
+  'manual',
+  'public-knowledge',
+  'computed',
+  '12306',
+  'lulutong',
+];
+
+const DATA_FILE_DISTRIBUTIONS: readonly DataFileDistribution[] = [
+  'public',
+  'source-required',
+];
+
+function dataFileSource(
+  object: Record<string, unknown>,
+  field: string,
+): DataFileSource {
+  const value = stringField(object, field);
+  if (DATA_FILE_SOURCES.indexOf(value as DataFileSource) < 0) {
+    throw new Error('数据清单 files[].' + field + ' 不合法：' + JSON.stringify(value));
+  }
+  return value as DataFileSource;
+}
+
+function dataFileDistribution(
+  object: Record<string, unknown>,
+  field: string,
+): DataFileDistribution {
+  const value = stringField(object, field);
+  if (DATA_FILE_DISTRIBUTIONS.indexOf(value as DataFileDistribution) < 0) {
+    throw new Error('数据清单 files[].' + field + ' 不合法：' + JSON.stringify(value));
+  }
+  return value as DataFileDistribution;
 }
 
 export function parseDataManifest(text: string): DataManifest {
@@ -59,7 +100,13 @@ export function parseDataManifest(text: string): DataManifest {
     if (!/^[0-9a-f]{64}$/i.test(sha256)) {
       throw new Error('数据清单 files[' + i + '] sha256 不合法');
     }
-    files.push({ name, size, sha256: sha256.toLowerCase() });
+    files.push({
+      name,
+      size,
+      sha256: sha256.toLowerCase(),
+      source: dataFileSource(item, 'source'),
+      distribution: dataFileDistribution(item, 'distribution'),
+    });
   }
 
   return {

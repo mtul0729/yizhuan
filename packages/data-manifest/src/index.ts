@@ -11,7 +11,11 @@ import {
   readTimetableHeader,
   type DataManifest,
 } from './manifest';
-import { DATA_MANIFEST_FILE, MANIFEST_DATA_FILES } from './pure';
+import {
+  DATA_MANIFEST_FILE,
+  MANIFEST_DATA_FILES,
+  dataFileSpec,
+} from './pure';
 
 export * from './pure';
 
@@ -33,7 +37,15 @@ export function generateDataManifest(dataDir: string): DataManifest {
     if (!fs.existsSync(file)) throw new Error('无法生成数据清单：缺少 ' + name);
     const size = fs.statSync(file).size;
     if (size === 0) throw new Error('无法生成数据清单：文件为空 ' + name);
-    return { name, size, sha256: sha256File(file) };
+    const spec = dataFileSpec(name);
+    if (!spec) throw new Error('无法生成数据清单：文件没有来源定义 ' + name);
+    return {
+      name,
+      size,
+      sha256: sha256File(file),
+      source: spec.source,
+      distribution: spec.distribution,
+    };
   });
 
   return {
@@ -131,6 +143,14 @@ export function verifyDataManifest(dataDir: string, expected?: DataManifest): st
     }
     if (item.sha256 !== file.sha256) {
       problems.push(file.name + ' SHA-256 不一致');
+    }
+    if (item.source !== file.source) {
+      problems.push(file.name + ' 来源不一致：' + item.source + ' → ' + file.source);
+    }
+    if (item.distribution !== file.distribution) {
+      problems.push(
+        file.name + ' 分发边界不一致：' + item.distribution + ' → ' + file.distribution,
+      );
     }
   }
   for (const file of manifest.files) {

@@ -2,11 +2,14 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-/// 同城接驳边的时间来源：本地核实表、12306 官方兜底、前缀距离估算。
+/// 同城接驳边的时间来源：完整本地表、公开知识表、12306 官方兜底、
+/// 前缀距离估算。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CityLinkSource {
     Local,
+    #[serde(rename = "local-public")]
+    LocalPublic,
     Official,
     Auto,
 }
@@ -15,6 +18,7 @@ impl CityLinkSource {
     pub fn priority(self) -> u16 {
         match self {
             CityLinkSource::Local => 300,
+            CityLinkSource::LocalPublic => 250,
             CityLinkSource::Official => 80,
             CityLinkSource::Auto => 10,
         }
@@ -23,6 +27,7 @@ impl CityLinkSource {
     pub fn as_str(self) -> &'static str {
         match self {
             CityLinkSource::Local => "local",
+            CityLinkSource::LocalPublic => "local-public",
             CityLinkSource::Official => "official",
             CityLinkSource::Auto => "auto",
         }

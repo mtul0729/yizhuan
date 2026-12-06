@@ -54,6 +54,7 @@ export interface DerivedProvenanceBuild {
 
 export const PROVENANCE_PRIORITY_MANUAL = 400;
 export const PROVENANCE_PRIORITY_LOCAL = 300;
+export const PROVENANCE_PRIORITY_LOCAL_PUBLIC = 250;
 export const PROVENANCE_PRIORITY_OFFICIAL = 80;
 export const PROVENANCE_PRIORITY_LULUTONG = 20;
 export const PROVENANCE_PRIORITY_AUTO = 10;
@@ -61,6 +62,7 @@ export const PROVENANCE_PRIORITY_UNKNOWN = 0;
 
 export function cityLinkSourcePriority(source: CityLinkSource | undefined): number {
   if (source === 'local') return PROVENANCE_PRIORITY_LOCAL;
+  if (source === 'local-public') return PROVENANCE_PRIORITY_LOCAL_PUBLIC;
   if (source === 'official') return PROVENANCE_PRIORITY_OFFICIAL;
   if (source === 'auto') return PROVENANCE_PRIORITY_AUTO;
   return PROVENANCE_PRIORITY_UNKNOWN;
@@ -68,6 +70,7 @@ export function cityLinkSourcePriority(source: CityLinkSource | undefined): numb
 
 export function cityLinkSourceLabel(source: CityLinkSource | undefined): string {
   if (source === 'local') return '同城车站.txt';
+  if (source === 'local-public') return '同城车站-公开知识.txt';
   if (source === 'official') return '同城换乘时间.txt（12306 relay_time）';
   if (source === 'auto') return '站名前缀+距离估算';
   return 'unknown';
@@ -91,7 +94,7 @@ export function buildDerivedProvenance(
   const checkedAt = options.checkedAt || new Date().toISOString();
   const dataVersion = data.dataVersion || '';
   const records: DerivedProvenanceRecord[] = [];
-  const counts = { local: 0, official: 0, auto: 0, unknown: 0 };
+  const counts = { local: 0, 'local-public': 0, official: 0, auto: 0, unknown: 0 };
   const pairDetails: string[] = [];
   let autoMinutes = 0;
 
@@ -110,6 +113,7 @@ export function buildDerivedProvenance(
         continue;
       }
       if (source === 'local') counts.local++;
+      else if (source === 'local-public') counts['local-public']++;
       else if (source === 'official') counts.official++;
       else counts.unknown++;
       const key = pairKey(station.name, target.name);
@@ -128,6 +132,7 @@ export function buildDerivedProvenance(
 
   const sources: Array<[keyof typeof counts, CityLinkSource | undefined]> = [
     ['local', 'local'],
+    ['local-public', 'local-public'],
     ['official', 'official'],
     ['auto', 'auto'],
     ['unknown', undefined],

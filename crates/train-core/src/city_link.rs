@@ -10,6 +10,7 @@ pub fn build(
     data: &mut Timetable,
     excluded_text: &str,
     local_text: &str,
+    public_text: &str,
     official_text: &str,
     checked_at: &str,
 ) {
@@ -57,6 +58,39 @@ pub fn build(
             &data_version,
         );
         explicit_pairs.insert(pair_key(a, b));
+    }
+
+    // 公开知识表是完整本地表的子集；完整表优先，公开表只补缺。
+    for line in split_lines(public_text) {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let a = parts[0].trim();
+        let b = parts[1].trim();
+        let Some(minutes) = parse_positive_minutes(parts[2]) else {
+            continue;
+        };
+        let key = pair_key(a, b);
+        if excluded.contains(&key) || explicit_pairs.contains(&key) {
+            continue;
+        }
+        let (Some(ia), Some(ib)) = (data.find_station(a), data.find_station(b)) else {
+            continue;
+        };
+        if ia == ib {
+            continue;
+        }
+        add_link(
+            data,
+            ia,
+            ib,
+            minutes,
+            CityLinkSource::LocalPublic,
+            checked_at,
+            &data_version,
+        );
+        explicit_pairs.insert(key);
     }
 
     // 12306 官方同城换乘时间：只补本地表没有的站对，且不覆盖人工排除项。
@@ -305,6 +339,7 @@ mod tests {
             &mut data,
             "示例\t示例东\n",
             "测试\t测试东\t20\n",
+            "",
             "测试\t测试东\t90\n官方\t官方东\t90\n示例\t示例东\t90\n",
             "2026-11-30T00:00:00Z",
         );
@@ -358,7 +393,7 @@ mod tests {
         data.stations[same_b].lon = 116.4;
         data.stations[same_b].lat = 39.9;
 
-        build(&mut data, "", "", "", "2026-11-30T00:00:00Z");
+        build(&mut data, "", "", "", "", "2026-11-30T00:00:00Z");
 
         let near = find_link(&data, near_a, near_b).expect("近距站对应有自动接驳");
         assert_eq!(near.source, CityLinkSource::Auto);

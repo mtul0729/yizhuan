@@ -3,9 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// 与 packages/data-manifest/src/dataFiles.ts 的 bundled 角色保持一致。
-// Android 不直接引用整个 data 目录，避免 snapshots.db 或运行态文件进 APK。
-val requiredDataFiles = listOf(
+// 与 packages/data-manifest/src/dataFiles.ts 的 distribution 保持一致。
+// Android 不直接引用整个 data 目录，避免 snapshots.db、上游派生数据或运行态
+// 文件进 APK。
+val publicDataFiles = listOf(
+    "同城车站-公开知识.txt",
+    "假同城车站.txt",
+    "普速卧铺规则.txt",
+    "手动停靠站.txt",
+)
+// 这些文件没有取得再分发许可，只允许本机冒烟时显式开启，公开构建必须排除。
+val sourceRequiredDataFiles = listOf(
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
@@ -13,13 +21,13 @@ val requiredDataFiles = listOf(
     "火车站经纬度.txt",
     "同城车站.txt",
     "同城换乘时间.txt",
-    "假同城车站.txt",
-    "普速卧铺规则.txt",
-    "手动停靠站.txt",
 )
 val optionalDataFiles = listOf("数据清单.json")
 val dataDirProvider = providers.gradleProperty("dataDir")
 val configuredDataDir = dataDirProvider.orNull
+val includeSourceRequiredData = providers.gradleProperty("includeSourceRequiredData")
+    .map { it.toBoolean() }
+    .orElse(false)
 val includeRuntimeDb = providers.gradleProperty("includeRuntimeDb")
     .map { it.toBoolean() }
     .orElse(false)
@@ -38,9 +46,11 @@ val releaseKeyAlias = providers.environmentVariable("YIZHUAN_ANDROID_KEY_ALIAS")
 val releaseKeyPassword = providers.environmentVariable("YIZHUAN_ANDROID_KEY_PASSWORD").orNull
 
 val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
+    val stagedDataFiles = publicDataFiles +
+        (if (includeSourceRequiredData.get()) sourceRequiredDataFiles else emptyList<String>())
     if (configuredDataDir != null) {
         from(File(configuredDataDir, "base")) {
-            requiredDataFiles.forEach { include(it) }
+            stagedDataFiles.forEach { include(it) }
             optionalDataFiles.forEach { include(it) }
             if (includeRuntimeDb.get()) {
                 include("snapshots.db")
@@ -51,10 +61,10 @@ val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
     doFirst {
         val dataRoot = configuredDataDir ?: return@doFirst
         val base = File(dataRoot, "base")
-        val missing = requiredDataFiles.filterNot { File(base, it).isFile }
+        val missing = stagedDataFiles.filterNot { File(base, it).isFile }
         if (missing.isNotEmpty()) {
             throw GradleException(
-                "Android assets 缺少数据文件：${missing.joinToString()}（base=$base）。请先用 yizhuan data import 导入数据，或用 -PdataDir 指向完整数据目录。",
+                "Android assets 缺少数据文件：${missing.joinToString()}（base=$base）。请先用 yizhuan data import 导入数据，或用 -PdataDir 指向数据目录；本机冒烟需要上游派生数据时再加 -PincludeSourceRequiredData=true。",
             )
         }
     }

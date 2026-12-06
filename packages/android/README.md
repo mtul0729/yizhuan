@@ -55,8 +55,10 @@ PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名�
 
 ## 数据
 
-公开构建不打包 `data/base`，也不生成或打包 `snapshots.db`。安装后点击
-“导入数据包”，选择包含 `state/` 和 `base/` 的完整数据包目录即可。
+公开产物只允许包含 `distribution: public` 的参考文件；时刻表、站台、站名、
+经纬度、完整同城表和 12306 relay 时间都是 `source-required`，不得打包。
+当前 release 脚本仍产出零数据 APK，也不生成或打包 `snapshots.db`。安装后
+点击“导入数据包”，选择包含 `state/` 和 `base/` 的完整数据包目录即可。
 
 也可以在“数据源（可选）”中填写返回 `source.json` 的地址并保存。保存时会
 联网校验该地址，之后点击“从数据源更新”才会按需拉取。`kind: "lulutong"`
@@ -70,9 +72,10 @@ PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名�
 gradle :app:assembleDebug -PdataDir=/tmp/android-smoke-data
 ```
 
-该选项会把 `base/` 白名单文件放进 APK，只用于本机测试，不得用于公开分发。
-需要连运行态快照一起冒烟时显式加 `-PincludeRuntimeDb=true`；该选项同样不得
-用于可分发 APK。
+该选项默认只把 `distribution: public` 的文件放进 APK。本机冒烟确实需要
+时刻表等上游派生数据时，再显式加 `-PincludeSourceRequiredData=true`；这样
+构建出的 APK 只能本机测试，不得用于公开分发。需要连运行态快照一起冒烟时
+再加 `-PincludeRuntimeDb=true`，同样不得用于可分发 APK。
 
 ## 安装与验证
 
