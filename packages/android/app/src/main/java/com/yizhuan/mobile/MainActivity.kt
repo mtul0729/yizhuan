@@ -1,12 +1,17 @@
 package com.yizhuan.mobile
 
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.text.InputType
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -26,11 +31,14 @@ class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
     private lateinit var importButton: Button
+    private lateinit var importStatusView: TextView
     private lateinit var sourceStatusView: TextView
     private lateinit var sourceInput: EditText
+    private lateinit var pasteSourceButton: Button
     private lateinit var saveSourceButton: Button
     private lateinit var updateSourceButton: Button
     private lateinit var clearSourceButton: Button
+    private lateinit var sourceActionResultView: TextView
     private lateinit var fromInput: EditText
     private lateinit var toInput: EditText
     private lateinit var dateInput: EditText
@@ -66,24 +74,53 @@ class MainActivity : Activity() {
             setOnClickListener { pickDataPackage() }
         }
         root.addView(importButton, matchWidth())
+        importStatusView = actionStatus().apply {
+            text = "选择包含 state/ 和 base/ 的完整数据包目录。"
+            visibility = View.VISIBLE
+        }
+        root.addView(importStatusView, matchWidth())
 
-        root.addView(label("数据源（可选）"))
+        root.addView(label("数据源设置（可选）"))
         sourceStatusView = TextView(this).apply {
             textSize = 13f
-            setTextColor(0xFF666666.toInt())
+            setTextColor(colorMuted)
             setPadding(0, 0, 0, dp(6))
         }
         root.addView(sourceStatusView, matchWidth())
-        sourceInput = input("返回 source.json 的地址").apply {
+        sourceInput = input("粘贴返回 source.json 的完整地址").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(false)
+            minLines = 1
+            maxLines = 3
+            setHorizontallyScrolling(false)
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    saveDataSource()
+                    true
+                } else {
+                    false
+                }
+            }
         }
-        root.addView(sourceInput, matchWidth())
+        pasteSourceButton = Button(this).apply {
+            text = "粘贴"
+            setOnClickListener { pasteSourceUrl() }
+        }
+        root.addView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(sourceInput, weight())
+                addView(pasteSourceButton, wrapContent())
+            },
+            matchWidth(),
+        )
         saveSourceButton = Button(this).apply {
-            text = "保存数据源"
+            text = "保存地址"
             setOnClickListener { saveDataSource() }
         }
         clearSourceButton = Button(this).apply {
-            text = "清除"
+            text = "移除数据源"
             setOnClickListener { clearDataSource() }
         }
         root.addView(
@@ -94,8 +131,10 @@ class MainActivity : Activity() {
             },
             matchWidth(),
         )
+        sourceActionResultView = actionStatus()
+        root.addView(sourceActionResultView, matchWidth())
         updateSourceButton = Button(this).apply {
-            text = "从数据源更新"
+            text = "从数据源下载并导入"
             setOnClickListener { updateFromSource() }
         }
         root.addView(updateSourceButton, matchWidth())
@@ -121,7 +160,7 @@ class MainActivity : Activity() {
         root.addView(searchButton, matchWidth())
 
         resultView = TextView(this).apply {
-            text = "导入数据包后即可离线搜索。"
+            text = "查询结果会显示在这里。"
             textSize = 14f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -162,7 +201,8 @@ class MainActivity : Activity() {
     }
 
     private fun importData(treeUri: Uri) {
-        setBusy(true, "正在复制并导入数据包 ...")
+        setBusy(true)
+        setActionStatus(importStatusView, "正在复制并导入数据包 ...")
         executor.execute {
             val staging = File(cacheDir, "import-${System.currentTimeMillis()}")
             try {
@@ -183,12 +223,16 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     refreshStatus()
-                    resultView.text = text
+                    setActionStatus(importStatusView, text, StatusTone.SUCCESS)
                     setBusy(false)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    resultView.text = "导入失败：${error.message ?: error.javaClass.simpleName}"
+                    setActionStatus(
+                        importStatusView,
+                        "导入失败：${error.message ?: error.javaClass.simpleName}",
+                        StatusTone.ERROR,
+                    )
                     setBusy(false)
                 }
             } finally {
@@ -200,22 +244,32 @@ class MainActivity : Activity() {
     private fun saveDataSource() {
         val url = sourceInput.text.toString().trim()
         if (url.isEmpty()) {
-            sourceStatusView.text = "请填写数据源地址。"
+            setActionStatus(sourceActionResultView, "请先粘贴或填写数据源地址。", StatusTone.ERROR)
             return
         }
-        setBusy(true, "正在校验并保存数据源 ...")
+        hideKeyboard()
+        setBusy(true)
+        setActionStatus(sourceActionResultView, "正在校验并保存数据源地址 ...")
         executor.execute {
             try {
                 ffi.setDataSource(url)
                 runOnUiThread {
                     sourceInput.setText("")
                     refreshDataSourceStatus()
-                    resultView.text = "数据源已保存。需要更新时点击“从数据源更新”。"
+                    setActionStatus(
+                        sourceActionResultView,
+                        "地址已保存。下一步点击“从数据源下载并导入”。",
+                        StatusTone.SUCCESS,
+                    )
                     setBusy(false)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    resultView.text = "保存数据源失败：${error.message ?: error.javaClass.simpleName}"
+                    setActionStatus(
+                        sourceActionResultView,
+                        "保存地址失败：${error.message ?: error.javaClass.simpleName}",
+                        StatusTone.ERROR,
+                    )
                     setBusy(false)
                 }
             }
@@ -223,18 +277,27 @@ class MainActivity : Activity() {
     }
 
     private fun clearDataSource() {
-        setBusy(true, "正在清除数据源 ...")
+        setBusy(true)
+        setActionStatus(sourceActionResultView, "正在移除数据源设置 ...")
         executor.execute {
             try {
                 ffi.clearDataSource()
                 runOnUiThread {
                     refreshDataSourceStatus()
-                    resultView.text = "已清除数据源设置；已导入的数据不受影响。"
+                    setActionStatus(
+                        sourceActionResultView,
+                        "已移除数据源设置；已导入的数据不会删除。",
+                        StatusTone.SUCCESS,
+                    )
                     setBusy(false)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    resultView.text = "清除数据源失败：${error.message ?: error.javaClass.simpleName}"
+                    setActionStatus(
+                        sourceActionResultView,
+                        "移除数据源失败：${error.message ?: error.javaClass.simpleName}",
+                        StatusTone.ERROR,
+                    )
                     setBusy(false)
                 }
             }
@@ -242,7 +305,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateFromSource() {
-        setBusy(true, "正在从数据源更新 ...")
+        setBusy(true)
+        setActionStatus(sourceActionResultView, "正在从数据源下载并导入 ...")
         executor.execute {
             try {
                 val summary = JSONObject(ffi.updateFromSource())
@@ -257,12 +321,16 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     refreshStatus()
-                    resultView.text = text
+                    setActionStatus(sourceActionResultView, text, StatusTone.SUCCESS)
                     setBusy(false)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    resultView.text = "更新失败：${error.message ?: error.javaClass.simpleName}"
+                    setActionStatus(
+                        sourceActionResultView,
+                        "下载或导入失败：${error.message ?: error.javaClass.simpleName}",
+                        StatusTone.ERROR,
+                    )
                     setBusy(false)
                 }
             }
@@ -277,7 +345,8 @@ class MainActivity : Activity() {
             resultView.text = "请填写出发站和目的站。"
             return
         }
-        setBusy(true, "正在查询 ...")
+        setBusy(true)
+        resultView.text = "正在查询 ..."
         executor.execute {
             try {
                 val body = JSONObject(
@@ -353,7 +422,7 @@ class MainActivity : Activity() {
                     }
                 }
             } else {
-                "未配置数据源；可导入数据包，或填写返回 source.json 的地址。"
+                "未配置数据源。可以直接导入数据包，或粘贴返回 source.json 的地址。"
             }
             updateSourceButton.isEnabled = sourceConfigured
             clearSourceButton.isEnabled = sourceConfigured
@@ -365,13 +434,38 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setBusy(busy: Boolean, message: String? = null) {
+    private fun pasteSourceUrl() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.coerceToText(this)
+            ?.toString()
+            ?.trim()
+            .orEmpty()
+        if (text.isEmpty()) {
+            setActionStatus(sourceActionResultView, "剪贴板里没有可粘贴的文本。", StatusTone.ERROR)
+            return
+        }
+        sourceInput.setText(text)
+        sourceInput.setSelection(text.length)
+        setActionStatus(sourceActionResultView, "已粘贴地址，确认后点“保存地址”。", StatusTone.SUCCESS)
+    }
+
+    private fun hideKeyboard() {
+        val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        inputMethod.hideSoftInputFromWindow(sourceInput.windowToken, 0)
+        sourceInput.clearFocus()
+    }
+
+    private fun setBusy(busy: Boolean) {
         importButton.isEnabled = !busy
+        pasteSourceButton.isEnabled = !busy
+        sourceInput.isEnabled = !busy
         saveSourceButton.isEnabled = !busy
         updateSourceButton.isEnabled = !busy && sourceConfigured
         clearSourceButton.isEnabled = !busy && sourceConfigured
         searchButton.isEnabled = !busy && dataReady
-        message?.let { resultView.text = it }
     }
 
     private fun copyDocumentTree(treeUri: Uri, target: File) {
@@ -430,8 +524,32 @@ class MainActivity : Activity() {
         textSize = 16f
     }
 
+    private fun actionStatus() = TextView(this).apply {
+        textSize = 13f
+        setTextColor(colorMuted)
+        setPadding(0, dp(6), 0, dp(2))
+        visibility = View.GONE
+    }
+
+    private fun setActionStatus(view: TextView, text: String, tone: StatusTone = StatusTone.NEUTRAL) {
+        view.text = text
+        view.setTextColor(
+            when (tone) {
+                StatusTone.NEUTRAL -> colorMuted
+                StatusTone.SUCCESS -> colorSuccess
+                StatusTone.ERROR -> colorError
+            },
+        )
+        view.visibility = View.VISIBLE
+    }
+
     private fun matchWidth() = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+    )
+
+    private fun wrapContent() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT,
     )
 
@@ -443,7 +561,16 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private enum class StatusTone {
+        NEUTRAL,
+        SUCCESS,
+        ERROR,
+    }
+
     companion object {
         private const val REQUEST_IMPORT = 41
+        private val colorMuted = 0xFF666666.toInt()
+        private val colorSuccess = 0xFF1B6E3C.toInt()
+        private val colorError = 0xFFB3261E.toInt()
     }
 }
