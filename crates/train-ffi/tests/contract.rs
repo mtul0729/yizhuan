@@ -50,6 +50,106 @@ fn parse(json: &str) -> Value {
     serde_json::from_str(json).unwrap()
 }
 
+fn seed_stations(root: &Path, stations: &[&str]) {
+    let data = root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("全国火车站列表.txt"),
+        format!("{}\n", stations.join("\n")),
+    )
+    .unwrap();
+    let first = stations.first().unwrap();
+    let last = stations.last().unwrap();
+    fs::write(
+        data.join("列车时刻表.txt"),
+        format!(
+            "离线数据版本：20260101\n开行日期：2026/01/01\n共计1趟\n\nG1\n{first}\t06:30\t06:30\n{last}\t12:00\t12:00\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn suggest_stations_requires_imported_data() {
+    let (data_dir, _temp) = seed_dir("suggest-empty");
+    let ffi = TrainFfi::new(data_dir);
+    let error = ffi.suggest_stations("北京".to_string(), 8).unwrap_err();
+    assert_eq!(error.to_string(), "数据尚未就绪，请先导入数据包");
+}
+
+#[test]
+fn suggest_stations_ranks_exact_then_prefix_and_caps_limit() {
+    let (root, _temp) = seed_dir("suggest-rank");
+    let root = PathBuf::from(root);
+    seed_stations(
+        &root,
+        &[
+            "北京南",
+            "北京",
+            "北京北",
+            "上海虹桥",
+            "测试01",
+            "测试02",
+            "测试03",
+            "测试04",
+            "测试05",
+            "测试06",
+            "测试07",
+            "测试08",
+            "测试09",
+            "测试10",
+        ],
+    );
+    let ffi = TrainFfi::new(root.join("data").to_string_lossy().into_owned());
+
+    let body = parse(&ffi.suggest_stations("北京".to_string(), 8).unwrap());
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows[0]["name"], "北京");
+    assert_eq!(rows[0]["kind"], "station");
+    assert!(
+        rows.iter()
+            .all(|row| row["name"].as_str().unwrap().contains("北京"))
+    );
+
+    let body = parse(&ffi.suggest_stations("测试".to_string(), 99).unwrap());
+    assert_eq!(body.as_array().unwrap().len(), 8);
+
+    let body = parse(&ffi.suggest_stations("京".to_string(), 8).unwrap());
+    assert!(!body.as_array().unwrap().is_empty());
+
+    assert_eq!(ffi.suggest_stations(String::new(), 8).unwrap(), "[]");
+    assert_eq!(ffi.suggest_stations("北京".to_string(), 0).unwrap(), "[]");
+}
+
+#[test]
+fn suggest_stations_exposes_city_groups() {
+    let (root, _temp) = seed_dir("suggest-city");
+    let root = PathBuf::from(root);
+    seed_stations(&root, &["北京", "北京南", "北京北", "上海虹桥"]);
+    let runtime = root.join("cache").join("runtime");
+    fs::create_dir_all(&runtime).unwrap();
+    let entries = [
+        ("北京", "北京"),
+        ("北京南", "北京"),
+        ("北京北", "北京"),
+        ("上海虹桥", "上海"),
+    ]
+    .iter()
+    .map(|(station, city)| format!("@pinyin|{station}|ABC|pinyin|{station}|1|0|{city}"))
+    .collect::<String>();
+    fs::write(runtime.join("station_name.js"), entries).unwrap();
+
+    let ffi = TrainFfi::new(root.join("data").to_string_lossy().into_owned());
+    let body = parse(&ffi.suggest_stations("北京".to_string(), 8).unwrap());
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows[0]["kind"], "city");
+    assert_eq!(rows[0]["name"], "北京");
+    assert_eq!(rows[0]["stationCount"], 3);
+    let stations = rows[0]["stations"].as_array().unwrap();
+    assert_eq!(stations.len(), 3);
+    assert!(stations.iter().any(|station| station == "北京南"));
+}
+
 fn search_input(
     from: &str,
     to: &str,

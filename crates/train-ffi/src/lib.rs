@@ -5,15 +5,18 @@
 
 mod snapshots;
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use train_core::{
     DESKTOP_PROFILE, MOBILE_PROFILE, SearchExtras, SearchMode as CoreSearchMode, SearchRequest,
-    is_iso_date, search_product,
+    is_iso_date, normalize_station_name, search_product,
 };
-use train_host::data::TIMETABLE_FILE;
+use train_host::data::{
+    TIMETABLE_FILE, data_dir_usable, filter_city_index, load_city_index, load_data,
+};
 use train_host::data_source::{self, PreferredUpdate};
 use train_host::lulutong_update::AsyncNetworkBridge;
 use train_host::manifest::read_timetable_header_blocking;
@@ -81,6 +84,28 @@ pub struct SearchInput {
 pub struct TrainFfi {
     data_dir: PathBuf,
     progress: Arc<Mutex<String>>,
+    station_index: Arc<Mutex<Option<Arc<StationSuggestionIndex>>>>,
+}
+
+#[derive(Clone)]
+struct StationSuggestionIndex {
+    stations: Vec<String>,
+    cities: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StationSuggestion {
+    name: String,
+    kind: &'static str,
+    station_count: usize,
+    stations: Vec<String>,
+}
+
+struct RankedSuggestion {
+    rank: u8,
+    kind_rank: u8,
+    suggestion: StationSuggestion,
 }
 
 #[uniffi::export]
@@ -90,6 +115,7 @@ impl TrainFfi {
         Arc::new(Self {
             data_dir: data_dir.into(),
             progress: Arc::new(Mutex::new(String::new())),
+            station_index: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -116,6 +142,66 @@ impl TrainFfi {
         data_status(&self.data_dir)
     }
 
+    /// 按站名或城市名联想；最多返回 8 条，城市会带出已知站点。
+    pub fn suggest_stations(&self, query: String, limit: i32) -> Result<String, FfiError> {
+        let query = normalize_station_name(&query).to_lowercase();
+        if query.is_empty() || limit <= 0 {
+            return Ok("[]".to_string());
+        }
+        let index = self.station_index()?;
+        let mut ranked = Vec::new();
+        for (city, stations) in &index.cities {
+            let Some(rank) = match_rank(city, &query) else {
+                continue;
+            };
+            ranked.push(RankedSuggestion {
+                rank,
+                kind_rank: 0,
+                suggestion: StationSuggestion {
+                    name: city.clone(),
+                    kind: "city",
+                    station_count: stations.len(),
+                    stations: stations.clone(),
+                },
+            });
+        }
+        for station in &index.stations {
+            let Some(rank) = match_rank(station, &query) else {
+                continue;
+            };
+            ranked.push(RankedSuggestion {
+                rank,
+                kind_rank: 1,
+                suggestion: StationSuggestion {
+                    name: station.clone(),
+                    kind: "station",
+                    station_count: 1,
+                    stations: vec![station.clone()],
+                },
+            });
+        }
+        ranked.sort_by(|left, right| {
+            left.rank
+                .cmp(&right.rank)
+                .then(left.kind_rank.cmp(&right.kind_rank))
+                .then(
+                    left.suggestion
+                        .name
+                        .chars()
+                        .count()
+                        .cmp(&right.suggestion.name.chars().count()),
+                )
+                .then(left.suggestion.name.cmp(&right.suggestion.name))
+        });
+        let limit = limit.clamp(1, 8) as usize;
+        let output: Vec<StationSuggestion> = ranked
+            .into_iter()
+            .take(limit)
+            .map(|ranked| ranked.suggestion)
+            .collect();
+        serde_json::to_string(&output).map_err(failure)
+    }
+
     /// 返回最近一次数据操作的阶段文本，供外壳在忙碌时轮询显示。
     pub fn last_progress(&self) -> String {
         self.progress
@@ -136,6 +222,7 @@ impl TrainFfi {
             ))
             .map_err(failure)?;
         self.record_import(&summary, false);
+        self.invalidate_station_index();
         self.set_progress(format!(
             "已导入数据包：服务日 {}，数据版本 {}",
             summary.manifest.service_date, summary.manifest.data_version
@@ -180,6 +267,7 @@ impl TrainFfi {
             ))
             .map_err(FfiError::new)?;
         self.record_import(&summary, false);
+        self.invalidate_station_index();
         self.set_progress(format!(
             "已导入数据包：服务日 {}，数据版本 {}",
             summary.manifest.service_date, summary.manifest.data_version
@@ -279,6 +367,25 @@ impl TrainFfi {
 }
 
 impl TrainFfi {
+    fn invalidate_station_index(&self) {
+        if let Ok(mut cache) = self.station_index.lock() {
+            *cache = None;
+        }
+    }
+
+    fn station_index(&self) -> Result<Arc<StationSuggestionIndex>, FfiError> {
+        if let Ok(cache) = self.station_index.lock()
+            && let Some(index) = cache.as_ref()
+        {
+            return Ok(index.clone());
+        }
+        let index = Arc::new(load_station_index(&self.data_dir, &self.cache_root())?);
+        if let Ok(mut cache) = self.station_index.lock() {
+            *cache = Some(index.clone());
+        }
+        Ok(index)
+    }
+
     fn cache_root(&self) -> PathBuf {
         self.data_dir
             .parent()
@@ -351,6 +458,7 @@ impl TrainFfi {
                     self.set_progress(format!("更新失败：{}", report.outcome.message));
                     return Err(FfiError::new(report.outcome.message));
                 }
+                self.invalidate_station_index();
                 self.record_checked(&report.outcome.service_date, &report.outcome.version);
                 self.set_progress(format!(
                     "更新完成：服务日 {}，数据版本 {}",
@@ -375,6 +483,7 @@ impl TrainFfi {
                     ))
                     .map_err(FfiError::new)?;
                 self.record_import(&summary, true);
+                self.invalidate_station_index();
                 self.set_progress(format!(
                     "更新完成：服务日 {}，数据版本 {}",
                     summary.manifest.service_date, summary.manifest.data_version
@@ -444,6 +553,39 @@ fn data_status(data_dir: &Path) -> Result<String, FfiError> {
         "lastCheckedAt": install.last_checked_at,
     })
     .to_string())
+}
+
+fn load_station_index(
+    data_dir: &Path,
+    cache_dir: &Path,
+) -> Result<StationSuggestionIndex, FfiError> {
+    if !data_dir_usable(data_dir) {
+        return Err(FfiError::new("数据尚未就绪，请先导入数据包"));
+    }
+    let data = load_data(data_dir).map_err(failure)?;
+    let stations: Vec<String> = data
+        .timetable
+        .stations
+        .iter()
+        .map(|station| station.name.clone())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let known: HashSet<String> = stations.iter().cloned().collect();
+    let cities = filter_city_index(load_city_index(cache_dir), &known);
+    Ok(StationSuggestionIndex { stations, cities })
+}
+
+fn match_rank(name: &str, query: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    if name == query {
+        Some(0)
+    } else if name.starts_with(query) {
+        Some(1)
+    } else if name.contains(query) {
+        Some(2)
+    } else {
+        None
+    }
 }
 
 const INSTALL_STATUS_FILE: &str = "install-status.json";
