@@ -16,7 +16,7 @@ use super::jsonl::{
 };
 use super::load::load_bundle;
 use super::{
-    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, CANDIDATE_TABLES,
+    BUNDLE_SCHEMA_VERSION, BundleFile, BundleKind, BundleManifest, BundleTable, CANDIDATE_TABLES,
     DATED_SNAPSHOT_FILE, MANIFEST_FILE, STATION_IDENTITY_FILE, TRAIN_IDENTITY_FILE,
     TRAIN_OVERRIDE_FILE, TRAIN_SCHEDULE_FILE, TRAIN_STOP_FILE, bundle_id, sha256_hex,
 };
@@ -241,10 +241,10 @@ async fn export_candidate(db_path: &Path, options: ExportOptions) -> Result<Expo
     })
 }
 
-async fn write_bundle(
+pub(super) async fn write_bundle(
     dir: &Path,
     manifest: &BundleManifest,
-    files: &[(&str, &str, Vec<u8>, usize)],
+    files: &[BundleFile],
 ) -> Result<()> {
     for (_, file, bytes, _) in files {
         let path = dir.join(file);
@@ -442,7 +442,7 @@ fn candidate_station_rows(
             !row.station_name.trim().is_empty()
                 && is_telecode(&row.telecode)
                 && row.updated_at > 0
-                && station_source_allowed(&row.source)
+                && high_confidence_source(&row.source)
                 && row.source_priority >= 20
                 && base
                     .get(row.station_name.as_str())
@@ -505,12 +505,9 @@ fn candidate_override_rows(
         .collect()
 }
 
+/// 当前没有记录“路路通已交叉核验”的字段，因此候选只接受人工与 12306。
 fn high_confidence_source(source: &str) -> bool {
     source == "manual" || source.starts_with("12306")
-}
-
-fn station_source_allowed(source: &str) -> bool {
-    high_confidence_source(source) || source == "lulutong"
 }
 
 fn station_codes(
@@ -561,7 +558,7 @@ fn validate_rows(
     Ok(())
 }
 
-fn temp_dir(out: &Path) -> PathBuf {
+pub(super) fn temp_dir(out: &Path) -> PathBuf {
     let name = out
         .file_name()
         .map(|value| value.to_string_lossy().into_owned())
@@ -573,7 +570,7 @@ fn temp_dir(out: &Path) -> PathBuf {
     ))
 }
 
-async fn replace_output_dir(temp: &Path, out: &Path, force: bool) -> Result<()> {
+pub(super) async fn replace_output_dir(temp: &Path, out: &Path, force: bool) -> Result<()> {
     if tokio::fs::try_exists(out).await? {
         let metadata = tokio::fs::metadata(out).await?;
         if !metadata.is_dir() {

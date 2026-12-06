@@ -6,10 +6,13 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use train_core::is_iso_date;
 use train_host::snapshots::{
-    BundleKind, ExportOptions, export_bundle, import_bundle, resolve_snapshot_db,
+    BundleKind, DiffSummary, ExportOptions, MergeOptions, MergeSummary, diff_bundle, export_bundle,
+    import_bundle, merge_bundle, resolve_snapshot_db,
 };
 
-use crate::args::{DataArgs, DataCommand, DataExportArgs, DataImportArgs, DataProfile};
+use crate::args::{
+    DataArgs, DataCommand, DataDiffArgs, DataExportArgs, DataImportArgs, DataMergeArgs, DataProfile,
+};
 use crate::output::print_json;
 use crate::runtime::block_on;
 
@@ -45,10 +48,24 @@ struct ImportJson {
     tables: Vec<TableJson>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeJson {
+    out: String,
+    bundle_id: String,
+    service_date: String,
+    data_version: String,
+    accepted_conflicts: usize,
+    changed: bool,
+    tables: Vec<TableJson>,
+}
+
 pub(crate) fn run_data(args: DataArgs) -> Result<ExitCode> {
     match args.command {
         DataCommand::Export(args) => run_export(args),
         DataCommand::Import(args) => run_import(args),
+        DataCommand::Diff(args) => run_diff(args),
+        DataCommand::Merge(args) => run_merge(args),
     }
 }
 
@@ -145,6 +162,99 @@ fn run_import(args: DataImportArgs) -> Result<ExitCode> {
         println!("station_departure：{} 行", summary.station_departure_rows);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_diff(args: DataDiffArgs) -> Result<ExitCode> {
+    let summary = block_on(diff_bundle(&args.seed, &args.candidate))?;
+    if args.json {
+        print_json(&summary)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    print_diff(&summary, args.limit);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_merge(args: DataMergeArgs) -> Result<ExitCode> {
+    let summary = block_on(merge_bundle(
+        &args.seed,
+        &args.candidate,
+        MergeOptions {
+            out: args.out,
+            force: args.force,
+            accept_conflicts: args.accept_conflict,
+        },
+    ))?;
+    if args.json {
+        print_json(&MergeJson {
+            out: summary.out.display().to_string(),
+            bundle_id: summary.manifest.bundle_id.clone(),
+            service_date: summary.manifest.service_date.clone(),
+            data_version: summary.manifest.data_version.clone(),
+            accepted_conflicts: summary.accepted_conflicts,
+            changed: summary.changed,
+            tables: table_json(&summary),
+        })?;
+    } else {
+        println!("已生成新种子：{}", summary.out.display());
+        println!("服务日：{}", summary.manifest.service_date);
+        println!("数据版本：{}", summary.manifest.data_version);
+        println!("bundleId：{}", summary.manifest.bundle_id);
+        println!("是否变更：{}", if summary.changed { "是" } else { "否" });
+        if summary.accepted_conflicts > 0 {
+            println!("已确认冲突：{}", summary.accepted_conflicts);
+        }
+        for table in &summary.manifest.tables {
+            println!("{}：{} 行 · {} 字节", table.name, table.rows, table.size);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_diff(summary: &DiffSummary, limit: usize) {
+    println!("种子 bundleId：{}", summary.seed_bundle_id);
+    println!("候选 bundleId：{}", summary.candidate_bundle_id);
+    if !summary.base_matches {
+        println!("基线：不匹配（候选已过期，不能直接合并）");
+    }
+    let counts = summary.counts;
+    println!(
+        "add {} · update {} · same {} · conflict {} · stale {} · invalid {} · ignored {}",
+        counts.add,
+        counts.update,
+        counts.same,
+        counts.conflict,
+        counts.stale,
+        counts.invalid,
+        counts.ignored
+    );
+    for entry in summary.entries.iter().take(limit) {
+        println!(
+            "{:<9} {}:{} — {}",
+            entry.status.as_str(),
+            entry.table.as_str(),
+            entry.key,
+            entry.reason
+        );
+    }
+    if summary.entries.len() > limit {
+        println!(
+            "… 还有 {} 条，用 --json 查看全部",
+            summary.entries.len() - limit
+        );
+    }
+}
+
+fn table_json(summary: &MergeSummary) -> Vec<TableJson> {
+    summary
+        .manifest
+        .tables
+        .iter()
+        .map(|table| TableJson {
+            name: table.name.clone(),
+            rows: table.rows,
+            size: table.size,
+        })
+        .collect()
 }
 
 fn profile_kind(profile: DataProfile) -> BundleKind {

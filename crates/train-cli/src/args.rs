@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use train_core::is_iso_date;
 use train_core::search::PRODUCT_ALLOWED_TYPES;
+use train_host::snapshots::ConflictSelector;
 
 #[path = "args_query.rs"]
 mod query;
@@ -284,6 +285,10 @@ pub(crate) enum DataCommand {
     Export(DataExportArgs),
     /// 把完整种子包导入空状态库
     Import(DataImportArgs),
+    /// 只读比较候选批次与当前种子
+    Diff(DataDiffArgs),
+    /// 人工确认后把候选合并成新种子
+    Merge(DataMergeArgs),
 }
 
 impl DataCommand {
@@ -291,6 +296,8 @@ impl DataCommand {
         match self {
             Self::Export(args) => args.json,
             Self::Import(args) => args.json,
+            Self::Diff(args) => args.json,
+            Self::Merge(args) => args.json,
         }
     }
 }
@@ -311,7 +318,7 @@ pub(crate) struct DataExportArgs {
     #[arg(long)]
     pub(crate) date: String,
     /// 候选批次对照的种子目录（含 manifest.json）
-    #[arg(long)]
+    #[arg(long, required_if_eq("profile", "candidate"))]
     pub(crate) base: Option<PathBuf>,
     /// 输出目录
     #[arg(long, default_value = "artifacts/state")]
@@ -341,6 +348,44 @@ pub(crate) struct DataImportArgs {
     /// 目标快照数据库；默认按数据目录解析
     #[arg(long)]
     pub(crate) db: Option<PathBuf>,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DataDiffArgs {
+    /// 当前完整种子目录
+    #[arg(long)]
+    pub(crate) seed: PathBuf,
+    /// 候选批次目录
+    #[arg(long)]
+    pub(crate) candidate: PathBuf,
+    /// 非 JSON 输出最多显示多少条明细
+    #[arg(long, default_value_t = 50)]
+    pub(crate) limit: usize,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DataMergeArgs {
+    /// 当前完整种子目录
+    #[arg(long)]
+    pub(crate) seed: PathBuf,
+    /// 候选批次目录
+    #[arg(long)]
+    pub(crate) candidate: PathBuf,
+    /// 新种子输出目录
+    #[arg(long)]
+    pub(crate) out: PathBuf,
+    /// 覆盖非空输出目录
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// 逐条确认冲突，格式 <表>:<主键>
+    #[arg(long = "accept-conflict")]
+    pub(crate) accept_conflict: Vec<ConflictSelector>,
     /// 输出 JSON
     #[arg(long)]
     pub(crate) json: bool,

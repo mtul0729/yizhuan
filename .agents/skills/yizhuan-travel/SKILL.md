@@ -62,6 +62,7 @@ yizhuan snapshots list --json
 | 核验某站某日开行状态 | `snapshots status --date ... --station ...` |
 | 更新时刻表 | `update`（默认 dry-run） |
 | 导出 / 导入完整状态种子 | `data export`、`data import` |
+| 审核 / 合并候选数据（维护者） | `data diff`、`data merge` |
 | 校验数据、查来源 | `data-check`、`provenance` |
 
 `search` 本身也接受 `--mode multi` 和 `--mode split`，搜索算法与独立命令等价；独立
@@ -284,6 +285,9 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 - `yizhuan data export --profile seed --date YYYY-MM-DD --out artifacts/state --force`：
   仅维护者使用；从本机 state 导出某个基线日，输出目录已被 Git 忽略。会覆盖非空
   输出目录，执行前先确认。
+- `yizhuan data export --profile candidate ... --base <种子目录>`、`data diff`、
+  `data merge`：仅维护者使用；候选批次只含高置信增量，diff 不信任导出器过滤，
+  合并前必须逐条确认冲突。普通用户不需要这些命令。
 - 维护者打包发布：`bash scripts/package-state.sh YYYY-MM-DD`，生成
   `artifacts/yizhuan-state-YYYY-MM-DD.tar.gz` 和同名 `.sha256`。
 - 种子包含站点身份、基线快照元数据、结构化车次 / 停站和车次身份，不含

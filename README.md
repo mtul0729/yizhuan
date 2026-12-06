@@ -145,7 +145,8 @@ Windows PowerShell 5.1。
 - `data/base/`：冻结的演示 / 测试种子。完整状态种子体积较大，不随 Git 仓库
   分发，而是作为 GitHub Release asset 单独打包；下载解压后用
   `yizhuan data import --from <解压目录>/state` 导入本机
-  `<数据目录>/snapshots.db`。
+  `<数据目录>/snapshots.db`。普通实例导出的候选批次只用于维护者人工 diff /
+  合并，不自动回流。
 
 核心数据加载顺序：站名 → 经纬度 → 时刻表 → 补站 → 双编号分组 →
 同城关系。浏览器首屏只下载页面壳和基础数据，搜索与快照读取都在服务端完成。

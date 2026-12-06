@@ -310,7 +310,8 @@ state/
 
 - `bundleSchemaVersion`：种子包布局版本（当前 1），与数据库 schema 分开演进。
 - `stateSchemaVersion`：对应的 `snapshots.db` schema（当前 12）。
-- `kind`：`seed` 是维护者审核后的完整基线；`candidate` 留给后续增量批次。
+- `kind`：`seed` 是维护者审核后的完整基线；`candidate` 是普通实例导出的
+  高置信增量批次，必须带 `baseBundleId`。
 - `bundleId`：`sha256:` 前缀，覆盖布局版本、schema 版本和按表名排序后的
   `name + sha256`，不覆盖 `generatedAt`。
 - `baseBundleId`：候选批次指向基线；完整种子为空。
@@ -369,6 +370,46 @@ yizhuan data import --from /tmp/yizhuan-state/state --db /tmp/yizhuan/snapshots.
 的仓库不再自带状态种子；首次使用先下载发布包。`data import` 是可重复的本地
 初始化步骤，不是每次查询都要跑。导入后的库可以直接用于 `search --date`、
 `snapshots list` 和按站查询，不需要先联网。
+
+### 候选批次与人工合并
+
+普通运行实例只导出可复核的增量，不导出整日快照、逐车状态、查询历史、Cookie
+或账号信息。候选批次固定包含 3 张表：
+
+```text
+candidate/
+├── manifest.json
+├── station_identity.jsonl
+├── train_identity.jsonl
+└── train_override.jsonl
+```
+
+候选批次的 `baseBundleId` 必须指向导出时使用的完整种子。导出器会过滤掉与
+种子完全相同的行，但 diff 仍以种子为准重新校验来源、优先级、主键和正文，
+不信任导出器的过滤结论。维护者流程：
+
+```bash
+# 从本机状态库导出候选批次
+yizhuan data export --profile candidate --date 2026-12-06 \
+  --base artifacts/state --out artifacts/candidate
+
+# 只读审核；--json 输出完整明细
+yizhuan data diff --seed artifacts/state --candidate artifacts/candidate
+
+# 逐条确认 conflict 后合并成新的完整种子
+yizhuan data merge --seed artifacts/state --candidate artifacts/candidate \
+  --out artifacts/state-next \
+  --accept-conflict station_identity:乙站
+```
+
+`data diff` 输出 `add`、`update`、`same`、`conflict`、`stale`、`invalid`、
+`ignored`。`ignored` 只表示种子有、候选没有，不是删除；要删除数据必须在完整
+种子中显式处理。`stale`、`invalid` 和未确认的 `conflict` 会阻止合并。
+
+`data merge` 只生成新的完整种子目录，不修改原种子或本机状态库。合并会把
+`train_override.text` 展开为 `train_schedule` / `train_stop` 表行，并重新
+物化 `dated_snapshot.text`；新种子仍可用 `data import` 导入空库，或重新打包
+为 Release asset。
 
 ## 数据来源与可信度层级
 

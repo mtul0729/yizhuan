@@ -28,8 +28,9 @@ pub use read::{
 pub use schema::{SNAPSHOTS_SCHEMA_VERSION, open_snapshots_db, open_snapshots_db_read_only};
 pub use source::SqliteSnapshotSource;
 pub use state_bundle::{
-    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, ExportOptions, ExportSummary,
-    ImportSummary, export_bundle, import_bundle,
+    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, ConflictSelector, DiffCounts,
+    DiffEntry, DiffStatus, DiffSummary, DiffTable, ExportOptions, ExportSummary, ImportSummary,
+    MergeOptions, MergeSummary, diff_bundle, export_bundle, import_bundle, merge_bundle,
 };
 
 #[cfg(test)]

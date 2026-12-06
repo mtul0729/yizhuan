@@ -3,18 +3,26 @@
 //! 规范模型是 `snapshots.db` 的 schema；这里只做可移植投影。导出与导入默认
 //! 离线，不读取查询历史、Cookie 或账号凭证。
 
+mod diff;
 mod export;
 mod import;
 mod jsonl;
 mod load;
 mod manifest;
+mod merge;
 
+pub use diff::{
+    ConflictSelector, DiffCounts, DiffEntry, DiffStatus, DiffSummary, DiffTable, diff_bundle,
+};
 pub use export::{ExportOptions, ExportSummary, export_bundle};
 pub use import::{ImportSummary, import_bundle};
 pub use manifest::{BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable};
+pub use merge::{MergeOptions, MergeSummary, merge_bundle};
 
 use anyhow::{Result, bail};
 use sha2::{Digest, Sha256};
+
+pub(super) type BundleFile = (&'static str, &'static str, Vec<u8>, usize);
 
 use super::SNAPSHOTS_SCHEMA_VERSION;
 

@@ -77,7 +77,7 @@ pub async fn import_bundle(bundle_dir: &Path, db_path: &Path) -> Result<ImportSu
     })
 }
 
-fn validate_tables(
+pub(super) fn validate_tables(
     tables: &BundleTables,
     manifest: &BundleManifest,
 ) -> Result<Vec<SnapshotSchedule>> {

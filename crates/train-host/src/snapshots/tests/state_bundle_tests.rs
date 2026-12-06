@@ -5,8 +5,9 @@ use train_core::{SearchOptions, SnapshotSource, direct_search, resolve_station};
 
 use super::super::state_bundle::{bundle_id, sha256_hex};
 use super::super::{
-    BundleKind, BundleManifest, ExportOptions, SqliteSnapshotSource, WindowQuery, export_bundle,
-    import_bundle, open_snapshots_db, read_window,
+    BundleKind, BundleManifest, ConflictSelector, DiffStatus, DiffTable, ExportOptions,
+    MergeOptions, SqliteSnapshotSource, WindowQuery, diff_bundle, export_bundle, import_bundle,
+    merge_bundle, open_snapshots_db, read_window,
 };
 
 const DATE: &str = "2026-12-05";
@@ -367,12 +368,12 @@ async fn exports_only_high_confidence_candidate_rows() {
     );
 
     let stations = jsonl_values(&candidate_dir.join("station_identity.jsonl"));
-    assert_eq!(stations.len(), 3);
+    assert_eq!(stations.len(), 2);
     assert!(stations.iter().any(|row| row["station_name"] == "乙站"));
     assert!(stations.iter().any(|row| row["station_name"] == "丙站"));
-    assert!(stations.iter().any(|row| row["station_name"] == "戊站"));
     assert!(!stations.iter().any(|row| row["station_name"] == "甲站"));
     assert!(!stations.iter().any(|row| row["station_name"] == "丁站"));
+    assert!(!stations.iter().any(|row| row["station_name"] == "戊站"));
     assert!(!stations.iter().any(|row| row["station_name"] == "己站"));
 
     let identities = jsonl_values(&candidate_dir.join("train_identity.jsonl"));
@@ -385,6 +386,266 @@ async fn exports_only_high_confidence_candidate_rows() {
     let overrides = jsonl_values(&candidate_dir.join("train_override.jsonl"));
     assert_eq!(overrides.len(), 1);
     assert_eq!(overrides[0]["train_code"], "G1");
+}
+
+#[tokio::test]
+async fn diffs_and_merges_candidate_into_new_seed() {
+    let fixture = Fixture::new("merge");
+    fixture.export().await;
+    let seed_manifest = fixture.manifest();
+    let conn = Connection::open(&fixture.source_db).unwrap();
+    conn.execute_batch(&format!(
+        "UPDATE station_identity
+           SET telecode = 'YIZ', source = '12306', updated_at = 1000, source_priority = 100
+         WHERE station_name = '乙站';
+         INSERT INTO station_identity
+           (station_name, telecode, source, updated_at, source_priority)
+         VALUES ('丙站', 'BIN', '12306', 1000, 100);
+         UPDATE train_identity
+           SET train_no = '24000000G11L', checked_at = 5000,
+               source = 'manual', source_priority = 400
+         WHERE train_code = 'G1';
+         INSERT INTO train_override
+           (service_date, train_code, train_no, text, source, source_priority,
+            checked_at, revision)
+         VALUES ('{DATE}', 'G1', '24000000G11L',
+                 'G1\n甲站\t08:10\t08:10\n乙站\t10:10\t10:10',
+                 '12306', 100, '2026-12-06T12:00:00+08:00', 1);"
+    ))
+    .unwrap();
+    drop(conn);
+
+    let candidate_dir = fixture.root.join("candidate");
+    export_bundle(
+        &fixture.source_db,
+        ExportOptions {
+            profile: BundleKind::Candidate,
+            service_date: DATE.to_string(),
+            out: candidate_dir.clone(),
+            force: false,
+            base: Some(fixture.bundle_dir.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    let diff = diff_bundle(&fixture.bundle_dir, &candidate_dir)
+        .await
+        .unwrap();
+    assert!(diff.base_matches);
+    assert_eq!(diff.counts.invalid, 0);
+    assert_eq!(diff.counts.stale, 0);
+    assert_eq!(diff.counts.conflict, 0);
+    assert_eq!(
+        entry_status(&diff, DiffTable::StationIdentity, "乙站"),
+        Some(DiffStatus::Update)
+    );
+    assert_eq!(
+        entry_status(&diff, DiffTable::StationIdentity, "丙站"),
+        Some(DiffStatus::Add)
+    );
+    assert_eq!(
+        entry_status(&diff, DiffTable::TrainIdentity, &format!("{DATE}:G1")),
+        Some(DiffStatus::Update)
+    );
+    assert_eq!(
+        entry_status(&diff, DiffTable::TrainOverride, &format!("{DATE}:G1")),
+        Some(DiffStatus::Update)
+    );
+    assert!(diff.counts.ignored >= 1);
+
+    let merged_dir = fixture.root.join("merged");
+    let merged = merge_bundle(
+        &fixture.bundle_dir,
+        &candidate_dir,
+        MergeOptions {
+            out: merged_dir.clone(),
+            force: false,
+            accept_conflicts: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(merged.changed);
+    assert_eq!(merged.manifest.kind, BundleKind::Seed);
+    assert!(merged.manifest.base_bundle_id.is_none());
+    assert_ne!(merged.manifest.bundle_id, seed_manifest.bundle_id);
+    assert!(!merged_dir.join("train_override.jsonl").exists());
+
+    let target = fixture.root.join("merged-target").join("snapshots.db");
+    import_bundle(&merged_dir, &target).await.unwrap();
+    let conn = Connection::open(&target).unwrap();
+    let code: String = conn
+        .query_row(
+            "SELECT telecode FROM station_identity WHERE station_name = '乙站'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(code, "YIZ");
+    let added: String = conn
+        .query_row(
+            "SELECT telecode FROM station_identity WHERE station_name = '丙站'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(added, "BIN");
+    let identity: String = conn
+        .query_row(
+            "SELECT train_no FROM train_identity WHERE train_code = 'G1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(identity, "24000000G11L");
+    let schedule: String = conn
+        .query_row(
+            "SELECT train_no FROM train_schedule WHERE train_code = 'G1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(schedule, "24000000G11L");
+    let arrival: i64 = conn
+        .query_row(
+            "SELECT arrival_minutes FROM train_stop
+             WHERE train_code = 'G1' AND stop_sequence = 0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(arrival, 490);
+}
+
+#[tokio::test]
+async fn merge_requires_explicit_conflict_acceptance() {
+    let fixture = Fixture::new("merge-conflict");
+    let conn = Connection::open(&fixture.source_db).unwrap();
+    conn.execute(
+        "UPDATE station_identity
+         SET source = '12306', source_priority = 100, updated_at = 100
+         WHERE station_name = '乙站'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    fixture.export().await;
+
+    let conn = Connection::open(&fixture.source_db).unwrap();
+    conn.execute(
+        "UPDATE station_identity
+         SET telecode = 'YIZ', updated_at = 200
+         WHERE station_name = '乙站'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let candidate_dir = fixture.root.join("candidate");
+    export_bundle(
+        &fixture.source_db,
+        ExportOptions {
+            profile: BundleKind::Candidate,
+            service_date: DATE.to_string(),
+            out: candidate_dir.clone(),
+            force: false,
+            base: Some(fixture.bundle_dir.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    let diff = diff_bundle(&fixture.bundle_dir, &candidate_dir)
+        .await
+        .unwrap();
+    assert_eq!(diff.counts.conflict, 1);
+
+    let merged_dir = fixture.root.join("merged");
+    let error = merge_bundle(
+        &fixture.bundle_dir,
+        &candidate_dir,
+        MergeOptions {
+            out: merged_dir.clone(),
+            force: false,
+            accept_conflicts: Vec::new(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("未确认冲突"), "{error}");
+
+    let selector: ConflictSelector = "station_identity:乙站".parse().unwrap();
+    merge_bundle(
+        &fixture.bundle_dir,
+        &candidate_dir,
+        MergeOptions {
+            out: merged_dir.clone(),
+            force: false,
+            accept_conflicts: vec![selector],
+        },
+    )
+    .await
+    .unwrap();
+    let target = fixture.root.join("merged-target").join("snapshots.db");
+    import_bundle(&merged_dir, &target).await.unwrap();
+    let conn = Connection::open(&target).unwrap();
+    let code: String = conn
+        .query_row(
+            "SELECT telecode FROM station_identity WHERE station_name = '乙站'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(code, "YIZ");
+}
+
+#[tokio::test]
+async fn rejects_candidate_without_base_bundle_id() {
+    let fixture = Fixture::new("candidate-base");
+    fixture.export().await;
+    let conn = Connection::open(&fixture.source_db).unwrap();
+    conn.execute(
+        "UPDATE train_identity SET checked_at = 5000 WHERE train_code = 'G1'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let candidate_dir = fixture.root.join("candidate");
+    export_bundle(
+        &fixture.source_db,
+        ExportOptions {
+            profile: BundleKind::Candidate,
+            service_date: DATE.to_string(),
+            out: candidate_dir.clone(),
+            force: false,
+            base: Some(fixture.bundle_dir.clone()),
+        },
+    )
+    .await
+    .unwrap();
+
+    let path = candidate_dir.join("manifest.json");
+    let mut manifest: BundleManifest =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest.base_bundle_id = None;
+    let mut bytes = serde_json::to_vec_pretty(&manifest).unwrap();
+    bytes.push(b'\n');
+    std::fs::write(&path, bytes).unwrap();
+
+    let error = diff_bundle(&fixture.bundle_dir, &candidate_dir)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("baseBundleId"), "{error}");
+}
+
+fn entry_status(
+    summary: &super::super::DiffSummary,
+    table: DiffTable,
+    key: &str,
+) -> Option<DiffStatus> {
+    summary
+        .entries
+        .iter()
+        .find(|entry| entry.table == table && entry.key == key)
+        .map(|entry| entry.status)
 }
 
 fn jsonl_values(path: &Path) -> Vec<serde_json::Value> {
