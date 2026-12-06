@@ -7,6 +7,8 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import com.yizhuan.mobile.data.PackageDirectoryCopier
+import com.yizhuan.mobile.data.SearchOutcomeDto
+import com.yizhuan.mobile.data.SearchParseResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -446,39 +448,66 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 busyMessage = "正在查询…",
                 searchMessage = null,
                 resultText = "",
+                searchOutcome = null,
+                searchRawJson = "",
+                searchDiagnostic = null,
             )
         }
         executor.execute {
             try {
-                val body = JSONObject(
-                    ffi.search(
-                        SearchInput(
-                            from = from,
-                            to = to,
-                            optionsJson = """{"resultLimit":20,"minTransferMinutes":15}""",
-                            travelDate = state.date.trim(),
-                            mode = SearchMode.NORMAL,
-                            slack = 0,
-                            mobile = true,
-                        ),
+                val rawJson = ffi.search(
+                    SearchInput(
+                        from = from,
+                        to = to,
+                        optionsJson = """{"resultLimit":20,"minTransferMinutes":15}""",
+                        travelDate = state.date.trim(),
+                        mode = SearchMode.NORMAL,
+                        slack = 0,
+                        mobile = true,
                     ),
                 )
-                val text = body.optString("text").ifEmpty { "没有找到可行方案。" }
-                val notices = listOf(
-                    body.optString("networkNotice"),
-                    body.optString("staleNotice"),
-                ).filter { it.isNotBlank() }
-                val output = if (notices.isEmpty()) {
-                    text
-                } else {
-                    text + "\n\n" + notices.joinToString("\n")
-                }
-                mutableUiState.update {
-                    it.copy(
-                        resultText = output,
-                        busy = false,
-                        busyMessage = "",
-                    )
+                when (val parsed = SearchOutcomeDto.parse(rawJson)) {
+                    is SearchParseResult.Success -> {
+                        val outcome = parsed.outcome
+                        val text = outcome.text.ifEmpty { "没有找到可行方案。" }
+                        val notices = listOf(
+                            outcome.networkNotice,
+                            outcome.staleNotice,
+                        ).filter { it.isNotBlank() }
+                        val output = if (notices.isEmpty()) {
+                            text
+                        } else {
+                            text + "\n\n" + notices.joinToString("\n")
+                        }
+                        mutableUiState.update {
+                            it.copy(
+                                resultText = output,
+                                searchOutcome = outcome,
+                                searchRawJson = parsed.rawJson,
+                                searchDiagnostic = null,
+                                busy = false,
+                                busyMessage = "",
+                            )
+                        }
+                    }
+
+                    is SearchParseResult.Failure -> {
+                        val fallbackText = runCatching {
+                            JSONObject(rawJson).optString("text")
+                        }.getOrDefault("")
+                        mutableUiState.update {
+                            it.copy(
+                                resultText = fallbackText.ifBlank {
+                                    "查询结果解析失败，已保留原始响应供诊断。"
+                                },
+                                searchOutcome = null,
+                                searchRawJson = parsed.rawJson,
+                                searchDiagnostic = parsed.message,
+                                busy = false,
+                                busyMessage = "",
+                            )
+                        }
+                    }
                 }
             } catch (error: Exception) {
                 mutableUiState.update {

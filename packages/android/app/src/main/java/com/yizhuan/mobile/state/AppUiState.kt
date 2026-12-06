@@ -1,5 +1,7 @@
 package com.yizhuan.mobile.state
 
+import com.yizhuan.mobile.data.SearchOutcomeDto
+
 enum class AppScreen {
     Loading,
     Guide,
@@ -52,6 +54,9 @@ data class AppUiState(
     val to: String = "",
     val date: String = "",
     val resultText: String = "",
+    val searchOutcome: SearchOutcomeDto? = null,
+    val searchRawJson: String = "",
+    val searchDiagnostic: String? = null,
     val busy: Boolean = false,
     val busyMessage: String = "",
     val importMessage: ActionMessage? = null,
