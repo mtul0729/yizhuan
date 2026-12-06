@@ -57,7 +57,7 @@ class MainActivityTest {
     @Test
     fun guideConnectKeepsInputWhenAddressIsInvalid() {
         waitForGuide()
-        composeRule.onNodeWithTag("sourceUrl").performTextInput("not a url")
+        composeRule.onNodeWithTag("sourceInput").performTextInput("not a url")
         composeRule.onNodeWithTag("connect").performScrollTo().performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000) {

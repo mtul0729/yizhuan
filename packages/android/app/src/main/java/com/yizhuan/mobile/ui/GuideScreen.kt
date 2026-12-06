@@ -30,7 +30,7 @@ fun GuideScreen(
     state: AppUiState,
     onImportZip: () -> Unit,
     onImport: () -> Unit,
-    onSourceUrlChanged: (String) -> Unit,
+    onSourceInputChanged: (String) -> Unit,
     onPaste: () -> Unit,
     onConnect: () -> Unit,
 ) {
@@ -95,25 +95,26 @@ fun GuideScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "粘贴维护者给的 source.json 地址，一次完成校验、保存和首次导入。",
+                    text = "粘贴维护者给的 source.json 地址或完整文本，一次完成校验、保存和首次导入。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
-                    value = state.sourceUrl,
-                    onValueChange = onSourceUrlChanged,
+                    value = state.sourceInput,
+                    onValueChange = onSourceInputChanged,
                     enabled = !state.busy,
-                    minLines = 1,
-                    maxLines = 4,
-                    label = { Text("source.json 地址") },
+                    minLines = 3,
+                    maxLines = 8,
+                    label = { Text("source.json 地址或内容") },
+                    supportingText = { Text("支持 URL，或直接粘贴完整 JSON") },
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
+                        keyboardType = KeyboardType.Ascii,
                         imeAction = ImeAction.Done,
                     ),
                     keyboardActions = KeyboardActions(onDone = { onConnect() }),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("sourceUrl"),
+                        .testTag("sourceInput"),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),

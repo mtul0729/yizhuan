@@ -1,0 +1,19 @@
+package com.yizhuan.mobile.state
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SourceInputTest {
+    @Test
+    fun detectsJsonWithWhitespaceAndBom() {
+        assertTrue(isSourceJsonInput("""{"schema":2}"""))
+        assertTrue(isSourceJsonInput("  \n\uFEFF  {\"schema\":2}"))
+    }
+
+    @Test
+    fun treatsUrlsAndPlainTextAsNonJson() {
+        assertFalse(isSourceJsonInput("https://example.com/source.json"))
+        assertFalse(isSourceJsonInput("not a url"))
+    }
+}

@@ -112,7 +112,7 @@ Linux 默认状态目录是 `~/.local/state/yizhuan`；Windows 是
 
 | 路径 | 内容 |
 | --- | --- |
-| `数据源.json` | 用户自己的 `source.json` 地址；与 `data/` 同级，整包导入替换数据目录时不会丢 |
+| `数据源.json` | 用户自己的 `source.json` 地址、本地文件引用或内联内容；与 `data/` 同级，整包导入替换数据目录时不会丢 |
 | `data/` | 可写数据。首次部署时由 `yizhuan data import` 导入，之后只由更新接口和服务写入 |
 | `data/snapshots.db` | 按服务日存放的时刻表快照、按站按日索引、逐车状态、稳定身份与刷新账本 |
 | `snapshots/<时间戳>/` | 每次 `--apply` 前的数据快照，保留 10 份 |

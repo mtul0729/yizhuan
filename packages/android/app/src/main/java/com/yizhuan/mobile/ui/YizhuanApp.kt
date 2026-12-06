@@ -62,7 +62,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
             ?.coerceToText(context)
             ?.toString()
             .orEmpty()
-        viewModel.pasteSourceUrl(text)
+        viewModel.pasteSourceInput(text)
     }
 
     Scaffold(
@@ -89,7 +89,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     state = state,
                     onImportZip = pickZip,
                     onImport = { importLauncher.launch(null) },
-                    onSourceUrlChanged = viewModel::onSourceUrlChanged,
+                    onSourceInputChanged = viewModel::onSourceInputChanged,
                     onPaste = pasteSource,
                     onConnect = {
                         focusManager.clearFocus()
@@ -110,7 +110,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     state = state,
                     onImportZip = pickZip,
                     onImport = { importLauncher.launch(null) },
-                    onSourceUrlChanged = viewModel::onSourceUrlChanged,
+                    onSourceInputChanged = viewModel::onSourceInputChanged,
                     onPaste = pasteSource,
                     onConnect = {
                         focusManager.clearFocus()

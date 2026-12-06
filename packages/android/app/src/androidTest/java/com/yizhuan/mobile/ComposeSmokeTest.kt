@@ -48,7 +48,7 @@ class ComposeSmokeTest {
                     ),
                     onImportZip = {},
                     onImport = {},
-                    onSourceUrlChanged = {},
+                    onSourceInputChanged = {},
                     onPaste = {},
                     onConnect = {},
                     onClearSource = {},

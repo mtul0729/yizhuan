@@ -473,6 +473,32 @@ fn connect_data_source_rejects_invalid_url_and_keeps_saved_source() {
 }
 
 #[test]
+fn connect_data_source_text_saves_inline_json_without_network() {
+    let (data_dir, _temp) = seed_dir("connect-inline-source");
+    let text = "\u{feff}\n  {\n        \"schema\": 2,\n        \"origins\": { \"kyfw\": \"https://kyfw.example.com\" }\n    }";
+    let ffi = TrainFfi::new(data_dir);
+
+    let connected = parse(
+        &ffi.connect_data_source_text(text.to_string(), false)
+            .unwrap(),
+    );
+    assert_eq!(connected["connected"], true);
+    assert_eq!(connected["imported"], false);
+    assert_eq!(connected["configured"], true);
+    assert_eq!(connected["url"], Value::Null);
+    assert_eq!(connected["capabilities"]["onlineOrigins"][0], "kyfw");
+
+    let error = ffi
+        .connect_data_source_text(r#"{"schema":2}"#.to_string(), false)
+        .unwrap_err();
+    assert!(error.to_string().contains("至少需要"), "{error}");
+    assert_eq!(
+        parse(&ffi.data_source_status().unwrap())["configured"],
+        true
+    );
+}
+
+#[test]
 fn inspect_package_zip_reports_broken_archive() {
     let (dir, _tree) = seed_dir("zip-broken");
     let zip_path = Path::new(&dir).join("broken.zip");

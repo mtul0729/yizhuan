@@ -252,8 +252,8 @@ pub struct DataSourceCapabilities {
     pub online_origins: Vec<String>,
 }
 
-/// 本地设置文件；来源是远端地址或本地 `source.json`，`config` 是上次校验
-/// 成功后的缓存。
+/// 本地设置文件；来源是远端地址、本地 `source.json`，或用户直接粘贴的内联
+/// 配置。`config` 同时保存最近一次校验成功的完整内容。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataSourceFile {
@@ -284,7 +284,13 @@ impl DataSourceFile {
                     return Err("本地数据源路径必须是绝对路径".to_string());
                 }
             }
-            _ => return Err("数据源设置必须且只能包含 url 或 path".to_string()),
+            (None, None) if self.config.is_some() => {}
+            _ => {
+                return Err(
+                    "数据源设置必须包含 url、path 或 config 之一，且 url 与 path 不能同时存在"
+                        .to_string(),
+                );
+            }
         }
         if let Some(config) = &mut self.config {
             config.normalize()?;
@@ -404,7 +410,10 @@ pub fn redact_url(url: &str) -> String {
 }
 
 pub fn parse_source_document(text: &str) -> Result<DataSourceConfig, String> {
-    let text = text.trim_start_matches('\u{feff}');
+    let text = text
+        .trim_start()
+        .trim_start_matches('\u{feff}')
+        .trim_start();
     let mut config: DataSourceConfig =
         serde_json::from_str(text).map_err(|error| format!("数据源 JSON 解析失败：{error}"))?;
     config.normalize()?;
@@ -514,6 +523,20 @@ pub async fn save_url_async(path: &Path, url: &str) -> Result<(), String> {
             url: Some(url.trim().to_string()),
             path: None,
             config: None,
+        },
+    )
+    .await
+}
+
+/// 保存用户直接粘贴的 `source.json` 内容；不再依赖远端地址或本地文件路径。
+pub async fn save_inline_async(path: &Path, config: &DataSourceConfig) -> Result<(), String> {
+    save_file(
+        path,
+        &DataSourceFile {
+            schema: DATA_SOURCE_SCHEMA,
+            url: None,
+            path: None,
+            config: Some(config.clone()),
         },
     )
     .await
@@ -968,6 +991,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[tokio::test]
+    async fn saves_and_resolves_inline_source() {
+        struct NoopBridge;
+
+        #[async_trait::async_trait]
+        impl AsyncUpdateBridge for NoopBridge {
+            async fn fetch_text(&self, _url: &str) -> Result<String, String> {
+                Err("内联来源不应联网".to_string())
+            }
+
+            async fn download(
+                &self,
+                _url: &str,
+                _target: &Path,
+            ) -> Result<crate::lulutong_update::DownloadReceipt, String> {
+                Err("内联来源不应联网".to_string())
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "yizhuan-inline-source-test-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_millisecond()
+        ));
+        let data_dir = root.join("data");
+        let settings = path_for_data_dir(&data_dir);
+        let config = parse_source_document(
+            r#"{"schema":2,"lulutong":{"versionUrl":"https://example.com/android.ver","dataUrls":[]}}"#,
+        )
+        .unwrap();
+        save_inline_async(&settings, &config).await.unwrap();
+
+        let file = load_file(&settings).await.unwrap().unwrap();
+        assert_eq!(file.url, None);
+        assert_eq!(file.path, None);
+        assert!(file.config.is_some());
+
+        let loaded = resolve_async(&NoopBridge, &data_dir).await.unwrap();
+        assert_eq!(
+            loaded.config.lulutong.unwrap().version_url,
+            "https://example.com/android.ver"
+        );
+        let status = status(&data_dir).await.unwrap();
+        assert_eq!(status.origin, "file");
+        assert_eq!(status.url, None);
+        assert!(status.capabilities.incremental_update);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn loads_cached_origins_without_network() {
         let root = std::env::temp_dir().join(format!(
@@ -1054,7 +1126,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_settings_with_both_or_no_source() {
+    async fn rejects_ambiguous_or_empty_source_settings() {
         let root = std::env::temp_dir().join(format!(
             "yizhuan-source-shape-test-{}-{}",
             std::process::id(),
@@ -1069,11 +1141,11 @@ mod tests {
         .await
         .unwrap();
         let error = load_file(&path).await.unwrap_err();
-        assert!(error.contains("只能包含"));
+        assert!(error.contains("不能同时存在"));
 
         tokio::fs::write(&path, r#"{"schema":2}"#).await.unwrap();
         let error = load_file(&path).await.unwrap_err();
-        assert!(error.contains("只能包含"));
+        assert!(error.contains("必须包含"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

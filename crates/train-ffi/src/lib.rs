@@ -120,7 +120,11 @@ fn android_property(name: &str) -> Option<String> {
     if len <= 0 {
         return None;
     }
-    Some(unsafe { CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned())
+    Some(
+        unsafe { CStr::from_ptr(value.as_ptr()) }
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 #[cfg(target_os = "android")]
@@ -415,6 +419,17 @@ impl TrainFfi {
         data_source_status(&self.data_dir)
     }
 
+    /// 校验并保存用户直接粘贴的 `source.json` 内容，不访问网络。
+    pub fn set_data_source_text(&self, text: String) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let config = data_source::parse_source_document(text.trim()).map_err(FfiError::new)?;
+        let path = data_source::path_for_data_dir(&self.data_dir);
+        runtime
+            .block_on(data_source::save_inline_async(&path, &config))
+            .map_err(FfiError::new)?;
+        data_source_status(&self.data_dir)
+    }
+
     /// 一次完成地址校验、保存和首次导入。
     ///
     /// `import_now` 为 `true` 时校验成功后立即按已保存配置更新数据；失败不会回滚
@@ -432,30 +447,36 @@ impl TrainFfi {
             runtime
                 .block_on(data_source::save_config_async(&path, url, &config))
                 .map_err(|error| FfiError::new(format!("保存数据源失败：{error}")))?;
-            if !import_now {
-                self.set_progress("数据源地址已保存");
-                let status = data_source_status(&self.data_dir)?;
-                let mut output = match serde_json::from_str::<serde_json::Value>(&status) {
-                    Ok(serde_json::Value::Object(map)) => map,
-                    _ => serde_json::Map::new(),
-                };
-                output.insert("connected".to_string(), serde_json::Value::Bool(true));
-                output.insert("imported".to_string(), serde_json::Value::Bool(false));
-                return Ok(serde_json::Value::Object(output).to_string());
-            };
             let loaded = data_source::LoadedDataSource {
                 origin: data_source::SourceOrigin::File,
                 url: Some(url.to_string()),
                 config,
             };
-            let mut output = self
-                .update_with_loaded(&runtime, &loaded)
-                .map_err(|error| FfiError::new(format!("导入失败：{error}")))?;
-            if let serde_json::Value::Object(map) = &mut output {
-                map.insert("connected".to_string(), serde_json::Value::Bool(true));
-                map.insert("imported".to_string(), serde_json::Value::Bool(true));
-            }
-            Ok(output.to_string())
+            self.finish_connect(&runtime, loaded, import_now)
+        })
+    }
+
+    /// 一次完成粘贴内容校验、保存和首次导入，不读取远端 `source.json`。
+    pub fn connect_data_source_text(
+        &self,
+        text: String,
+        import_now: bool,
+    ) -> Result<String, FfiError> {
+        timed("connect-data-source-text", || {
+            let runtime = runtime()?;
+            self.set_progress("正在校验数据源内容 ...");
+            let config = data_source::parse_source_document(text.trim()).map_err(FfiError::new)?;
+            let path = data_source::path_for_data_dir(&self.data_dir);
+            self.set_progress("正在保存数据源 ...");
+            runtime
+                .block_on(data_source::save_inline_async(&path, &config))
+                .map_err(|error| FfiError::new(format!("保存数据源失败：{error}")))?;
+            let loaded = data_source::LoadedDataSource {
+                origin: data_source::SourceOrigin::File,
+                url: None,
+                config,
+            };
+            self.finish_connect(&runtime, loaded, import_now)
         })
     }
 
@@ -486,6 +507,33 @@ impl TrainFfi {
 }
 
 impl TrainFfi {
+    fn finish_connect(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        loaded: data_source::LoadedDataSource,
+        import_now: bool,
+    ) -> Result<String, FfiError> {
+        if !import_now {
+            self.set_progress("数据源已保存");
+            let status = data_source_status(&self.data_dir)?;
+            let mut output = match serde_json::from_str::<serde_json::Value>(&status) {
+                Ok(serde_json::Value::Object(map)) => map,
+                _ => serde_json::Map::new(),
+            };
+            output.insert("connected".to_string(), serde_json::Value::Bool(true));
+            output.insert("imported".to_string(), serde_json::Value::Bool(false));
+            return Ok(serde_json::Value::Object(output).to_string());
+        }
+        let mut output = self
+            .update_with_loaded(runtime, &loaded)
+            .map_err(|error| FfiError::new(format!("导入失败：{error}")))?;
+        if let serde_json::Value::Object(map) = &mut output {
+            map.insert("connected".to_string(), serde_json::Value::Bool(true));
+            map.insert("imported".to_string(), serde_json::Value::Bool(true));
+        }
+        Ok(output.to_string())
+    }
+
     fn invalidate_station_index(&self) {
         if let Ok(mut cache) = self.station_index.lock() {
             *cache = None;

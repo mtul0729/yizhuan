@@ -29,7 +29,7 @@ fun SettingsScreen(
     state: AppUiState,
     onImportZip: () -> Unit,
     onImport: () -> Unit,
-    onSourceUrlChanged: (String) -> Unit,
+    onSourceInputChanged: (String) -> Unit,
     onPaste: () -> Unit,
     onConnect: () -> Unit,
     onClearSource: () -> Unit,
@@ -84,14 +84,15 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedTextField(
-            value = state.sourceUrl,
-            onValueChange = onSourceUrlChanged,
+            value = state.sourceInput,
+            onValueChange = onSourceInputChanged,
             enabled = !state.busy,
-            minLines = 1,
-            maxLines = 4,
-            label = { Text("source.json 地址") },
+            minLines = 3,
+            maxLines = 8,
+            label = { Text("source.json 地址或内容") },
+            supportingText = { Text("支持 URL，或直接粘贴完整 JSON") },
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
+                keyboardType = KeyboardType.Ascii,
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { onConnect() }),
@@ -167,7 +168,7 @@ private fun dataStatusText(state: AppUiState): String = buildString {
 private fun sourceStatusText(state: AppUiState): String {
     state.sourceStatus.error?.let { return it }
     if (!state.sourceStatus.configured) {
-        return "未配置数据源。可以直接导入数据包，或粘贴返回 source.json 的地址。"
+        return "未配置数据源。可以直接导入数据包，或粘贴 source.json 地址或内容。"
     }
     return buildString {
         append("已配置：").append(state.sourceStatus.summary)

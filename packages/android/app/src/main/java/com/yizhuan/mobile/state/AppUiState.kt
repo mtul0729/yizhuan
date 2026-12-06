@@ -65,7 +65,7 @@ data class AppUiState(
     val screen: AppScreen = AppScreen.Loading,
     val dataStatus: DataStatusUi = DataStatusUi(),
     val sourceStatus: SourceStatusUi = SourceStatusUi(),
-    val sourceUrl: String = "",
+    val sourceInput: String = "",
     val originCandidates: List<String> = emptyList(),
     val destinationCandidates: List<String> = emptyList(),
     val date: String = "",

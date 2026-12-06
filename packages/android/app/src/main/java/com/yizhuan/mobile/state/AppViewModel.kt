@@ -247,11 +247,11 @@ class AppViewModel(
         }
     }
 
-    fun onSourceUrlChanged(value: String) {
-        mutableUiState.update { it.copy(sourceUrl = value) }
+    fun onSourceInputChanged(value: String) {
+        mutableUiState.update { it.copy(sourceInput = value) }
     }
 
-    fun pasteSourceUrl(text: String) {
+    fun pasteSourceInput(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             mutableUiState.update {
@@ -264,11 +264,16 @@ class AppViewModel(
             }
             return
         }
+        val pasted = if (isSourceJsonInput(trimmed)) {
+            "已粘贴 source.json 内容，确认后点“连接并导入”。"
+        } else {
+            "已粘贴数据源地址，确认后点“连接并导入”。"
+        }
         mutableUiState.update {
             it.copy(
-                sourceUrl = trimmed,
+                sourceInput = trimmed,
                 sourceMessage = ActionMessage(
-                    "已粘贴地址，确认后点“保存地址”。",
+                    pasted,
                     StatusTone.Success,
                 ),
             )
@@ -474,12 +479,12 @@ class AppViewModel(
     fun connectDataSource() {
         val state = mutableUiState.value
         if (state.busy) return
-        val url = state.sourceUrl.trim()
-        if (url.isEmpty()) {
+        val input = state.sourceInput.trim()
+        if (input.isEmpty()) {
             mutableUiState.update {
                 it.copy(
                     sourceMessage = ActionMessage(
-                        "请先粘贴或填写数据源地址。",
+                        "请先粘贴 source.json 地址或内容。",
                         StatusTone.Error,
                     ),
                 )
@@ -489,20 +494,25 @@ class AppViewModel(
         mutableUiState.update {
             it.copy(
                 busy = true,
-                busyMessage = "正在校验地址并导入数据…",
+                busyMessage = "正在校验数据源并导入数据…",
                 sourceMessage = null,
             )
         }
         progressPoller.start()
         executor.execute {
             try {
-                val summary = JSONObject(ffi.connectDataSource(url, true))
+                val raw = if (isSourceJsonInput(input)) {
+                    ffi.connectDataSourceText(input, true)
+                } else {
+                    ffi.connectDataSource(input, true)
+                }
+                val summary = JSONObject(raw)
                 val dataStatus = readDataStatus(ffi)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = dataStatus,
                         sourceStatus = readSourceStatus(ffi),
-                        sourceUrl = "",
+                        sourceInput = "",
                         busy = false,
                         busyMessage = "",
                         screen = if (dataStatus.ready) AppScreen.Search else it.screen,
@@ -795,4 +805,9 @@ class AppViewModel(
         super.onCleared()
     }
 
+}
+
+internal fun isSourceJsonInput(value: String): Boolean {
+    val normalized = value.trimStart().removePrefix("\uFEFF").trimStart()
+    return normalized.startsWith("{")
 }
