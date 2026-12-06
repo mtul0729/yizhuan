@@ -48,6 +48,7 @@
 ```bash
 yizhuan data source set https://example.com/source.json
 yizhuan data source set --file /path/to/source.json
+yizhuan data source check --file /path/to/source.json
 yizhuan data source show
 yizhuan data source clear
 ```
@@ -57,6 +58,11 @@ yizhuan data source clear
 `数据源.json`，不在 `data/` 内；整包导入替换数据目录时不会丢失。
 `--file` 只在本机 CLI 可用，适合私有部署把来源固定在本地文件；每次更新都会
 重新读取该文件，页面只接受 URL。
+
+`data source check` 在保存前逐个探测版本地址和下载镜像：版本地址读取完整
+响应，数据地址只发 `Range: bytes=0-0` 获取状态和声明大小，不下载整包。输出
+包含每个地址的尝试顺序、类型、HTTP 状态、耗时和字节数；单个地址失败不会
+阻断其余探测，全部成功才返回零退出码。省略 `--file` 时检查已保存的数据源。
 
 数据源文件按能力分组：
 

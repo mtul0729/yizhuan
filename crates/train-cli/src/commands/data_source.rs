@@ -7,9 +7,11 @@ use serde::Serialize;
 use train_host::data::absolute_path;
 use train_host::data_source::{self, DataSourceCapabilities, DataSourceStatus};
 use train_host::lulutong_update::AsyncNetworkBridge;
+use train_host::source_check::{self, UrlProbe};
 
 use crate::args::{
-    DataSourceArgs, DataSourceClearArgs, DataSourceCommand, DataSourceSetArgs, DataSourceShowArgs,
+    DataSourceArgs, DataSourceCheckArgs, DataSourceClearArgs, DataSourceCommand, DataSourceSetArgs,
+    DataSourceShowArgs,
 };
 use crate::output::print_json;
 use crate::runtime::block_on;
@@ -32,10 +34,19 @@ struct ClearJson {
     origin: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceCheckJson {
+    ok: bool,
+    source: String,
+    probes: Vec<UrlProbe>,
+}
+
 pub(crate) fn run_data_source(args: DataSourceArgs) -> Result<ExitCode> {
     match args.command {
         DataSourceCommand::Set(args) => run_set(args),
         DataSourceCommand::Show(args) => run_show(args),
+        DataSourceCommand::Check(args) => run_check(args),
         DataSourceCommand::Clear(args) => run_clear(args),
     }
 }
@@ -72,6 +83,81 @@ fn run_show(args: DataSourceShowArgs) -> Result<ExitCode> {
     let status = block_on(data_source::status(&data_dir)).map_err(anyhow::Error::msg)?;
     print_status(&status, args.json)?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_check(args: DataSourceCheckArgs) -> Result<ExitCode> {
+    let data_dir = absolute_path(&args.data_dir);
+    let (config, source) = if let Some(file) = args.file {
+        let source_path = absolute_path(&file);
+        let config =
+            block_on(data_source::load_document_async(&source_path)).map_err(anyhow::Error::msg)?;
+        (config, source_path.display().to_string())
+    } else {
+        let loaded = block_on(data_source::resolve_async(&AsyncNetworkBridge, &data_dir))
+            .map_err(anyhow::Error::msg)?;
+        let source = data_source::path_for_data_dir(&data_dir)
+            .display()
+            .to_string();
+        (loaded.config, source)
+    };
+    let probes = block_on(source_check::check_config(&config));
+    let ok = !probes.is_empty() && probes.iter().all(UrlProbe::ok);
+    if args.json {
+        print_json(&SourceCheckJson { ok, source, probes })?;
+    } else {
+        println!("数据源检查：{source}");
+        for probe in &probes {
+            println!("{}", format_probe(probe));
+        }
+        let failed = probes.iter().filter(|probe| !probe.ok()).count();
+        println!(
+            "结果：{} 成功，{failed} 失败",
+            probes.len().saturating_sub(failed)
+        );
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn format_probe(probe: &UrlProbe) -> String {
+    let status = probe
+        .status
+        .map(|status| format!("HTTP {status}"))
+        .unwrap_or_else(|| "无响应".to_string());
+    let bytes = probe
+        .bytes
+        .map(format_bytes)
+        .unwrap_or_else(|| "-".to_string());
+    let error = probe
+        .error
+        .as_deref()
+        .map(|error| format!("  错误：{error}"))
+        .unwrap_or_default();
+    format!(
+        "{}. {:<7} {}  {status}  {} ms  {bytes}{error}",
+        probe.order,
+        probe.kind.as_str(),
+        probe.url,
+        probe.elapsed_ms
+    )
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 fn run_clear(args: DataSourceClearArgs) -> Result<ExitCode> {

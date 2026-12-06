@@ -21,7 +21,8 @@ mod search_args;
 
 pub(crate) use api_args::{ApiArgs, ApiCommand};
 pub(crate) use data_source_args::{
-    DataSourceArgs, DataSourceClearArgs, DataSourceCommand, DataSourceSetArgs, DataSourceShowArgs,
+    DataSourceArgs, DataSourceCheckArgs, DataSourceClearArgs, DataSourceCommand, DataSourceSetArgs,
+    DataSourceShowArgs,
 };
 pub(crate) use query::{InfoArgs, StationsArgs, StopsArgs};
 pub(crate) use search_args::{ProfileArg, SearchArgs, SeparatedList};

@@ -21,6 +21,7 @@ pub mod search_discovery;
 pub mod search_run;
 pub mod service_status;
 pub mod snapshots;
+pub mod source_check;
 pub mod station_board;
 pub mod temp_supplement_runner;
 pub mod train_identity;
