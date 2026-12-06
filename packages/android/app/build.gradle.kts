@@ -23,6 +23,19 @@ val configuredDataDir = dataDirProvider.orNull
 val includeRuntimeDb = providers.gradleProperty("includeRuntimeDb")
     .map { it.toBoolean() }
     .orElse(false)
+val appVersionName = providers.environmentVariable("YIZHUAN_VERSION_NAME")
+    .orElse("0.1.0")
+val appVersionCode = providers.environmentVariable("YIZHUAN_VERSION_CODE")
+    .orElse("1")
+    .map {
+        it.toIntOrNull()?.takeIf { code -> code > 0 }
+            ?: throw GradleException("YIZHUAN_VERSION_CODE 必须是正整数：$it")
+    }
+val targetAbi = providers.gradleProperty("androidAbi").orNull
+val releaseKeystore = providers.environmentVariable("YIZHUAN_ANDROID_KEYSTORE").orNull
+val releaseStorePassword = providers.environmentVariable("YIZHUAN_ANDROID_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("YIZHUAN_ANDROID_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("YIZHUAN_ANDROID_KEY_PASSWORD").orNull
 
 val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
     if (configuredDataDir != null) {
@@ -56,13 +69,35 @@ android {
         applicationId = "com.yizhuan.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode.get()
+        versionName = appVersionName.get()
+        targetAbi?.let { abi ->
+            ndk {
+                abiFilters += abi
+            }
+        }
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = releaseStorePassword
+                    ?: throw GradleException("设置 YIZHUAN_ANDROID_KEYSTORE 时还必须设置 YIZHUAN_ANDROID_STORE_PASSWORD")
+                keyAlias = releaseKeyAlias
+                    ?: throw GradleException("设置 YIZHUAN_ANDROID_KEYSTORE 时还必须设置 YIZHUAN_ANDROID_KEY_ALIAS")
+                keyPassword = releaseKeyPassword
+                    ?: throw GradleException("设置 YIZHUAN_ANDROID_KEYSTORE 时还必须设置 YIZHUAN_ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -79,6 +114,18 @@ android {
     sourceSets["main"].assets.srcDir(
         layout.buildDirectory.dir("generated/dataAssets").get().asFile,
     )
+
+    packaging {
+        jniLibs {
+            excludes += listOf(
+                "lib/armeabi/**",
+                "lib/armeabi-v7a/**",
+                "lib/mips/**",
+                "lib/mips64/**",
+                "lib/x86/**",
+            )
+        }
+    }
 }
 
 dependencies {

@@ -29,6 +29,27 @@ TARGET=aarch64-linux-android packages/android/scripts/build-ffi.sh
 `app/src/main/jniLibs/<abi>/`。`jniLibs/`、`build/` 和生成的 Kotlin 绑定都是
 构建产物，不提交。
 
+## Release 构建
+
+release 构建必须由外部提供签名密钥和单调递增的版本号，密钥不进入仓库：
+
+```bash
+export YIZHUAN_VERSION_NAME=0.1.0
+export YIZHUAN_VERSION_CODE=1
+export YIZHUAN_ANDROID_KEYSTORE=/path/to/release.jks
+export YIZHUAN_ANDROID_STORE_PASSWORD=...
+export YIZHUAN_ANDROID_KEY_ALIAS=...
+export YIZHUAN_ANDROID_KEY_PASSWORD=...
+packages/android/scripts/build-release.sh
+```
+
+脚本默认只构建 `arm64-v8a`，会清理旧的 `jniLibs/`，生成的 APK 位于
+`app/build/outputs/apk/release/app-release.apk`。构建后会检查 APK 不含
+`assets/` 或 `snapshots.db`，并在找到 `apksigner` 时验证签名。
+
+PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名失败时改用 JKS，
+或重新生成 PKCS12 时把两个密码设为相同。
+
 ## 数据
 
 公开构建不打包 `data/base`，也不生成或打包 `snapshots.db`。安装后点击
