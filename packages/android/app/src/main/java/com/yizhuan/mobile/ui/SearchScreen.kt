@@ -49,10 +49,13 @@ import com.yizhuan.mobile.state.AppUiState
 import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.state.MAX_CANDIDATE_NAMES
 import com.yizhuan.mobile.state.RecentQuery
+import com.yizhuan.mobile.state.SearchModeOption
+import com.yizhuan.mobile.state.SearchParameters
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.StationTarget
 import com.yizhuan.mobile.state.candidateLabel
 import com.yizhuan.mobile.state.candidateNote
+import com.yizhuan.mobile.state.minutesToClock
 import com.yizhuan.mobile.ui.search.SearchResults
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,6 +70,7 @@ fun SearchScreen(
     onRemoveCandidate: (StationTarget, String) -> Unit,
     onSwapStations: () -> Unit,
     onDateChanged: (String) -> Unit,
+    onOpenSearchOptions: () -> Unit,
     onRecentQueryClick: (RecentQuery) -> Unit,
     onSearch: () -> Unit,
     onRelaxTransfer: () -> Unit,
@@ -124,6 +128,11 @@ fun SearchScreen(
             onPick = { showDatePicker = true },
             onClear = { onDateChanged("") },
         )
+        SearchParametersCard(
+            parameters = state.searchParameters,
+            enabled = !state.busy,
+            onClick = onOpenSearchOptions,
+        )
         RecentQueries(
             queries = state.recentQueries,
             enabled = !state.busy,
@@ -149,7 +158,7 @@ fun SearchScreen(
                 queryTo = state.lastQueryTo.ifBlank { state.to },
                 originCandidates = state.lastQueryOriginCandidates,
                 destinationCandidates = state.lastQueryDestinationCandidates,
-                canRelaxTransfer = state.minTransferMinutes > 5,
+                canRelaxTransfer = state.searchParameters.minTransferMinutes > 5,
                 onEditDate = { showDatePicker = true },
                 onEditStations = { onOpenStationPicker(StationTarget.From) },
                 onRelaxTransfer = onRelaxTransfer,
@@ -369,6 +378,97 @@ private fun TravelDateField(
         }
     }
 }
+
+@Composable
+private fun SearchParametersCard(
+    parameters: SearchParameters,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { role = Role.Button }
+            .testTag("search-parameters-card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "搜索参数",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "调整",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+            Text(
+                text = searchParameterSummary(parameters),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = searchParameterDetails(parameters),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun searchParameterSummary(parameters: SearchParameters): String = buildString {
+    append(searchModeLabel(parameters.mode))
+    append(" · 最多 ").append(parameters.maxTransfers).append(" 次中转")
+    append(" · 最短 ").append(parameters.minTransferMinutes).append(" 分钟")
+    append(" · 前 ").append(parameters.resultLimit).append(" 条")
+}
+
+private fun searchParameterDetails(parameters: SearchParameters): String = buildString {
+    append("出发 ")
+    if (parameters.anyDepartureTime) {
+        append("不限")
+    } else {
+        append(minutesToClock(parameters.earliestDeparture))
+        append("–")
+        append(minutesToClock(parameters.latestDeparture))
+    }
+    append(" · 到达 ")
+    if (parameters.earliestArrival == 0 && parameters.latestArrival == 1439) {
+        append("不限")
+    } else {
+        append(minutesToClock(parameters.earliestArrival))
+        append("–")
+        append(minutesToClock(parameters.latestArrival))
+    }
+    if (parameters.arrivalSameDay) append(" · 当天到达")
+    if (parameters.arrivalNextDay) append(" · 次日到达")
+    if (parameters.includeSameCityAtOrigin) append(" · 出发含同城")
+    if (parameters.includeSameCityAtDestination) append(" · 到达含同城")
+    if (parameters.restrictTransfersToStations) append(" · 指定换乘站")
+    if (parameters.mustPassStations.isNotBlank()) append(" · 有必经站")
+    if (parameters.bannedTrainNumbers.isNotBlank()) append(" · 排除车次")
+    if (parameters.excludeNoHardSeat) append(" · 排除无硬座")
+    if (parameters.excludeAllSoftSleeper) append(" · 排除全软卧")
+    if (parameters.allowOvernightTransfer) append(" · 允许隔夜换乘")
+    if (parameters.allowedTypes != "GDCSTKZNVY") {
+        append(" · 车型 ")
+        append(parameters.allowedTypes.toCharArray().joinToString("/"))
+    }
+}
+
+private fun searchModeLabel(mode: SearchModeOption): String =
+    when (mode) {
+        SearchModeOption.Normal -> "普通"
+        SearchModeOption.Multi -> "多换乘"
+        SearchModeOption.Split -> "拆段"
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

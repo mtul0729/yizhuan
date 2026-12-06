@@ -125,10 +125,18 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     onRemoveCandidate = viewModel::removeCandidate,
                     onSwapStations = viewModel::swapStations,
                     onDateChanged = viewModel::onDateChanged,
+                    onOpenSearchOptions = viewModel::openSearchOptions,
                     onRecentQueryClick = viewModel::applyRecentQuery,
                     onSearch = viewModel::runSearch,
                     onRelaxTransfer = viewModel::relaxTransfer,
                     onQueryOnline = viewModel::queryOnline,
+                )
+                AppScreen.SearchOptions -> SearchOptionsScreen(
+                    parameters = state.searchParameters,
+                    enabled = !state.busy,
+                    onChange = viewModel::setSearchParameters,
+                    onReset = viewModel::resetSearchParameters,
+                    onDone = viewModel::leaveSettings,
                 )
                 AppScreen.Settings -> SettingsScreen(
                     state = state,
@@ -197,7 +205,9 @@ private fun AppHeader(
             )
             when (screen) {
                 AppScreen.Loading -> Unit
-                AppScreen.Settings -> TextButton(onClick = onLeaveSettings) {
+                AppScreen.Settings, AppScreen.SearchOptions -> TextButton(
+                    onClick = onLeaveSettings,
+                ) {
                     Text("返回")
                 }
                 else -> TextButton(onClick = onOpenSettings) {

@@ -20,7 +20,14 @@ class SearchFormSavedStateTest {
             originCandidates = listOf(stationCandidate("北京南"), beijing),
             destinationCandidates = listOf(stationCandidate("上海虹桥")),
             date = "2026-12-06",
-            minTransferMinutes = 30,
+            searchParameters = SearchParameters(
+                maxTransfers = 2,
+                minTransferMinutes = 30,
+                resultLimit = 80,
+                allowedTypes = "GD",
+                transferStations = "济南西、徐州东",
+                arrivalSameDay = true,
+            ),
         )
 
         SearchFormSavedState(handle).persist(form)
@@ -35,7 +42,12 @@ class SearchFormSavedStateTest {
             restored.destinationCandidates,
         )
         assertEquals("2026-12-06", restored.date)
-        assertEquals(30, restored.minTransferMinutes)
+        assertEquals(2, restored.searchParameters.maxTransfers)
+        assertEquals(30, restored.searchParameters.minTransferMinutes)
+        assertEquals(80, restored.searchParameters.resultLimit)
+        assertEquals("GD", restored.searchParameters.allowedTypes)
+        assertEquals("济南西、徐州东", restored.searchParameters.transferStations)
+        assertEquals(true, restored.searchParameters.arrivalSameDay)
         assertEquals(
             ArrayList(listOf("北京南", "北京")),
             handle.get<ArrayList<String>>("origin-candidates"),
@@ -85,7 +97,7 @@ class SearchFormSavedStateTest {
                 stationCandidate("天津"),
             ),
             destinationCandidates = listOf(stationCandidate("上海虹桥")),
-            minTransferMinutes = 0,
+            searchParameters = SearchParameters(minTransferMinutes = 0),
         )
 
         SearchFormSavedState(handle).persist(form)
@@ -95,6 +107,17 @@ class SearchFormSavedStateTest {
             listOf("北京南", "北京北", "北京", "天津"),
             restored.originCandidates.map { it.name },
         )
-        assertEquals(5, restored.minTransferMinutes)
+        assertEquals(0, restored.searchParameters.minTransferMinutes)
+    }
+
+    @Test
+    fun migratesLegacyMinimumTransfer() {
+        val handle = SavedStateHandle().apply {
+            this["min-transfer-minutes"] = 45
+        }
+
+        val restored = SearchFormSavedState(handle).restore()
+
+        assertEquals(45, restored.searchParameters.minTransferMinutes)
     }
 }

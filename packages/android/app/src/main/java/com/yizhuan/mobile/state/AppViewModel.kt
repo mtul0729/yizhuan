@@ -29,6 +29,12 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
+private fun SearchModeOption.toFfiMode(): SearchMode = when (this) {
+    SearchModeOption.Normal -> SearchMode.NORMAL
+    SearchModeOption.Multi -> SearchMode.MULTI
+    SearchModeOption.Split -> SearchMode.SPLIT
+}
+
 class AppViewModel(
     application: Application,
     private val savedStateHandle: SavedStateHandle,
@@ -61,7 +67,7 @@ class AppViewModel(
             originCandidates = initialForm.originCandidates,
             destinationCandidates = initialForm.destinationCandidates,
             date = initialForm.date,
-            minTransferMinutes = initialForm.minTransferMinutes,
+            searchParameters = initialForm.searchParameters,
             recentQueries = formStore.recentQueries(),
         ),
     )
@@ -430,12 +436,26 @@ class AppViewModel(
         mutableUiState.update { it.copy(screen = AppScreen.Settings) }
     }
 
+    fun openSearchOptions() {
+        mutableUiState.update { it.copy(screen = AppScreen.SearchOptions) }
+    }
+
     fun leaveSettings() {
         mutableUiState.update {
             it.copy(
                 screen = if (it.dataStatus.ready) AppScreen.Search else AppScreen.Guide,
             )
         }
+    }
+
+    fun setSearchParameters(parameters: SearchParameters) {
+        if (mutableUiState.value.busy) return
+        updateForm { it.copy(searchParameters = parameters) }
+    }
+
+    fun resetSearchParameters() {
+        if (mutableUiState.value.busy) return
+        updateForm { it.copy(searchParameters = SearchParameters()) }
     }
 
     fun importDirectory(treeUri: Uri) {
@@ -809,6 +829,15 @@ class AppViewModel(
             }
             return
         }
+        val parameterError = state.searchParameters.validationError()
+        if (parameterError != null) {
+            mutableUiState.update {
+                it.copy(
+                    searchMessage = ActionMessage(parameterError, StatusTone.Error),
+                )
+            }
+            return
+        }
         mutableUiState.update {
             it.copy(
                 busy = true,
@@ -830,9 +859,9 @@ class AppViewModel(
                     SearchInput(
                         from = from,
                         to = to,
-                        optionsJson = """{"resultLimit":20,"minTransferMinutes":${state.minTransferMinutes}}""",
+                        optionsJson = state.searchParameters.optionsJson(),
                         travelDate = travelDate,
-                        mode = SearchMode.NORMAL,
+                        mode = state.searchParameters.mode.toFfiMode(),
                         slack = 0,
                         mobile = true,
                         originCandidates = candidatesForRequest(originCandidates),
@@ -915,7 +944,13 @@ class AppViewModel(
     fun relaxTransfer() {
         if (mutableUiState.value.busy) return
         updateForm {
-            it.copy(minTransferMinutes = (it.minTransferMinutes - 5).coerceAtLeast(5))
+            it.copy(
+                searchParameters = it.searchParameters.copy(
+                    minTransferMinutes = (
+                        it.searchParameters.minTransferMinutes - 5
+                        ).coerceAtLeast(5),
+                ),
+            )
         }
         runSearch()
     }

@@ -48,6 +48,7 @@ class SearchScreenTest {
                     onRemoveCandidate = onRemove,
                     onSwapStations = onSwap,
                     onDateChanged = {},
+                    onOpenSearchOptions = {},
                     onRecentQueryClick = onRecent,
                     onSearch = {},
                     onRelaxTransfer = {},

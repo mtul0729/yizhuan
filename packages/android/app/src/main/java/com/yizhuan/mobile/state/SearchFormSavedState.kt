@@ -7,7 +7,7 @@ internal data class RestoredSearchForm(
     val originCandidates: List<StationCandidate> = emptyList(),
     val destinationCandidates: List<StationCandidate> = emptyList(),
     val date: String = "",
-    val minTransferMinutes: Int = 15,
+    val searchParameters: SearchParameters = SearchParameters(),
 )
 
 internal class SearchFormSavedState(private val handle: SavedStateHandle) {
@@ -21,9 +21,7 @@ internal class SearchFormSavedState(private val handle: SavedStateHandle) {
             KEY_DESTINATION_CANDIDATES,
         ),
         date = handle[KEY_TRAVEL_DATE] ?: "",
-        minTransferMinutes = (
-            handle.get<Int>(KEY_MIN_TRANSFER) ?: DEFAULT_MIN_TRANSFER
-            ).coerceIn(5, 240),
+        searchParameters = restoreSearchParameters(),
     )
 
     fun persist(state: AppUiState) {
@@ -36,7 +34,19 @@ internal class SearchFormSavedState(private val handle: SavedStateHandle) {
         handle[KEY_DESTINATION_CANDIDATES_V2] =
             encodeStationCandidates(state.destinationCandidates)
         handle[KEY_TRAVEL_DATE] = state.date
-        handle[KEY_MIN_TRANSFER] = state.minTransferMinutes
+        handle[KEY_SEARCH_PARAMETERS] = state.searchParameters.persistenceJson()
+        handle[KEY_MIN_TRANSFER] = state.searchParameters.minTransferMinutes
+    }
+
+    private fun restoreSearchParameters(): SearchParameters {
+        val raw = handle.get<String>(KEY_SEARCH_PARAMETERS)
+        if (!raw.isNullOrBlank()) {
+            return SearchParameters.fromPersistenceJson(raw)
+        }
+        val legacy = handle.get<Int>(KEY_MIN_TRANSFER) ?: return SearchParameters()
+        return SearchParameters(
+            minTransferMinutes = legacy.coerceIn(5, 240),
+        )
     }
 
     private fun restoreCandidates(
@@ -63,6 +73,6 @@ internal class SearchFormSavedState(private val handle: SavedStateHandle) {
         const val KEY_DESTINATION_CANDIDATES_V2 = "destination-candidates-v2"
         const val KEY_TRAVEL_DATE = "travel-date"
         const val KEY_MIN_TRANSFER = "min-transfer-minutes"
-        const val DEFAULT_MIN_TRANSFER = 15
+        const val KEY_SEARCH_PARAMETERS = "search-parameters-v1"
     }
 }

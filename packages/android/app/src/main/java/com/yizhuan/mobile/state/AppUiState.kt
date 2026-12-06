@@ -8,6 +8,7 @@ enum class AppScreen {
     Loading,
     Guide,
     Search,
+    SearchOptions,
     Settings,
 }
 
@@ -102,7 +103,7 @@ data class AppUiState(
     val originCandidates: List<StationCandidate> = emptyList(),
     val destinationCandidates: List<StationCandidate> = emptyList(),
     val date: String = "",
-    val minTransferMinutes: Int = 15,
+    val searchParameters: SearchParameters = SearchParameters(),
     val lastQueryFrom: String = "",
     val lastQueryTo: String = "",
     val lastQueryOriginCandidates: List<StationCandidate> = emptyList(),
