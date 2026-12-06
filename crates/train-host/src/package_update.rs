@@ -115,10 +115,27 @@ pub async fn import_package_zip(
     cache_root: &Path,
     data_dir: &Path,
 ) -> Result<PackageImportSummary, String> {
+    import_package_zip_with_log(zip_path, cache_root, data_dir, &|_line| {}).await
+}
+
+/// 导入本地 zip 数据包，并把解包与导入阶段交给调用方展示。
+pub async fn import_package_zip_with_log(
+    zip_path: &Path,
+    cache_root: &Path,
+    data_dir: &Path,
+    log: &(dyn Fn(&str) + Send + Sync),
+) -> Result<PackageImportSummary, String> {
+    log("正在解包并校验数据包 ...");
     let (extract_root, package_root) = extract_package(zip_path, cache_root).await?;
+    log("正在导入数据包 ...");
     let summary = import_package(&package_root, data_dir, ImportOptions { force: true }).await;
     let _ = tokio::fs::remove_dir_all(&extract_root).await;
-    summary.map_err(|error| format!("导入完整数据包失败：{error}"))
+    let summary = summary.map_err(|error| format!("导入完整数据包失败：{error}"))?;
+    log(&format!(
+        "已导入数据包：服务日 {}，数据版本 {}",
+        summary.manifest.service_date, summary.manifest.data_version
+    ));
+    Ok(summary)
 }
 
 /// 只读取 zip 内的清单，供导入前确认服务日与版本；不写入数据目录。
@@ -376,13 +393,21 @@ mod tests {
         let root = test_root("zip-import");
         let zip_path = build_package_zip(&root).await;
         let data_dir = root.join("target");
+        let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = logs.clone();
 
-        let summary = import_package_zip(&zip_path, &root.join("cache"), &data_dir)
+        let summary =
+            import_package_zip_with_log(&zip_path, &root.join("cache"), &data_dir, &move |line| {
+                sink.lock().unwrap().push(line.to_string())
+            })
             .await
             .unwrap();
 
         assert_eq!(summary.manifest.service_date, PACKAGE_DATE);
         assert!(data_dir.join("snapshots.db").is_file());
+        let logs = logs.lock().unwrap();
+        assert!(logs.iter().any(|line| line.contains("解包")));
+        assert!(logs.iter().any(|line| line.contains("导入数据包")));
         let _ = fs::remove_dir_all(root);
     }
 

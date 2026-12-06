@@ -22,6 +22,10 @@ data class DataStatusUi(
     val ready: Boolean = false,
     val serviceDate: String = "",
     val dataVersion: String = "",
+    val bundleId: String = "",
+    val fileCount: Int = 0,
+    val importedAt: String = "",
+    val lastCheckedAt: String = "",
     val error: String? = null,
 )
 

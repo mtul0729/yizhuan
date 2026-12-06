@@ -147,6 +147,18 @@ private fun dataStatusText(state: AppUiState): String = buildString {
     state.dataStatus.dataVersion.takeIf { it.isNotEmpty() }?.let {
         append("\n数据版本：").append(it)
     }
+    state.dataStatus.bundleId.takeIf { it.isNotEmpty() }?.let {
+        append("\n数据包：").append(it)
+    }
+    state.dataStatus.fileCount.takeIf { it > 0 }?.let {
+        append("\n文件数：").append(it).append(" 个")
+    }
+    state.dataStatus.importedAt.takeIf { it.isNotEmpty() }?.let {
+        append("\n导入时间：").append(it)
+    }
+    state.dataStatus.lastCheckedAt.takeIf { it.isNotEmpty() }?.let {
+        append("\n上次检查：").append(it)
+    }
     state.dataStatus.error?.let {
         append("\n").append(it)
     }

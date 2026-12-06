@@ -2,6 +2,8 @@ package com.yizhuan.mobile.state
 
 import android.app.Application
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import com.yizhuan.mobile.data.PackageDirectoryCopier
@@ -20,6 +22,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         TrainFfi(File(application.filesDir, "data").absolutePath)
     }
     private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var progressPoller: Runnable? = null
     private val mutableUiState = MutableStateFlow(AppUiState())
     val uiState = mutableUiState.asStateFlow()
 
@@ -88,6 +92,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 importMessage = null,
             )
         }
+        startProgressPolling()
         executor.execute {
             val application = getApplication<Application>()
             val staging = File(
@@ -207,6 +212,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 importMessage = null,
             )
         }
+        startProgressPolling()
         executor.execute {
             try {
                 val summary = JSONObject(ffi.importPackageZip(pending.path))
@@ -280,6 +286,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 sourceMessage = null,
             )
         }
+        startProgressPolling()
         executor.execute {
             try {
                 val summary = JSONObject(ffi.connectDataSource(url, true))
@@ -374,6 +381,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 sourceMessage = null,
             )
         }
+        startProgressPolling()
         executor.execute {
             try {
                 val summary = JSONObject(ffi.updateFromSource())
@@ -509,6 +517,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ready = status.optBoolean("ready"),
             serviceDate = status.optString("serviceDate"),
             dataVersion = status.optString("dataVersion"),
+            bundleId = status.optString("bundleId"),
+            fileCount = status.optInt("fileCount"),
+            importedAt = status.optString("importedAt"),
+            lastCheckedAt = status.optString("lastCheckedAt"),
         )
     } catch (error: Exception) {
         DataStatusUi(error = "无法读取数据状态：${errorText(error)}")
@@ -552,7 +564,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun errorText(error: Exception): String =
         error.message ?: error.javaClass.simpleName
 
+    private fun startProgressPolling() {
+        stopProgressPolling()
+        val baseline = runCatching { ffi.lastProgress() }.getOrDefault("")
+        val poller = object : Runnable {
+            override fun run() {
+                if (!mutableUiState.value.busy) {
+                    progressPoller = null
+                    return
+                }
+                val progress = runCatching { ffi.lastProgress() }.getOrDefault("")
+                if (progress.isNotBlank() && progress != baseline) {
+                    mutableUiState.update {
+                        if (it.busy) it.copy(busyMessage = progress) else it
+                    }
+                }
+                mainHandler.postDelayed(this, 500)
+            }
+        }
+        progressPoller = poller
+        mainHandler.postDelayed(poller, 400)
+    }
+
+    private fun stopProgressPolling() {
+        progressPoller?.let(mainHandler::removeCallbacks)
+        progressPoller = null
+    }
+
     override fun onCleared() {
+        stopProgressPolling()
         executor.shutdownNow()
         super.onCleared()
     }

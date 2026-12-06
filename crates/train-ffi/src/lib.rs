@@ -6,8 +6,9 @@
 mod snapshots;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use train_core::{
     DESKTOP_PROFILE, MOBILE_PROFILE, SearchExtras, SearchMode as CoreSearchMode, SearchRequest,
     is_iso_date, search_product,
@@ -17,7 +18,7 @@ use train_host::data_source::{self, PreferredUpdate};
 use train_host::lulutong_update::AsyncNetworkBridge;
 use train_host::manifest::read_timetable_header_blocking;
 use train_host::package_update::{
-    import_package_zip as import_zip, inspect_package_zip, install_package_source_async,
+    import_package_zip_with_log, inspect_package_zip, install_package_source_async,
 };
 use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
 use train_host::snapshots::{ImportOptions, import_package as import_data_package};
@@ -79,6 +80,7 @@ pub struct SearchInput {
 #[derive(uniffi::Object)]
 pub struct TrainFfi {
     data_dir: PathBuf,
+    progress: Arc<Mutex<String>>,
 }
 
 #[uniffi::export]
@@ -87,6 +89,7 @@ impl TrainFfi {
     pub fn new(data_dir: String) -> Arc<Self> {
         Arc::new(Self {
             data_dir: data_dir.into(),
+            progress: Arc::new(Mutex::new(String::new())),
         })
     }
 
@@ -113,8 +116,17 @@ impl TrainFfi {
         data_status(&self.data_dir)
     }
 
+    /// 返回最近一次数据操作的阶段文本，供外壳在忙碌时轮询显示。
+    pub fn last_progress(&self) -> String {
+        self.progress
+            .lock()
+            .map(|line| line.clone())
+            .unwrap_or_default()
+    }
+
     /// 导入朋友分享的完整数据包目录；成功后整体替换本机数据目录。
     pub fn import_package(&self, source: String) -> Result<String, FfiError> {
+        self.set_progress("正在校验并导入数据包目录 ...");
         let runtime = runtime()?;
         let summary = runtime
             .block_on(import_data_package(
@@ -123,6 +135,11 @@ impl TrainFfi {
                 ImportOptions { force: true },
             ))
             .map_err(failure)?;
+        self.record_import(&summary, false);
+        self.set_progress(format!(
+            "已导入数据包：服务日 {}，数据版本 {}",
+            summary.manifest.service_date, summary.manifest.data_version
+        ));
         Ok(serde_json::json!({
             "bundleId": summary.manifest.bundle_id,
             "serviceDate": summary.manifest.service_date,
@@ -149,13 +166,24 @@ impl TrainFfi {
     /// 导入本地 zip 数据包；成功后整体替换本机数据目录。
     pub fn import_package_zip(&self, path: String) -> Result<String, FfiError> {
         let runtime = runtime()?;
+        let progress = self.progress.clone();
         let summary = runtime
-            .block_on(import_zip(
+            .block_on(import_package_zip_with_log(
                 Path::new(&path),
                 &self.cache_root(),
                 &self.data_dir,
+                &|line| {
+                    if let Ok(mut current) = progress.lock() {
+                        *current = line.to_string();
+                    }
+                },
             ))
             .map_err(FfiError::new)?;
+        self.record_import(&summary, false);
+        self.set_progress(format!(
+            "已导入数据包：服务日 {}，数据版本 {}",
+            summary.manifest.service_date, summary.manifest.data_version
+        ));
         Ok(serde_json::json!({
             "bundleId": summary.manifest.bundle_id,
             "serviceDate": summary.manifest.service_date,
@@ -191,14 +219,17 @@ impl TrainFfi {
     pub fn connect_data_source(&self, url: String, import_now: bool) -> Result<String, FfiError> {
         let runtime = runtime()?;
         let url = url.trim();
+        self.set_progress("正在校验数据源地址 ...");
         let config = runtime
             .block_on(data_source::resolve_url_async(&AsyncNetworkBridge, url))
             .map_err(|error| FfiError::new(format!("地址校验失败：{error}")))?;
         let path = data_source::path_for_data_dir(&self.data_dir);
+        self.set_progress("正在保存数据源 ...");
         runtime
             .block_on(data_source::save_config_async(&path, url, &config))
             .map_err(|error| FfiError::new(format!("保存数据源失败：{error}")))?;
         if !import_now {
+            self.set_progress("数据源地址已保存");
             let status = data_source_status(&self.data_dir)?;
             let mut output = match serde_json::from_str::<serde_json::Value>(&status) {
                 Ok(serde_json::Value::Object(map)) => map,
@@ -236,6 +267,7 @@ impl TrainFfi {
     /// 按已保存的数据源显式更新；增量来源与完整数据包都支持。
     pub fn update_from_source(&self) -> Result<String, FfiError> {
         let runtime = runtime()?;
+        self.set_progress("正在读取数据源设置 ...");
         let loaded = runtime
             .block_on(data_source::resolve_async(
                 &AsyncNetworkBridge,
@@ -254,6 +286,47 @@ impl TrainFfi {
             .join("cache")
     }
 
+    fn set_progress(&self, message: impl Into<String>) {
+        if let Ok(mut current) = self.progress.lock() {
+            *current = message.into();
+        }
+    }
+
+    fn progress_sink(&self) -> Arc<dyn Fn(&str) + Send + Sync> {
+        let progress = self.progress.clone();
+        Arc::new(move |line: &str| {
+            if let Ok(mut current) = progress.lock() {
+                *current = line.to_string();
+            }
+        })
+    }
+
+    fn record_import(&self, summary: &train_host::snapshots::PackageImportSummary, checked: bool) {
+        let file_count = summary.manifest.tables.len() as u64 + summary.base_files as u64;
+        let mut status = read_install_status(&self.data_dir);
+        status.bundle_id = summary.manifest.bundle_id.clone();
+        status.service_date = summary.manifest.service_date.clone();
+        status.data_version = summary.manifest.data_version.clone();
+        status.file_count = file_count;
+        let now = timestamp_now();
+        status.imported_at = now.clone();
+        if checked {
+            status.last_checked_at = now;
+        }
+        let _ = write_install_status(&self.data_dir, &status);
+    }
+
+    fn record_checked(&self, service_date: &str, data_version: &str) {
+        let mut status = read_install_status(&self.data_dir);
+        status.service_date = service_date.to_string();
+        status.data_version = data_version.to_string();
+        if status.file_count == 0 {
+            status.file_count = count_data_files(&self.data_dir);
+        }
+        status.last_checked_at = timestamp_now();
+        let _ = write_install_status(&self.data_dir, &status);
+    }
+
     fn update_with_loaded(
         &self,
         runtime: &tokio::runtime::Runtime,
@@ -263,7 +336,9 @@ impl TrainFfi {
         match loaded.config.preferred_update() {
             Some(PreferredUpdate::Lulutong(_)) => {
                 std::fs::create_dir_all(&self.data_dir).map_err(failure)?;
-                let runner = LocalUpdateRunner::with_tokio_pool(self.data_dir.clone(), cache_root);
+                self.set_progress("正在检查数据源 ...");
+                let runner = LocalUpdateRunner::with_tokio_pool(self.data_dir.clone(), cache_root)
+                    .with_progress(self.progress_sink());
                 let report = runtime
                     .block_on(runner.update(&UpdateRequest {
                         service_date: jiff::ZonedDateTime::now().date().to_string(),
@@ -273,8 +348,14 @@ impl TrainFfi {
                     }))
                     .map_err(FfiError::new)?;
                 if !report.outcome.success {
+                    self.set_progress(format!("更新失败：{}", report.outcome.message));
                     return Err(FfiError::new(report.outcome.message));
                 }
+                self.record_checked(&report.outcome.service_date, &report.outcome.version);
+                self.set_progress(format!(
+                    "更新完成：服务日 {}，数据版本 {}",
+                    report.outcome.service_date, report.outcome.version
+                ));
                 Ok(serde_json::json!({
                     "updated": true,
                     "serviceDate": report.outcome.service_date,
@@ -283,15 +364,21 @@ impl TrainFfi {
                 }))
             }
             Some(PreferredUpdate::Package(package)) => {
+                self.set_progress("正在下载完整数据包 ...");
                 let summary = runtime
                     .block_on(install_package_source_async(
                         &AsyncNetworkBridge,
                         &cache_root,
                         &self.data_dir,
                         package,
-                        &|_line| {},
+                        &|line| self.set_progress(line),
                     ))
                     .map_err(FfiError::new)?;
+                self.record_import(&summary, true);
+                self.set_progress(format!(
+                    "更新完成：服务日 {}，数据版本 {}",
+                    summary.manifest.service_date, summary.manifest.data_version
+                ));
                 Ok(serde_json::json!({
                     "updated": true,
                     "bundleId": summary.manifest.bundle_id,
@@ -336,13 +423,84 @@ fn data_status(data_dir: &Path) -> Result<String, FfiError> {
     } else {
         Default::default()
     };
+    let mut install = read_install_status(data_dir);
+    if header.service_date.is_empty() {
+        // 兼容尚未写入安装状态的老数据目录。
+    } else {
+        install.service_date = header.service_date.clone();
+        install.data_version = header.data_version.clone();
+    }
+    if install.file_count == 0 && ready {
+        install.file_count = count_data_files(data_dir);
+    }
     Ok(serde_json::json!({
         "ready": ready,
         "path": data_dir.display().to_string(),
-        "serviceDate": header.service_date,
-        "dataVersion": header.data_version,
+        "serviceDate": install.service_date,
+        "dataVersion": install.data_version,
+        "bundleId": install.bundle_id,
+        "fileCount": install.file_count,
+        "importedAt": install.imported_at,
+        "lastCheckedAt": install.last_checked_at,
     })
     .to_string())
+}
+
+const INSTALL_STATUS_FILE: &str = "install-status.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct InstallStatus {
+    bundle_id: String,
+    service_date: String,
+    data_version: String,
+    file_count: u64,
+    imported_at: String,
+    last_checked_at: String,
+}
+
+fn read_install_status(data_dir: &Path) -> InstallStatus {
+    std::fs::read_to_string(data_dir.join(INSTALL_STATUS_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_install_status(data_dir: &Path, status: &InstallStatus) -> Result<(), FfiError> {
+    std::fs::create_dir_all(data_dir).map_err(failure)?;
+    let path = data_dir.join(INSTALL_STATUS_FILE);
+    let temp = data_dir.join(format!("{INSTALL_STATUS_FILE}.tmp"));
+    let text = serde_json::to_vec_pretty(status).map_err(failure)?;
+    std::fs::write(&temp, text).map_err(failure)?;
+    std::fs::rename(&temp, &path).map_err(failure)
+}
+
+fn timestamp_now() -> String {
+    jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string()
+}
+
+fn count_data_files(data_dir: &Path) -> u64 {
+    fn walk(dir: &Path, count: &mut u64) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.file_name().and_then(|name| name.to_str()) == Some(INSTALL_STATUS_FILE) {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, count);
+            } else if path.is_file() {
+                *count += 1;
+            }
+        }
+    }
+    let mut count = 0;
+    walk(data_dir, &mut count);
+    count
 }
 
 fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
@@ -401,4 +559,52 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
     )
     .map_err(failure)?;
     serde_json::to_string(&result.outcome).map_err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("train-ffi-{label}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn data_status_reports_install_metadata() {
+        let dir = temp_dir("status");
+        let status = InstallStatus {
+            bundle_id: "bundle-1".to_string(),
+            service_date: "2026-12-06".to_string(),
+            data_version: "v9".to_string(),
+            file_count: 7,
+            imported_at: "2026-12-06 10:00:00".to_string(),
+            last_checked_at: "2026-12-06 11:00:00".to_string(),
+        };
+        write_install_status(&dir, &status).unwrap();
+
+        let json: serde_json::Value = serde_json::from_str(&data_status(&dir).unwrap()).unwrap();
+        assert_eq!(json["bundleId"], "bundle-1");
+        assert_eq!(json["fileCount"], 7);
+        assert_eq!(json["importedAt"], "2026-12-06 10:00:00");
+        assert_eq!(json["lastCheckedAt"], "2026-12-06 11:00:00");
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn last_progress_is_visible_to_the_shell() {
+        let dir = temp_dir("progress");
+        let ffi = TrainFfi::new(dir.to_string_lossy().into_owned());
+        assert_eq!(ffi.last_progress(), "");
+        ffi.set_progress("正在导入数据包 ...");
+        assert_eq!(ffi.last_progress(), "正在导入数据包 ...");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

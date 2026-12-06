@@ -32,6 +32,8 @@ pub struct UpdateReport {
     pub logs: Vec<String>,
 }
 
+type ProgressSink = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// 可注入的一键更新入口；测试用它替换真实网络与文件写入。
 #[async_trait]
 pub trait UpdateRunner: Send + Sync {
@@ -43,6 +45,7 @@ pub struct LocalUpdateRunner {
     cache_dir: PathBuf,
     bridge: Arc<dyn BlockingBridge>,
     network: Arc<dyn AsyncUpdateBridge>,
+    progress: Option<ProgressSink>,
 }
 
 impl LocalUpdateRunner {
@@ -52,6 +55,7 @@ impl LocalUpdateRunner {
             cache_dir,
             bridge,
             network: Arc::new(AsyncNetworkBridge),
+            progress: None,
         }
     }
 
@@ -65,6 +69,12 @@ impl LocalUpdateRunner {
         self.network = network;
         self
     }
+
+    /// 把真实更新日志同步给外壳，用于阶段提示。
+    pub fn with_progress(mut self, progress: ProgressSink) -> Self {
+        self.progress = Some(progress);
+        self
+    }
 }
 
 #[async_trait]
@@ -73,14 +83,22 @@ impl UpdateRunner for LocalUpdateRunner {
         let db_path = resolve_snapshot_db(&self.data_dir, None);
         let logs = Arc::new(Mutex::new(Vec::new()));
         let sink = logs.clone();
-        let log = move |line: &str| sink.lock().unwrap().push(line.to_string());
+        let progress = self.progress.clone();
+        let log = move |line: &str| {
+            sink.lock().unwrap().push(line.to_string());
+            if let Some(progress) = &progress {
+                progress(line);
+            }
+        };
         let source = match data_source::resolve_async(self.network.as_ref(), &self.data_dir).await {
             Ok(source) => source,
             Err(message) => return Ok(failed_report(&request.service_date, &logs, &message)),
         };
-        logs.lock()
-            .unwrap()
-            .push(format!("数据源：{}", source.config.summary()));
+        let source_line = format!("数据源：{}", source.config.summary());
+        logs.lock().unwrap().push(source_line.clone());
+        if let Some(progress) = &self.progress {
+            progress(&source_line);
+        }
         let prepared = match source.config.preferred_update() {
             Some(PreferredUpdate::Lulutong(lulutong)) => {
                 match prepare_update_with_source_async(
@@ -149,7 +167,13 @@ impl UpdateRunner for LocalUpdateRunner {
             request.include_temp,
             {
                 let sink = logs.clone();
-                move |line| sink.lock().unwrap().push(line.to_string())
+                let progress = self.progress.clone();
+                move |line| {
+                    sink.lock().unwrap().push(line.to_string());
+                    if let Some(progress) = &progress {
+                        progress(line);
+                    }
+                }
             },
         )
         .with_prepared(prepared);
@@ -372,8 +396,13 @@ mod tests {
                 runtime_zip(),
             )]),
         });
-        let runner =
-            LocalUpdateRunner::with_tokio_pool(data_dir.clone(), cache_dir).with_network(network);
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        let progress_sink = progress.clone();
+        let runner = LocalUpdateRunner::with_tokio_pool(data_dir.clone(), cache_dir)
+            .with_network(network)
+            .with_progress(Arc::new(move |line: &str| {
+                progress_sink.lock().unwrap().push(line.to_string());
+            }));
         let report = runner
             .update(&UpdateRequest {
                 service_date: "2026-12-02".to_string(),
@@ -410,6 +439,13 @@ mod tests {
                 .logs
                 .iter()
                 .any(|line| line.contains("已写入日期快照"))
+        );
+        assert!(
+            progress
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("正在检查"))
         );
         let _ = std::fs::remove_dir_all(root);
     }
