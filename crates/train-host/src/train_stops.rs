@@ -6,11 +6,12 @@ use std::time::Duration;
 use serde_json::Value;
 use train_core::{format_hm, parse_hm};
 
+use crate::data_source::UpstreamOrigins;
 use crate::http_client;
 use crate::upstream_signal::HttpResponse;
 use crate::urlencode::component as encode_query;
 
-pub(crate) const DETAIL_URL: &str = "https://kyfw.12306.cn/otn/czxx/queryByTrainNo";
+pub(crate) const DETAIL_PATH: &str = "/otn/czxx/queryByTrainNo";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
 
@@ -18,13 +19,18 @@ const REQUEST_ATTEMPTS: usize = 3;
 ///
 /// 请求失败只打印日志并返回空列表，让上层给出“没有返回完整停站”，
 /// 与 TypeScript 的降级路径一致。
-pub fn fetch_train_stops(train_no: &str, service_date: &str) -> Result<Vec<String>, String> {
-    fetch_train_stops_with(train_no, service_date, request_text, |ms| {
+pub fn fetch_train_stops(
+    origins: &UpstreamOrigins,
+    train_no: &str,
+    service_date: &str,
+) -> Result<Vec<String>, String> {
+    fetch_train_stops_with(origins, train_no, service_date, request_text, |ms| {
         thread::sleep(Duration::from_millis(ms));
     })
 }
 
 fn fetch_train_stops_with(
+    origins: &UpstreamOrigins,
     train_no: &str,
     service_date: &str,
     mut request: impl FnMut(&str) -> Result<HttpResponse, String>,
@@ -33,8 +39,9 @@ fn fetch_train_stops_with(
     if train_no.trim().is_empty() {
         return Ok(Vec::new());
     }
+    let base = origins.kyfw_url(DETAIL_PATH)?;
     let url = format!(
-        "{DETAIL_URL}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
+        "{base}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
         encode_query(train_no.trim()),
         encode_query(service_date)
     );
@@ -57,14 +64,16 @@ fn fetch_train_stops_with(
 
 /// 异步版单趟停站请求；重试次数、退避与降级行为与同步版一致。
 pub async fn fetch_train_stops_async(
+    origins: &UpstreamOrigins,
     train_no: &str,
     service_date: &str,
 ) -> Result<Vec<String>, String> {
     if train_no.trim().is_empty() {
         return Ok(Vec::new());
     }
+    let base = origins.kyfw_url(DETAIL_PATH)?;
     let url = format!(
-        "{DETAIL_URL}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
+        "{base}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
         encode_query(train_no.trim()),
         encode_query(service_date)
     );
@@ -175,6 +184,13 @@ fn clean_station(raw: String) -> String {
 mod tests {
     use super::*;
 
+    fn origins() -> UpstreamOrigins {
+        UpstreamOrigins {
+            kyfw: Some("https://kyfw.example.com".to_string()),
+            ..UpstreamOrigins::default()
+        }
+    }
+
     #[test]
     fn parses_nested_stop_response_and_normalizes_times() {
         let text = r#"{
@@ -230,6 +246,7 @@ mod tests {
         let mut attempts = 0;
         let mut sleeps = Vec::new();
         let result = fetch_train_stops_with(
+            &origins(),
             "240000G9",
             "2026-12-07",
             |_url| {

@@ -14,11 +14,11 @@ use train_core::service_calendar::base_code;
 use train_core::{MAX_STOPPED_SCHEDULES, RunStatus, ServiceStatusRecord, StoppedVerifier};
 
 use crate::blocking::{BlockingBridge, run as blocking_run};
+use crate::data_source::UpstreamOrigins;
 use crate::http_client;
 use crate::search_run::{AsyncPendingVerifier, AsyncVerifierPort, VerificationProgress};
 
-pub(crate) const DIAGRAM_URL: &str =
-    "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainDiagram";
+pub(crate) const DIAGRAM_PATH: &str = "/wxxcx/wechat/bigScreen/queryTrainDiagram";
 const REQUEST_TIMEOUT_MS: u64 = 3_000;
 const SERVICE_STATUS_TTL_MS: i64 = 10 * 60 * 1000;
 const SERVICE_STATUS_UNKNOWN_TTL_MS: i64 = 2 * 60 * 1000;
@@ -105,16 +105,19 @@ pub struct DeferredStatusController {
 
 /// 构造配套的同步核验器与异步控制器；两者共享同一份已知状态。
 pub fn deferred_verifier(
+    origins: &UpstreamOrigins,
     store: Option<Box<dyn ServiceStatusStore>>,
     bridge: Arc<dyn BlockingBridge>,
     now_ms: i64,
 ) -> AsyncVerifierPort {
+    let origins = origins.clone();
     deferred_verifier_with(
         store,
         bridge,
         now_ms,
-        Box::new(|code, service_date| {
-            Box::pin(async move { check_train_running_async(&code, &service_date).await })
+        Box::new(move |code, service_date| {
+            let origins = origins.clone();
+            Box::pin(async move { check_train_running_async(&origins, &code, &service_date).await })
         }),
     )
 }
@@ -152,9 +155,15 @@ pub trait ServiceStatusStore: Send {
 }
 
 /// 查询某趟车在服务日是否开行；网络失败或未收录返回 `Unknown`。
-pub fn check_train_running(code: &str, service_date: &str) -> RunStatus {
-    let mut post = |url: &str, body: &str| request_text(url, body);
-    check_train_running_with(code, service_date, &mut post)
+pub fn check_train_running(origins: &UpstreamOrigins, code: &str, service_date: &str) -> RunStatus {
+    let Ok(url) = origins.mobile_url(DIAGRAM_PATH) else {
+        return RunStatus::Unknown;
+    };
+    let Ok(referer) = origins.web_referer() else {
+        return RunStatus::Unknown;
+    };
+    let mut post = |url: &str, body: &str| request_text(url, body, &referer);
+    check_train_running_with(&url, code, service_date, &mut post)
 }
 
 /// 搜索编排使用的 12306 停运核验；优先复用持久化状态，再按固定并发联网。
@@ -166,11 +175,18 @@ pub struct NetworkStoppedVerifier {
 }
 
 impl NetworkStoppedVerifier {
-    pub fn new(store: Option<Box<dyn ServiceStatusStore>>, now_ms: i64) -> Self {
+    pub fn new(
+        origins: &UpstreamOrigins,
+        store: Option<Box<dyn ServiceStatusStore>>,
+        now_ms: i64,
+    ) -> Self {
+        let origins = origins.clone();
         Self {
             store,
             now_ms,
-            check: Box::new(check_train_running),
+            check: Box::new(move |code, service_date| {
+                check_train_running(&origins, code, service_date)
+            }),
             network_checks: 0,
         }
     }
@@ -535,6 +551,7 @@ async fn check_many_async(
 }
 
 fn check_train_running_with(
+    url: &str,
     code: &str,
     service_date: &str,
     post: &mut dyn FnMut(&str, &str) -> Result<String, String>,
@@ -545,20 +562,30 @@ fn check_train_running_with(
         return RunStatus::Unknown;
     }
     let body = format!("trainCode={code}&queryDate={day}");
-    let Ok(text) = post(DIAGRAM_URL, &body) else {
+    let Ok(text) = post(url, &body) else {
         return RunStatus::Unknown;
     };
     parse_running_status(&text, &day)
 }
 
-pub(crate) async fn check_train_running_async(code: &str, service_date: &str) -> RunStatus {
+pub(crate) async fn check_train_running_async(
+    origins: &UpstreamOrigins,
+    code: &str,
+    service_date: &str,
+) -> RunStatus {
     let code = base_code(code);
     let day = service_date.trim().replace('-', "");
     if code.is_empty() || day.len() != 8 || !day.chars().all(|ch| ch.is_ascii_digit()) {
         return RunStatus::Unknown;
     }
+    let Ok(url) = origins.mobile_url(DIAGRAM_PATH) else {
+        return RunStatus::Unknown;
+    };
+    let Ok(referer) = origins.web_referer() else {
+        return RunStatus::Unknown;
+    };
     let body = format!("trainCode={code}&queryDate={day}");
-    let Ok(text) = request_text_async(DIAGRAM_URL, &body).await else {
+    let Ok(text) = request_text_async(&url, &body, &referer).await else {
         return RunStatus::Unknown;
     };
     parse_running_status(&text, &day)
@@ -647,7 +674,7 @@ fn json_string(value: Option<&Value>) -> String {
         .to_string()
 }
 
-fn request_text(url: &str, body: &str) -> Result<String, String> {
+fn request_text(url: &str, body: &str, referer: &str) -> Result<String, String> {
     let response = http_client::shared()
         .post(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -659,7 +686,7 @@ fn request_text(url: &str, body: &str) -> Result<String, String> {
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
         )
-        .header("Referer", "https://www.12306.cn/")
+        .header("Referer", referer)
         .header("Accept", "application/json, text/plain, */*")
         .body(body.to_string())
         .send()
@@ -670,7 +697,7 @@ fn request_text(url: &str, body: &str) -> Result<String, String> {
         .map_err(|error| format!("读取响应失败：{error}"))
 }
 
-async fn request_text_async(url: &str, body: &str) -> Result<String, String> {
+async fn request_text_async(url: &str, body: &str, referer: &str) -> Result<String, String> {
     let response = http_client::shared_async()
         .post(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -682,7 +709,7 @@ async fn request_text_async(url: &str, body: &str) -> Result<String, String> {
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
         )
-        .header("Referer", "https://www.12306.cn/")
+        .header("Referer", referer)
         .header("Accept", "application/json, text/plain, */*")
         .body(body.to_string())
         .send()
@@ -771,13 +798,23 @@ mod tests {
             Ok(response(&[("20261201", "1")]))
         };
         assert_eq!(
-            check_train_running_with("g1", "2026-12-01", &mut post),
+            check_train_running_with(
+                "https://mobile.example.com/diagram",
+                "g1",
+                "2026-12-01",
+                &mut post
+            ),
             RunStatus::Running
         );
 
         let mut post = |_url: &str, _body: &str| Ok(response(&[("20261201", "0")]));
         assert_eq!(
-            check_train_running_with("G1", "2026-12-01", &mut post),
+            check_train_running_with(
+                "https://mobile.example.com/diagram",
+                "G1",
+                "2026-12-01",
+                &mut post
+            ),
             RunStatus::Stopped
         );
     }
@@ -793,7 +830,12 @@ mod tests {
     fn malformed_or_failed_requests_are_unknown() {
         let mut post = |_url: &str, _body: &str| Err("超时".to_string());
         assert_eq!(
-            check_train_running_with("G1", "2026-12-01", &mut post),
+            check_train_running_with(
+                "https://mobile.example.com/diagram",
+                "G1",
+                "2026-12-01",
+                &mut post
+            ),
             RunStatus::Unknown
         );
         assert_eq!(
@@ -814,11 +856,21 @@ mod tests {
         let mut post =
             |_url: &str, _body: &str| -> Result<String, String> { panic!("不应请求") };
         assert_eq!(
-            check_train_running_with("", "2026-12-01", &mut post),
+            check_train_running_with(
+                "https://mobile.example.com/diagram",
+                "",
+                "2026-12-01",
+                &mut post
+            ),
             RunStatus::Unknown
         );
         assert_eq!(
-            check_train_running_with("G1", "2026/12/01", &mut post),
+            check_train_running_with(
+                "https://mobile.example.com/diagram",
+                "G1",
+                "2026/12/01",
+                &mut post
+            ),
             RunStatus::Unknown
         );
     }

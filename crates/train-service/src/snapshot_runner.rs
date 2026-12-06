@@ -9,6 +9,7 @@ use train_core::{
     is_fresh, snapshot_window,
 };
 use train_host::blocking::{BlockingBridge, run as blocking_run};
+use train_host::data_source::UpstreamOrigins;
 use train_host::lulutong_update::{
     AsyncNetworkBridge, LuLuTongMaterializer, PreparedUpdate, prepare_update_async,
 };
@@ -27,6 +28,7 @@ pub struct LocalSnapshotSyncRunner {
     data_dir: PathBuf,
     cache_dir: PathBuf,
     ttl_ms: i64,
+    origins: UpstreamOrigins,
     bridge: Arc<dyn BlockingBridge>,
 }
 
@@ -35,12 +37,14 @@ impl LocalSnapshotSyncRunner {
         data_dir: PathBuf,
         cache_dir: PathBuf,
         ttl_ms: i64,
+        origins: UpstreamOrigins,
         bridge: Arc<dyn BlockingBridge>,
     ) -> Self {
         Self {
             data_dir,
             cache_dir,
             ttl_ms,
+            origins,
             bridge,
         }
     }
@@ -95,6 +99,7 @@ impl AsyncSnapshotSyncRunner for LocalSnapshotSyncRunner {
             db_path,
             self.cache_dir.clone(),
             DEFAULT_IDENTITY_BUDGET,
+            self.origins.clone(),
             |line| eprintln!("[snapshots] {line}"),
         )
         .with_blocking_bridge(Arc::clone(&self.bridge));

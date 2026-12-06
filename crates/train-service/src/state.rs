@@ -9,6 +9,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result};
 use tokio::sync::{Mutex, RwLock};
 use train_host::data::{LoadedData, load_data_async};
+use train_host::data_source::load_cached_origins;
 
 use crate::account_runner::{AccountRunner, LocalAccountRunner};
 use crate::online_runner::{LocalOnlineRunner, OnlineRunner};
@@ -157,6 +158,10 @@ impl AppStateBuilder {
 
     pub fn build(self) -> Result<AppState> {
         let options = self.options;
+        let origins = load_cached_origins(&options.data_dir).unwrap_or_else(|error| {
+            eprintln!("读取在线入口失败，12306 增强将不可用：{error}");
+            Default::default()
+        });
         let search_settings = self
             .search_settings
             .unwrap_or_else(SearchSettings::from_env);
@@ -165,6 +170,7 @@ impl AppStateBuilder {
                 options.data_dir.clone(),
                 options.cache_dir.clone(),
                 SERVICE_SNAPSHOT_TTL_MS,
+                origins.clone(),
                 Arc::new(crate::blocking::ServiceBlockingBridge),
             ))
         });
@@ -175,18 +181,19 @@ impl AppStateBuilder {
                 Arc::new(crate::blocking::ServiceBlockingBridge),
             ))
         });
-        let online = self
-            .online
-            .unwrap_or_else(|| Arc::new(LocalOnlineRunner::new(&options.data_dir)));
-        let account = self
-            .account
-            .unwrap_or_else(|| Arc::new(LocalAccountRunner::new(&options.data_dir)));
+        let online = self.online.unwrap_or_else(|| {
+            Arc::new(LocalOnlineRunner::new(&options.data_dir, origins.clone()))
+        });
+        let account = self.account.unwrap_or_else(|| {
+            Arc::new(LocalAccountRunner::new(&options.data_dir, origins.clone()))
+        });
         let search_ports = self.search_ports.unwrap_or_else(|| {
             Arc::new(LocalSearchPorts::new(
                 &options.data_dir,
                 &options.cache_dir,
                 search_settings.discover_missing,
                 search_settings.discovery_budget,
+                origins,
             ))
         });
         std::fs::create_dir_all(&options.data_dir)

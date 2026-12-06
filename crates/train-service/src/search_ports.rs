@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use train_core::StoppedVerifier;
+use train_host::data_source::UpstreamOrigins;
 use train_host::search_discovery::{
     AsyncQueryDiscovery, AsyncQueryDiscoveryPort, QueryDiscovery, QueryDiscoveryPort,
 };
@@ -21,6 +22,7 @@ pub struct LocalSearchPorts {
     runtime_dir: PathBuf,
     discover_missing: bool,
     discovery_budget: usize,
+    origins: UpstreamOrigins,
     bridge: Arc<dyn train_host::blocking::BlockingBridge>,
 }
 
@@ -30,12 +32,14 @@ impl LocalSearchPorts {
         cache_dir: &Path,
         discover_missing: bool,
         discovery_budget: usize,
+        origins: UpstreamOrigins,
     ) -> Self {
         Self {
             data_dir: data_dir.to_path_buf(),
             runtime_dir: cache_dir.join("runtime"),
             discover_missing,
             discovery_budget,
+            origins,
             bridge: Arc::new(crate::blocking::ServiceBlockingBridge),
         }
     }
@@ -56,7 +60,13 @@ impl SearchPorts for LocalSearchPorts {
             return None;
         }
         let now_ms = jiff::Timestamp::now().as_millisecond();
-        match QueryDiscovery::open(&db_path, &self.runtime_dir, self.discovery_budget, now_ms) {
+        match QueryDiscovery::open(
+            &db_path,
+            &self.runtime_dir,
+            self.discovery_budget,
+            now_ms,
+            self.origins.clone(),
+        ) {
             Ok(discovery) => Some(Box::new(discovery)),
             Err(error) => {
                 eprintln!("按查询补全不可用（不影响搜索）：{error}");
@@ -84,6 +94,7 @@ impl SearchPorts for LocalSearchPorts {
             &self.runtime_dir,
             self.discovery_budget,
             now_ms,
+            self.origins.clone(),
             Arc::clone(&self.bridge),
         ) {
             Ok(discovery) => Some(Box::new(discovery)),
@@ -108,7 +119,11 @@ impl SearchPorts for LocalSearchPorts {
         } else {
             None
         };
-        Some(Box::new(NetworkStoppedVerifier::new(store, now_ms)))
+        Some(Box::new(NetworkStoppedVerifier::new(
+            &self.origins,
+            store,
+            now_ms,
+        )))
     }
 
     fn verifier_async(&self) -> Option<AsyncVerifierPort> {
@@ -125,6 +140,11 @@ impl SearchPorts for LocalSearchPorts {
         } else {
             None
         };
-        Some(deferred_verifier(store, Arc::clone(&self.bridge), now_ms))
+        Some(deferred_verifier(
+            &self.origins,
+            store,
+            Arc::clone(&self.bridge),
+            now_ms,
+        ))
     }
 }

@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use train_core::service_calendar::base_code;
 
-use crate::account::{CREATE_QR, LOGIN_PAGE};
+use crate::account::{CREATE_QR_PATH, LOGIN_PAGE_PATH};
 use crate::lulutong_update::{configured_version_url, parse_remote_info};
-use crate::service_status::DIAGRAM_URL;
-use crate::station_board::STATION_URL;
-use crate::train_identity::SEARCH_URL;
-use crate::train_stops::DETAIL_URL;
+use crate::service_status::DIAGRAM_PATH;
+use crate::station_board::STATION_PATH;
+use crate::train_identity::SEARCH_PATH;
+use crate::train_stops::DETAIL_PATH;
 use crate::train_stops::parse_train_stops_json;
 use crate::urlencode::component as encode_query;
 
@@ -48,13 +48,21 @@ async fn check_station_board(context: &mut AuditContext<'_>) -> CheckDraft {
     };
     let day = context.options.date.replace('-', "");
     let body = format!("train_start_date={day}&train_station_code={code}");
-    let request = request_post(STATION_URL, body, context.timeout)
+    let url = match context.mobile_url(STATION_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("station_board", "车站大屏", started, issue),
+    };
+    let referer = match context.web_referer() {
+        Ok(referer) => referer,
+        Err(issue) => return error("station_board", "车站大屏", started, issue),
+    };
+    let request = request_post(url, body, context.timeout)
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",
         )
         .header("User-Agent", MOBILE_USER_AGENT)
-        .header("Referer", "https://www.12306.cn/")
+        .header("Referer", &referer)
         .header("Accept", "application/json, text/plain, */*");
     let response = match context.send(&request).await {
         Ok(response) => response,
@@ -126,13 +134,21 @@ async fn check_train_diagram(context: &mut AuditContext<'_>) -> CheckDraft {
     };
     let day = context.options.date.replace('-', "");
     let body = format!("trainCode={}&queryDate={day}", sample.train);
-    let request = request_post(DIAGRAM_URL, body, context.timeout)
+    let url = match context.mobile_url(DIAGRAM_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("train_diagram", "开行状态", started, issue),
+    };
+    let referer = match context.web_referer() {
+        Ok(referer) => referer,
+        Err(issue) => return error("train_diagram", "开行状态", started, issue),
+    };
+    let request = request_post(url, body, context.timeout)
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",
         )
         .header("User-Agent", MOBILE_USER_AGENT)
-        .header("Referer", "https://www.12306.cn/")
+        .header("Referer", &referer)
         .header("Accept", "application/json, text/plain, */*");
     let response = match context.send(&request).await {
         Ok(response) => response,
@@ -228,8 +244,12 @@ async fn check_train_stops(context: &mut AuditContext<'_>) -> CheckDraft {
             "余票查询没有提供样本车次",
         );
     };
+    let base = match context.kyfw_url(DETAIL_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("train_stops", "停站查询", started, issue),
+    };
     let url = format!(
-        "{DETAIL_URL}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
+        "{base}?train_no={}&from_station_telecode=BBB&to_station_telecode=BBB&depart_date={}",
         encode_query(&sample.train_no),
         encode_query(&context.options.date)
     );
@@ -284,7 +304,11 @@ async fn check_train_identity(context: &mut AuditContext<'_>) -> CheckDraft {
     };
     let keyword = prefix_keyword(&sample.train);
     let day = context.options.date.replace('-', "");
-    let url = format!("{SEARCH_URL}?date={day}&keyword={}", encode_query(&keyword));
+    let base = match context.search_url(SEARCH_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("train_identity", "车次身份", started, issue),
+    };
+    let url = format!("{base}?date={day}&keyword={}", encode_query(&keyword));
     let request = request_get(url, context.timeout);
     let response = match context.send(&request).await {
         Ok(response) => response,
@@ -413,12 +437,20 @@ async fn check_login_qr(context: &mut AuditContext<'_>) -> CheckDraft {
         );
     }
     let body = "appid=otn".to_string();
-    let request = request_post(CREATE_QR, body, Duration::from_secs(10))
+    let url = match context.kyfw_url(CREATE_QR_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("account_login_qr", "账号二维码", started, issue),
+    };
+    let referer = match context.kyfw_url(LOGIN_PAGE_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("account_login_qr", "账号二维码", started, issue),
+    };
+    let request = request_post(url, body, Duration::from_secs(10))
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",
         )
-        .header("Referer", LOGIN_PAGE)
+        .header("Referer", &referer)
         .header("User-Agent", MOBILE_USER_AGENT);
     let response = match context.send(&request).await {
         Ok(response) => response,

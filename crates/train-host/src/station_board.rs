@@ -12,11 +12,11 @@ use train_core::{
     DiscoveredTrain, StationBoardResult, normalize_station_name, parse_station_name_index,
 };
 
+use crate::data_source::UpstreamOrigins;
 use crate::http_client;
 use crate::upstream_signal::HttpResponse;
 
-pub(crate) const STATION_URL: &str =
-    "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
+pub(crate) const STATION_PATH: &str = "/wxxcx/wechat/bigScreen/queryTrainByStation";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
 const MAX_STATIONS: usize = 160;
@@ -25,17 +25,20 @@ const MAX_STATIONS: usize = 160;
 ///
 /// 站名电报码来自路路通 `runtime/station_name.js`；文件缺失时返回空结果。
 pub fn fetch_station_board(
+    origins: &UpstreamOrigins,
     runtime_dir: &Path,
     service_date: &str,
     station_names: &[String],
     log: &mut dyn FnMut(&str),
 ) -> Result<StationBoardResult, String> {
+    let referer = origins.web_referer()?;
     let mut fetch = |url: &str, body: &str| {
         crate::pacing::wait_blocking(crate::pacing::Lane::StationBoard);
-        request_text(url, body)
+        request_text(url, body, &referer)
     };
     let mut sleep = |ms: u64| thread::sleep(Duration::from_millis(ms));
     fetch_station_board_with(
+        origins,
         runtime_dir,
         service_date,
         station_names,
@@ -47,15 +50,18 @@ pub fn fetch_station_board(
 
 /// 异步版车站大屏请求；重试、限速与解析规则与同步版一致。
 pub async fn fetch_station_board_async(
+    origins: &UpstreamOrigins,
     runtime_dir: &Path,
     service_date: &str,
     station_names: &[String],
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<StationBoardResult, String> {
+    let url = origins.mobile_url(STATION_PATH)?;
+    let referer = origins.web_referer()?;
     let mut builder = StationBoardBuilder::new(runtime_dir, service_date).await?;
     let mut log = |line: &str| log(line);
     while let Some((telecode, body)) = builder.next(station_names) {
-        let response = post_with_retry_async(STATION_URL, &body).await;
+        let response = post_with_retry_async(&url, &body, &referer).await;
         builder.ingest(&telecode, &response);
         builder.log_progress(&mut log);
     }
@@ -63,6 +69,7 @@ pub async fn fetch_station_board_async(
 }
 
 fn fetch_station_board_with(
+    origins: &UpstreamOrigins,
     runtime_dir: &Path,
     service_date: &str,
     station_names: &[String],
@@ -70,10 +77,11 @@ fn fetch_station_board_with(
     fetch: &mut dyn FnMut(&str, &str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> Result<StationBoardResult, String> {
+    let url = origins.mobile_url(STATION_PATH)?;
     let mut builder =
         StationBoardBuilder::from_telecodes(read_telecodes(runtime_dir), service_date);
     while let Some((telecode, body)) = builder.next(station_names) {
-        let response = post_with_retry(STATION_URL, &body, fetch, sleep);
+        let response = post_with_retry(&url, &body, fetch, sleep);
         builder.ingest(&telecode, &response);
         builder.log_progress(log);
     }
@@ -250,9 +258,9 @@ fn post_with_retry(
     String::new()
 }
 
-async fn post_with_retry_async(url: &str, body: &str) -> String {
+async fn post_with_retry_async(url: &str, body: &str, referer: &str) -> String {
     for attempt in 0..REQUEST_ATTEMPTS {
-        match retry_step(&request_text_async(url, body).await, attempt) {
+        match retry_step(&request_text_async(url, body, referer).await, attempt) {
             RetryStep::Return(text) => return text,
             RetryStep::Retry(delay_ms) => tokio::time::sleep(Duration::from_millis(delay_ms)).await,
         }
@@ -344,7 +352,7 @@ fn clean_station(raw: String) -> String {
     normalize_station_name(&raw)
 }
 
-fn request_text(url: &str, body: &str) -> Result<HttpResponse, String> {
+fn request_text(url: &str, body: &str, referer: &str) -> Result<HttpResponse, String> {
     let response = http_client::shared()
         .post(url)
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -356,7 +364,7 @@ fn request_text(url: &str, body: &str) -> Result<HttpResponse, String> {
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
         )
-        .header("Referer", "https://www.12306.cn/")
+        .header("Referer", referer)
         .header("Accept", "application/json, text/plain, */*")
         .body(body.to_string())
         .send()
@@ -366,7 +374,7 @@ fn request_text(url: &str, body: &str) -> Result<HttpResponse, String> {
     Ok(response)
 }
 
-async fn request_text_async(url: &str, body: &str) -> Result<HttpResponse, String> {
+async fn request_text_async(url: &str, body: &str, referer: &str) -> Result<HttpResponse, String> {
     crate::pacing::wait(crate::pacing::Lane::StationBoard).await;
     let response = http_client::shared_async()
         .post(url)
@@ -379,7 +387,7 @@ async fn request_text_async(url: &str, body: &str) -> Result<HttpResponse, Strin
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0 Safari/537.36",
         )
-        .header("Referer", "https://www.12306.cn/")
+        .header("Referer", referer)
         .header("Accept", "application/json, text/plain, */*")
         .body(body.to_string())
         .send()
@@ -394,6 +402,14 @@ async fn request_text_async(url: &str, body: &str) -> Result<HttpResponse, Strin
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    fn origins() -> UpstreamOrigins {
+        UpstreamOrigins {
+            mobile: Some("https://mobile.example.com".to_string()),
+            web: Some("https://www.example.com".to_string()),
+            ..UpstreamOrigins::default()
+        }
+    }
 
     fn runtime_with_stations() -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
@@ -447,6 +463,7 @@ mod tests {
         let mut sleep = |_ms: u64| {};
         let mut log = |_line: &str| {};
         let result = fetch_station_board_with(
+            &origins(),
             &runtime,
             "2026-12-01",
             &[
@@ -494,6 +511,7 @@ mod tests {
         let mut sleep = |ms: u64| sleeps.push(ms);
         let mut log = |_line: &str| {};
         let result = fetch_station_board_with(
+            &origins(),
             &runtime,
             "2026-12-01",
             &["北京南".to_string()],
@@ -523,6 +541,7 @@ mod tests {
         let mut sleep = |_ms: u64| {};
         let mut log = |_line: &str| {};
         let result = fetch_station_board_with(
+            &origins(),
             &runtime,
             "2026-12-01",
             &["北京南站".to_string()],
@@ -546,6 +565,7 @@ mod tests {
         let mut sleep = |_ms: u64| {};
         let mut log = |_line: &str| {};
         let result = fetch_station_board_with(
+            &origins(),
             Path::new("/definitely/missing"),
             "2026-12-01",
             &["北京南".to_string()],

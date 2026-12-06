@@ -6,6 +6,14 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::data_source::UpstreamOrigins;
+
+fn origins() -> UpstreamOrigins {
+    UpstreamOrigins {
+        kyfw: Some("https://kyfw.example.com".to_string()),
+        ..UpstreamOrigins::default()
+    }
+}
 
 type Step = (u16, Vec<(String, String)>, String);
 
@@ -108,6 +116,7 @@ async fn qr_login_confirms_and_persists_session() {
         mock.clone(),
         AccountOptions {
             session_path: Some(path.clone()),
+            origins: origins(),
             now: fixed_now(),
             ..AccountOptions::default()
         },
@@ -151,6 +160,7 @@ async fn qr_login_confirms_and_persists_session() {
         MockTransport::default(),
         AccountOptions {
             session_path: Some(path.clone()),
+            origins: origins(),
             now: fixed_now(),
             ..AccountOptions::default()
         },
@@ -191,6 +201,7 @@ async fn upcoming_trips_checks_login_before_reading_orders() {
     let mut client = AccountClient::new(
         mock.clone(),
         AccountOptions {
+            origins: origins(),
             now: fixed_now(),
             ..AccountOptions::default()
         },
@@ -228,6 +239,7 @@ async fn unknown_or_expired_qr_is_reported_expired() {
     let mut client = AccountClient::new(
         mock,
         AccountOptions {
+            origins: origins(),
             now: fixed_now(),
             ..AccountOptions::default()
         },

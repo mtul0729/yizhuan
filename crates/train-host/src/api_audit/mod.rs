@@ -16,6 +16,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use train_core::is_iso_date;
 
+use crate::data_source::UpstreamOrigins;
 use crate::online::OnlineTransport;
 use baseline::Baseline;
 use shape::{Shape, compare};
@@ -33,6 +34,7 @@ pub struct AuditOptions {
     pub strict: bool,
     pub baseline_path: Option<PathBuf>,
     pub update_baseline: bool,
+    pub origins: UpstreamOrigins,
 }
 
 impl Default for AuditOptions {
@@ -51,6 +53,7 @@ impl Default for AuditOptions {
             strict: false,
             baseline_path: None,
             update_baseline: false,
+            origins: UpstreamOrigins::default(),
         }
     }
 }
@@ -421,6 +424,81 @@ pub fn format_report(report: &AuditReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::online::{HttpRequest, HttpResponse};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct CaptureTransport {
+        urls: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl OnlineTransport for CaptureTransport {
+        async fn request(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+            self.urls.lock().unwrap().push(request.url.clone());
+            Err("离线巡检测试不访问网络".to_string())
+        }
+    }
+
+    fn example_origins() -> UpstreamOrigins {
+        UpstreamOrigins {
+            kyfw: Some("https://kyfw.example.com".to_string()),
+            mobile: Some("https://mobile.example.com".to_string()),
+            search: Some("https://search.example.com".to_string()),
+            web: Some("https://www.example.com".to_string()),
+        }
+    }
+
+    fn audit_options(origins: UpstreamOrigins) -> AuditOptions {
+        AuditOptions {
+            date: "2026-12-12".to_string(),
+            origins,
+            ..AuditOptions::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn audit_targets_injected_origins_only() {
+        let transport = CaptureTransport::default();
+        run(&transport, &audit_options(example_origins()))
+            .await
+            .unwrap();
+
+        let urls = transport.urls.lock().unwrap();
+        assert!(!urls.is_empty());
+        assert!(
+            urls.iter()
+                .any(|url| url.starts_with("https://kyfw.example.com/")),
+            "巡检没有使用注入的 kyfw 入口：{urls:?}"
+        );
+        for url in urls.iter() {
+            assert!(!url.contains("12306.cn"), "巡检仍访问写死的主机：{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn audit_without_origins_reports_missing_entry() {
+        let transport = CaptureTransport::default();
+        let outcome = run(&transport, &audit_options(UpstreamOrigins::default()))
+            .await
+            .unwrap();
+
+        assert!(outcome.report.checks.iter().any(|check| {
+            check
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains("未配置 12306 在线入口 `kyfw`"))
+        }));
+        assert!(!outcome.report.ok);
+        assert!(
+            transport
+                .urls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|url| !url.contains("12306.cn"))
+        );
+    }
 
     #[test]
     fn status_merge_keeps_the_most_severe_result() {

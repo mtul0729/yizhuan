@@ -11,8 +11,8 @@ use train_core::{
 };
 
 use crate::online::{
-    HttpRequest, HttpResponse, LEFT_TICKET_INIT, LEFT_TICKET_REFERER, ONLINE_USER_AGENT,
-    OnlineTransport, STATION_NAMES, TRAIN_STATUS,
+    HttpRequest, HttpResponse, LEFT_TICKET_INIT_PATH, ONLINE_USER_AGENT, OnlineTransport,
+    PUNCTUALITY_REFERER_PATH, STATION_NAMES_PATH, TRAIN_STATUS_PATH,
 };
 use crate::urlencode::{form as form_encode, uri as encode_uri};
 
@@ -20,7 +20,6 @@ use super::checks_extra;
 use super::shape::{Shape, shape_of, shape_of_with};
 use super::{AuditIssue, AuditOptions, AuditStatus, CheckDraft, IssueKind};
 
-const KYFW: &str = "https://kyfw.12306.cn";
 const MIN_STATION_COUNT: usize = 1_000;
 
 fn left_ticket_shape(value: &Value) -> Shape {
@@ -82,6 +81,34 @@ impl AuditContext<'_> {
             .and_then(|table| find_station_code(table, name))
             .map(str::to_string)
     }
+
+    pub(crate) fn kyfw_url(&self, path: &str) -> Result<String, AuditIssue> {
+        self.options
+            .origins
+            .kyfw_url(path)
+            .map_err(|message| AuditIssue::new(IssueKind::Network, message))
+    }
+
+    pub(crate) fn mobile_url(&self, path: &str) -> Result<String, AuditIssue> {
+        self.options
+            .origins
+            .mobile_url(path)
+            .map_err(|message| AuditIssue::new(IssueKind::Network, message))
+    }
+
+    pub(crate) fn search_url(&self, path: &str) -> Result<String, AuditIssue> {
+        self.options
+            .origins
+            .search_url(path)
+            .map_err(|message| AuditIssue::new(IssueKind::Network, message))
+    }
+
+    pub(crate) fn web_referer(&self) -> Result<String, AuditIssue> {
+        self.options
+            .origins
+            .web_referer()
+            .map_err(|message| AuditIssue::new(IssueKind::Network, message))
+    }
 }
 
 pub(crate) async fn run_all(
@@ -111,7 +138,11 @@ pub(crate) async fn run_all(
 
 async fn check_station_names(context: &mut AuditContext<'_>) -> CheckDraft {
     let started = Instant::now();
-    let request = HttpRequest::get(STATION_NAMES, context.timeout).header("accept", "*/*");
+    let url = match context.kyfw_url(STATION_NAMES_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("station_names", "12306 站名表", started, issue),
+    };
+    let request = HttpRequest::get(url, context.timeout).header("accept", "*/*");
     let response = match context.send(&request).await {
         Ok(response) => response,
         Err(issue) => return error("station_names", "12306 站名表", started, issue),
@@ -173,7 +204,11 @@ async fn check_station_names(context: &mut AuditContext<'_>) -> CheckDraft {
 
 async fn check_left_ticket_init(context: &mut AuditContext<'_>) -> CheckDraft {
     let started = Instant::now();
-    let request = HttpRequest::get(LEFT_TICKET_INIT, context.timeout)
+    let url = match context.kyfw_url(LEFT_TICKET_INIT_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("left_ticket_init", "余票初始化", started, issue),
+    };
+    let request = HttpRequest::get(url, context.timeout)
         .header("accept", "text/html,application/xhtml+xml")
         .header("user-agent", ONLINE_USER_AGENT);
     let response = match context.send(&request).await {
@@ -228,9 +263,24 @@ async fn check_left_ticket_query(context: &mut AuditContext<'_>) -> CheckDraft {
     let mut session = session;
     let mut issues = Vec::new();
     let mut payload = None;
+    let origin = match context.options.origins.kyfw() {
+        Ok(origin) => origin.to_string(),
+        Err(message) => {
+            return error(
+                "left_ticket_query",
+                "余票查询",
+                started,
+                AuditIssue::new(IssueKind::Network, message),
+            );
+        }
+    };
+    let referer = match context.kyfw_url(LEFT_TICKET_INIT_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("left_ticket_query", "余票查询", started, issue),
+    };
     for attempt in 0..2 {
         let url = format!(
-            "{KYFW}/otn/{}?leftTicketDTO.train_date={}&leftTicketDTO.from_station={}\
+            "{origin}/otn/{}?leftTicketDTO.train_date={}&leftTicketDTO.from_station={}\
              &leftTicketDTO.to_station={}&purpose_codes=ADULT",
             session.path,
             form_encode(&context.options.date),
@@ -239,7 +289,7 @@ async fn check_left_ticket_query(context: &mut AuditContext<'_>) -> CheckDraft {
         );
         let mut request = HttpRequest::get(url, context.timeout)
             .header("accept", "application/json, text/javascript, */*; q=0.01")
-            .header("referer", LEFT_TICKET_REFERER)
+            .header("referer", &referer)
             .header("user-agent", ONLINE_USER_AGENT)
             .header("x-requested-with", "XMLHttpRequest");
         request.follow_redirects = false;
@@ -423,8 +473,23 @@ async fn check_ticket_price(context: &mut AuditContext<'_>) -> CheckDraft {
             "余票样本缺少车次内部编号、站序或席别编码",
         );
     };
+    let origin = match context.options.origins.kyfw() {
+        Ok(origin) => origin.to_string(),
+        Err(message) => {
+            return error(
+                "ticket_price",
+                "票价查询",
+                started,
+                AuditIssue::new(IssueKind::Network, message),
+            );
+        }
+    };
+    let referer = match context.kyfw_url(LEFT_TICKET_INIT_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("ticket_price", "票价查询", started, issue),
+    };
     let url = format!(
-        "{KYFW}/otn/leftTicket/queryTicketPrice?train_no={}&from_station_no={}\
+        "{origin}/otn/leftTicket/queryTicketPrice?train_no={}&from_station_no={}\
          &to_station_no={}&seat_types={}&train_date={}",
         form_encode(&sample.train_no),
         form_encode(&sample.from_station_no),
@@ -434,7 +499,7 @@ async fn check_ticket_price(context: &mut AuditContext<'_>) -> CheckDraft {
     );
     let mut request = HttpRequest::get(url, context.timeout)
         .header("accept", "application/json, text/javascript, */*; q=0.01")
-        .header("referer", LEFT_TICKET_REFERER)
+        .header("referer", &referer)
         .header("user-agent", ONLINE_USER_AGENT)
         .header("x-requested-with", "XMLHttpRequest");
     if !session.cookie.is_empty() {
@@ -506,22 +571,23 @@ async fn check_punctuality(context: &mut AuditContext<'_>) -> CheckDraft {
         form_encode(&sample.train),
         encode_uri(station).replace('%', "-")
     );
-    let request = HttpRequest::post(
-        TRAIN_STATUS,
-        body,
-        context.timeout.min(Duration::from_secs(8)),
-    )
-    .header("accept", "application/json, text/javascript, */*; q=0.01")
-    .header(
-        "content-type",
-        "application/x-www-form-urlencoded; charset=UTF-8",
-    )
-    .header(
-        "referer",
-        "https://kyfw.12306.cn/otn/view/onTimeOrLate.html",
-    )
-    .header("user-agent", ONLINE_USER_AGENT)
-    .header("x-requested-with", "XMLHttpRequest");
+    let url = match context.kyfw_url(TRAIN_STATUS_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("punctuality", "正晚点查询", started, issue),
+    };
+    let referer = match context.kyfw_url(PUNCTUALITY_REFERER_PATH) {
+        Ok(url) => url,
+        Err(issue) => return error("punctuality", "正晚点查询", started, issue),
+    };
+    let request = HttpRequest::post(url, body, context.timeout.min(Duration::from_secs(8)))
+        .header("accept", "application/json, text/javascript, */*; q=0.01")
+        .header(
+            "content-type",
+            "application/x-www-form-urlencoded; charset=UTF-8",
+        )
+        .header("referer", &referer)
+        .header("user-agent", ONLINE_USER_AGENT)
+        .header("x-requested-with", "XMLHttpRequest");
     let response = match context.send(&request).await {
         Ok(response) => response,
         Err(issue) => return error("punctuality", "正晚点查询", started, issue),

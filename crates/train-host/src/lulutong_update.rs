@@ -962,9 +962,17 @@ impl LuLuTongMaterializer<NetworkBridge> {
         let mut materializer = Self::with_bridge(cache_root, now_ms, NetworkBridge, Box::new(log));
         materializer.data_dir = data_dir.clone();
         if include_temp {
+            let origins =
+                crate::data_source::load_cached_origins(&data_dir).unwrap_or_else(|error| {
+                    eprintln!("读取在线入口失败，临客补录将不访问 12306：{error}");
+                    Default::default()
+                });
             materializer = materializer
-                .with_temp_port(data_dir, Box::new(NetworkTempSupplementPort))
-                .with_async_temp_port(Box::new(AsyncNetworkTempSupplementPort));
+                .with_temp_port(
+                    data_dir,
+                    Box::new(NetworkTempSupplementPort::new(origins.clone())),
+                )
+                .with_async_temp_port(Box::new(AsyncNetworkTempSupplementPort::new(origins)));
         }
         materializer
     }

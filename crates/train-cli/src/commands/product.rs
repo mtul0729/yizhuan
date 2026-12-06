@@ -14,6 +14,7 @@ use train_core::{
     journey_view::TightTransfer, search_product,
 };
 use train_host::data::{current_local_date, resolve_read_data_dir_with_source};
+use train_host::data_source::{UpstreamOrigins, load_cached_origins};
 use train_host::lulutong_update::LuLuTongMaterializer;
 use train_host::search::{open_query_discovery, validate_discovery_budget};
 use train_host::search_discovery::QueryDiscoveryPort;
@@ -37,6 +38,7 @@ struct CliSyncRunner {
     cache_dir: PathBuf,
     db_path: PathBuf,
     ttl_ms: i64,
+    origins: UpstreamOrigins,
 }
 
 impl SnapshotSyncRunner for CliSyncRunner {
@@ -66,6 +68,7 @@ impl SnapshotSyncRunner for CliSyncRunner {
             self.db_path.clone(),
             self.cache_dir.clone(),
             DEFAULT_IDENTITY_BUDGET,
+            self.origins.clone(),
             |line| eprintln!("[snapshots] {line}"),
         );
         let materializer = LuLuTongMaterializer::new(
@@ -92,6 +95,7 @@ struct CliSearchPorts {
     db_path: PathBuf,
     no_discover: bool,
     budget: usize,
+    origins: UpstreamOrigins,
 }
 
 impl SearchPorts for CliSearchPorts {
@@ -123,7 +127,11 @@ impl SearchPorts for CliSearchPorts {
                     None
                 }
             };
-        Some(Box::new(NetworkStoppedVerifier::new(store, now_ms)))
+        Some(Box::new(NetworkStoppedVerifier::new(
+            &self.origins,
+            store,
+            now_ms,
+        )))
     }
 }
 
@@ -384,6 +392,10 @@ pub(crate) fn run_search(args: SearchArgs) -> Result<()> {
     open_snapshots_db(&db_path)?;
     let cache_dir = train_host::data::resolve_snapshot_cache_dir(None);
     let started = Instant::now();
+    let origins = load_cached_origins(&data_dir).unwrap_or_else(|error| {
+        eprintln!("读取在线入口失败，联网增强将不可用：{error}");
+        Default::default()
+    });
     if args.verbose {
         eprintln!("[cli] 数据目录：{}（{source}）", data_dir.display());
     }
@@ -393,12 +405,14 @@ pub(crate) fn run_search(args: SearchArgs) -> Result<()> {
         cache_dir: cache_dir.clone(),
         db_path: db_path.clone(),
         ttl_ms: SEARCH_SYNC_TTL_MS,
+        origins: origins.clone(),
     };
     let ports = CliSearchPorts {
         data_dir: data_dir.clone(),
         db_path: db_path.clone(),
         no_discover: args.no_discover,
         budget: args.discover_budget as usize,
+        origins,
     };
     let failures: Mutex<HashMap<String, i64>> = Mutex::new(HashMap::new());
     let sync_config = args.sync.then_some(SnapshotSyncConfig {

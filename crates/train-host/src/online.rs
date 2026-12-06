@@ -24,17 +24,15 @@ pub use cache::{OnlineCache, SqliteOnlineCache};
 pub use http::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, OnlineTransport};
 pub use run::{OnlineRunOptions, run};
 
+use crate::data_source::UpstreamOrigins;
 use crate::upstream_signal::UpstreamSignal;
 use crate::urlencode::{form as form_encode, uri as encode_uri};
 use helpers::*;
 
-pub(crate) const KYFW_ORIGIN: &str = "https://kyfw.12306.cn";
-pub(crate) const LEFT_TICKET_INIT: &str = "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
-pub(crate) const STATION_NAMES: &str =
-    "https://kyfw.12306.cn/otn/resources/js/framework/station_name.js";
-pub(crate) const TRAIN_STATUS: &str = "https://kyfw.12306.cn/otn/zwdch/query";
-pub(crate) const LEFT_TICKET_REFERER: &str =
-    "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
+pub(crate) const LEFT_TICKET_INIT_PATH: &str = "/otn/leftTicket/init?linktypeid=dc";
+pub(crate) const STATION_NAMES_PATH: &str = "/otn/resources/js/framework/station_name.js";
+pub(crate) const TRAIN_STATUS_PATH: &str = "/otn/zwdch/query";
+pub(crate) const PUNCTUALITY_REFERER_PATH: &str = "/otn/view/onTimeOrLate.html";
 pub(crate) const ONLINE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
      (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SESSION_TTL_MS: i64 = 10 * 60 * 1000;
@@ -49,6 +47,7 @@ pub struct ClientOptions {
     pub cache_ttl_ms: i64,
     pub persist_ttl_ms: i64,
     pub price_ttl_ms: i64,
+    pub origins: UpstreamOrigins,
     pub now: std::sync::Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -59,6 +58,7 @@ impl Default for ClientOptions {
             cache_ttl_ms: 60_000,
             persist_ttl_ms: 5 * 60_000,
             price_ttl_ms: 6 * 60 * 60_000,
+            origins: UpstreamOrigins::default(),
             now: std::sync::Arc::new(|| jiff::Timestamp::now().as_millisecond()),
         }
     }
@@ -211,8 +211,9 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if let Some(table) = cached {
             return Ok(table);
         }
+        let url = self.options.origins.kyfw_url(STATION_NAMES_PATH)?;
         let response = self
-            .get_with_retry(STATION_NAMES, &[("accept", "*/*")], self.options.timeout())
+            .get_with_retry(&url, &[("accept", "*/*")], self.options.timeout())
             .await?;
         if !(200..300).contains(&response.status) {
             return Err(format!("12306 站名表返回 HTTP {}", response.status));
@@ -258,9 +259,10 @@ impl<T: OnlineTransport> OnlineClient<T> {
         if let Some(session) = cached {
             return Ok(session);
         }
+        let url = self.options.origins.kyfw_url(LEFT_TICKET_INIT_PATH)?;
         let response = self
             .get_with_retry(
-                LEFT_TICKET_INIT,
+                &url,
                 &[
                     ("accept", "text/html,application/xhtml+xml"),
                     ("user-agent", ONLINE_USER_AGENT),
@@ -313,8 +315,10 @@ impl<T: OnlineTransport> OnlineClient<T> {
         to_code: &str,
         allow_redirect: bool,
     ) -> Result<(serde_json::Value, Vec<String>), String> {
+        let origin = self.options.origins.kyfw()?;
+        let referer = self.options.origins.kyfw_url(LEFT_TICKET_INIT_PATH)?;
         let url = format!(
-            "{KYFW_ORIGIN}/otn/{}?leftTicketDTO.train_date={}&leftTicketDTO.from_station={}\
+            "{origin}/otn/{}?leftTicketDTO.train_date={}&leftTicketDTO.from_station={}\
              &leftTicketDTO.to_station={}&purpose_codes=ADULT",
             session.path,
             form_encode(date),
@@ -323,7 +327,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
         );
         let mut request = HttpRequest::get(url, self.options.timeout())
             .header("accept", "application/json, text/javascript, */*; q=0.01")
-            .header("referer", LEFT_TICKET_REFERER)
+            .header("referer", &referer)
             .header("user-agent", ONLINE_USER_AGENT)
             .header("x-requested-with", "XMLHttpRequest");
         request.follow_redirects = false;
@@ -410,8 +414,10 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             return Ok(prices);
         }
+        let origin = self.options.origins.kyfw()?;
+        let referer = self.options.origins.kyfw_url(LEFT_TICKET_INIT_PATH)?;
         let url = format!(
-            "{KYFW_ORIGIN}/otn/leftTicket/queryTicketPrice?train_no={}&from_station_no={}\
+            "{origin}/otn/leftTicket/queryTicketPrice?train_no={}&from_station_no={}\
              &to_station_no={}&seat_types={}&train_date={}",
             form_encode(&input.train_no),
             form_encode(&input.from_station_no),
@@ -421,7 +427,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
         );
         let mut request = HttpRequest::get(url, self.options.timeout())
             .header("accept", "application/json, text/javascript, */*; q=0.01")
-            .header("referer", LEFT_TICKET_REFERER)
+            .header("referer", &referer)
             .header("user-agent", ONLINE_USER_AGENT)
             .header("x-requested-with", "XMLHttpRequest");
         if !input.cookie.is_empty() {
@@ -463,16 +469,15 @@ impl<T: OnlineTransport> OnlineClient<T> {
             encode_uri(station).replace('%', "-")
         );
         let timeout = Duration::from_millis(self.options.timeout_ms.min(8_000));
-        let request = HttpRequest::post(TRAIN_STATUS, body, timeout)
+        let url = self.options.origins.kyfw_url(TRAIN_STATUS_PATH)?;
+        let referer = self.options.origins.kyfw_url(PUNCTUALITY_REFERER_PATH)?;
+        let request = HttpRequest::post(url, body, timeout)
             .header("accept", "application/json, text/javascript, */*; q=0.01")
             .header(
                 "content-type",
                 "application/x-www-form-urlencoded; charset=UTF-8",
             )
-            .header(
-                "referer",
-                "https://kyfw.12306.cn/otn/view/onTimeOrLate.html",
-            )
+            .header("referer", &referer)
             .header("user-agent", ONLINE_USER_AGENT)
             .header("x-requested-with", "XMLHttpRequest");
         let response = self.send(&request).await?;

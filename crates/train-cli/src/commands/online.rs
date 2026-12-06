@@ -3,6 +3,7 @@ use train_core::{
     is_iso_date, normalize_online_train_code, online_stops_from_train, pick_online_train,
 };
 use train_host::data::{current_local_date, load_search_data};
+use train_host::data_source::load_cached_origins;
 use train_host::{online, snapshots};
 
 use crate::args::OnlineArgs;
@@ -47,6 +48,7 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    let origins = load_cached_origins(&args.data_dir).map_err(anyhow::Error::msg)?;
     runtime.block_on(online::run(online::OnlineRunOptions {
         train: &train,
         date: &date,
@@ -55,6 +57,7 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
         seat_change: args.seat_change,
         stops,
         cache,
+        origins,
         json: args.json,
     }))
 }

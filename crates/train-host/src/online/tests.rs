@@ -61,6 +61,12 @@ fn now() -> i64 {
 
 fn options() -> ClientOptions {
     ClientOptions {
+        origins: UpstreamOrigins {
+            kyfw: Some("https://kyfw.example.com".to_string()),
+            mobile: Some("https://mobile.example.com".to_string()),
+            search: Some("https://search.example.com".to_string()),
+            web: Some("https://www.example.com".to_string()),
+        },
         now: Arc::new(now),
         ..ClientOptions::default()
     }
@@ -193,16 +199,35 @@ async fn queries_availability_with_session_prices_and_punctuality() {
         .iter()
         .find(|call| call.url.contains("leftTicket/queryG"))
         .unwrap();
+    assert!(
+        lookup
+            .url
+            .starts_with("https://kyfw.example.com/otn/leftTicket/queryG")
+    );
     assert_eq!(header(lookup, "cookie"), Some("JSESSIONID=test-session"));
+    assert_eq!(
+        header(lookup, "referer"),
+        Some("https://kyfw.example.com/otn/leftTicket/init?linktypeid=dc")
+    );
     let price = calls
         .iter()
         .find(|call| call.url.contains("queryTicketPrice"))
         .unwrap();
+    assert!(
+        price
+            .url
+            .starts_with("https://kyfw.example.com/otn/leftTicket/queryTicketPrice")
+    );
     assert_eq!(header(price, "cookie"), Some("JSESSIONID=test-session"));
     let status = calls
         .iter()
         .find(|call| call.url.contains("zwdch/query"))
         .unwrap();
+    assert_eq!(status.url, "https://kyfw.example.com/otn/zwdch/query");
+    assert_eq!(
+        header(status, "referer"),
+        Some("https://kyfw.example.com/otn/view/onTimeOrLate.html")
+    );
     assert!(header(status, "cookie").is_none());
     assert!(
         status
@@ -211,6 +236,31 @@ async fn queries_availability_with_session_prices_and_punctuality() {
             .unwrap()
             .contains("cz=%E5%8C%97%E4%BA%AC%E5%8D%97")
     );
+}
+
+#[tokio::test]
+async fn missing_origins_degrades_without_touching_upstream() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let transport = MockTransport {
+        calls: calls.clone(),
+        handler: Arc::new(|_| Err("缺少入口时不应请求上游".to_string())),
+    };
+    let client = OnlineClient::new(
+        transport,
+        ClientOptions {
+            now: Arc::new(now),
+            ..ClientOptions::default()
+        },
+    );
+    let result = client.query(&query("2026-12-05")).await;
+
+    assert_eq!(result.availability.status, "unavailable");
+    assert_eq!(result.availability.reason.as_deref(), Some("error"));
+    assert_eq!(
+        result.availability.message.as_deref(),
+        Some("未配置 12306 在线入口 `kyfw`。请更新数据源配置。")
+    );
+    assert!(calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

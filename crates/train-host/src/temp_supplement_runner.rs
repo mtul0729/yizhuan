@@ -15,6 +15,7 @@ use train_core::{
     RunStatus, StagedSnapshotCommit, StationBoardResult, TimetableRecord, TrainIdentityRecord,
 };
 
+use crate::data_source::UpstreamOrigins;
 use crate::service_status::{check_train_running, check_train_running_async};
 use crate::station_board::{fetch_station_board, fetch_station_board_async};
 use crate::train_stops::{fetch_train_stops, fetch_train_stops_async};
@@ -53,7 +54,15 @@ pub trait AsyncTempSupplementPort: Send {
 }
 
 /// 真实网络实现：车站大屏、开行状态与单趟停站都走 12306。
-pub struct NetworkTempSupplementPort;
+pub struct NetworkTempSupplementPort {
+    origins: UpstreamOrigins,
+}
+
+impl NetworkTempSupplementPort {
+    pub fn new(origins: UpstreamOrigins) -> Self {
+        Self { origins }
+    }
+}
 
 impl TempSupplementPort for NetworkTempSupplementPort {
     fn discover(
@@ -63,15 +72,15 @@ impl TempSupplementPort for NetworkTempSupplementPort {
         stations: &[String],
         log: &mut dyn FnMut(&str),
     ) -> Result<StationBoardResult, String> {
-        fetch_station_board(runtime_dir, service_date, stations, log)
+        fetch_station_board(&self.origins, runtime_dir, service_date, stations, log)
     }
 
     fn check_running(&mut self, code: &str, service_date: &str) -> RunStatus {
-        check_train_running(code, service_date)
+        check_train_running(&self.origins, code, service_date)
     }
 
     fn fetch_stops(&mut self, train_no: &str, service_date: &str) -> Result<Vec<String>, String> {
-        fetch_train_stops(train_no, service_date)
+        fetch_train_stops(&self.origins, train_no, service_date)
     }
 
     fn sleep_ms(&mut self, millis: u64) {
@@ -80,7 +89,15 @@ impl TempSupplementPort for NetworkTempSupplementPort {
 }
 
 /// 真实异步网络实现：由调用方决定何时等待，不占用阻塞池。
-pub struct AsyncNetworkTempSupplementPort;
+pub struct AsyncNetworkTempSupplementPort {
+    origins: UpstreamOrigins,
+}
+
+impl AsyncNetworkTempSupplementPort {
+    pub fn new(origins: UpstreamOrigins) -> Self {
+        Self { origins }
+    }
+}
 
 #[async_trait]
 impl AsyncTempSupplementPort for AsyncNetworkTempSupplementPort {
@@ -91,11 +108,11 @@ impl AsyncTempSupplementPort for AsyncNetworkTempSupplementPort {
         stations: &[String],
         log: &(dyn for<'a> Fn(&'a str) + Send + Sync),
     ) -> Result<StationBoardResult, String> {
-        fetch_station_board_async(runtime_dir, service_date, stations, log).await
+        fetch_station_board_async(&self.origins, runtime_dir, service_date, stations, log).await
     }
 
     async fn check_running(&mut self, code: &str, service_date: &str) -> RunStatus {
-        check_train_running_async(code, service_date).await
+        check_train_running_async(&self.origins, code, service_date).await
     }
 
     async fn fetch_stops(
@@ -103,7 +120,7 @@ impl AsyncTempSupplementPort for AsyncNetworkTempSupplementPort {
         train_no: &str,
         service_date: &str,
     ) -> Result<Vec<String>, String> {
-        fetch_train_stops_async(train_no, service_date).await
+        fetch_train_stops_async(&self.origins, train_no, service_date).await
     }
 
     async fn sleep_ms(&mut self, millis: u64) {

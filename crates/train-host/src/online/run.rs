@@ -1,6 +1,8 @@
 use anyhow::{Result, anyhow};
 use train_core::{format_online_result, format_seat_change_result, parse_online_query};
 
+use crate::data_source::UpstreamOrigins;
+
 use super::{ClientOptions, HttpTransport, OnlineCache, OnlineClient, SeatStops};
 
 pub struct OnlineRunOptions<'a> {
@@ -11,6 +13,7 @@ pub struct OnlineRunOptions<'a> {
     pub seat_change: bool,
     pub stops: Option<SeatStops>,
     pub cache: Option<Box<dyn OnlineCache>>,
+    pub origins: UpstreamOrigins,
     pub json: bool,
 }
 
@@ -18,7 +21,13 @@ pub struct OnlineRunOptions<'a> {
 pub async fn run(options: OnlineRunOptions<'_>) -> Result<()> {
     let query = parse_online_query(options.train, options.date, options.from, options.to)
         .map_err(|error| anyhow!(error))?;
-    let mut client = OnlineClient::new(HttpTransport, ClientOptions::default());
+    let mut client = OnlineClient::new(
+        HttpTransport,
+        ClientOptions {
+            origins: options.origins,
+            ..ClientOptions::default()
+        },
+    );
     if let Some(cache) = options.cache {
         client = client.with_cache(cache);
     }

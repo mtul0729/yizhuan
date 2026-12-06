@@ -8,6 +8,7 @@ use train_core::ParsedUpcomingTrips;
 use train_host::account::{
     AccountClient, AccountError, AccountOptions, AccountQrPoll, AccountQrStart, AccountStatus,
 };
+use train_host::data_source::UpstreamOrigins;
 use train_host::online::HttpTransport;
 
 /// 可注入的账号入口；测试用它替换真实 12306 访问。
@@ -25,9 +26,13 @@ pub struct LocalAccountRunner {
 }
 
 impl LocalAccountRunner {
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, origins: UpstreamOrigins) -> Self {
         let session_path = data_dir.join("account").join("session.json");
-        let options = AccountOptions::default().with_session_path(session_path);
+        let options = AccountOptions {
+            origins,
+            ..AccountOptions::default()
+        }
+        .with_session_path(session_path);
         Self {
             client: Mutex::new(AccountClient::new(HttpTransport, options)),
         }

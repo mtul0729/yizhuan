@@ -4,6 +4,7 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use train_core::{OnlineEnhancementResult, OnlineQuery, SeatChangeResult};
+use train_host::data_source::UpstreamOrigins;
 use train_host::online::{
     ClientOptions, HttpTransport, OnlineClient, SeatStops, SqliteOnlineCache,
 };
@@ -25,9 +26,15 @@ pub struct LocalOnlineRunner {
 }
 
 impl LocalOnlineRunner {
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, origins: UpstreamOrigins) -> Self {
         let db_path = resolve_snapshot_db(data_dir, None);
-        let mut client = OnlineClient::new(HttpTransport, ClientOptions::default());
+        let mut client = OnlineClient::new(
+            HttpTransport,
+            ClientOptions {
+                origins,
+                ..ClientOptions::default()
+            },
+        );
         if db_path.is_file()
             && let Ok(cache) =
                 SqliteOnlineCache::open(&db_path, jiff::Timestamp::now().as_millisecond())

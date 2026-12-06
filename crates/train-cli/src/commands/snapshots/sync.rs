@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use train_core::{DEFAULT_SNAPSHOT_MAX_ATTEMPTS, SnapshotSynchronizer, is_iso_date};
 use train_host::data::{resolve_snapshot_cache_dir, resolve_writable_data_dir};
+use train_host::data_source::load_cached_origins;
 use train_host::lulutong_update::{AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_async};
 use train_host::snapshots::{
     DEFAULT_IDENTITY_BUDGET, IdentityFiller, SqliteSnapshotLedger, resolve_snapshot_db,
@@ -31,10 +32,15 @@ pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
     let now_ms = jiff::Timestamp::now().as_millisecond();
     let mut ledger = SqliteSnapshotLedger::open(&db_path)?;
     let json = args.json;
+    let origins = load_cached_origins(&data_dir).unwrap_or_else(|error| {
+        eprintln!("读取在线入口失败，车次身份补全将跳过 12306 搜索：{error}");
+        Default::default()
+    });
     let identity = IdentityFiller::new(
         db_path.clone(),
         cache_dir.clone(),
         DEFAULT_IDENTITY_BUDGET,
+        origins.clone(),
         move |line| {
             if json {
                 eprintln!("[snapshots] {line}");

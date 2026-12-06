@@ -7,6 +7,7 @@ use train_core::{TrainIdentityFiller, TrainIdentityRecord};
 
 use super::{SqliteIdentityStore, import_station_codes_from_runtime};
 use crate::blocking::{BlockingBridge, TokioBlockingBridge, run as blocking_run};
+use crate::data_source::UpstreamOrigins;
 use crate::train_identity;
 
 /// 一次同步默认补多少趟车次身份；HTTP 与 CLI 共用。
@@ -17,6 +18,7 @@ pub struct IdentityFiller {
     db_path: PathBuf,
     cache_dir: PathBuf,
     budget: usize,
+    origins: UpstreamOrigins,
     log: Arc<dyn Fn(&str) + Send + Sync>,
     bridge: Arc<dyn BlockingBridge>,
 }
@@ -26,12 +28,14 @@ impl IdentityFiller {
         db_path: PathBuf,
         cache_dir: PathBuf,
         budget: usize,
+        origins: UpstreamOrigins,
         log: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
         Self {
             db_path,
             cache_dir,
             budget,
+            origins,
             log: Arc::new(log),
             bridge: Arc::new(TokioBlockingBridge),
         }
@@ -75,6 +79,7 @@ impl IdentityFiller {
             }
             let mut log = |line: &str| (self.log)(line);
             let fetch = train_identity::fetch_train_numbers_with_usage(
+                &self.origins,
                 &missing,
                 service_date,
                 remaining,
@@ -176,6 +181,7 @@ impl IdentityFiller {
             }
             let mut log = |line: &str| (self.log)(line);
             let fetch = train_identity::fetch_train_numbers_with_usage_async(
+                &self.origins,
                 &missing,
                 service_date,
                 remaining,

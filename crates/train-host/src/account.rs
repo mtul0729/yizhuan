@@ -12,19 +12,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use train_core::{ParsedUpcomingTrips, parse_upcoming_orders};
 
+use crate::data_source::UpstreamOrigins;
 use crate::online::{HttpMethod, HttpRequest, HttpResponse, OnlineTransport};
 
-pub(crate) const KYFW: &str = "https://kyfw.12306.cn";
-pub(crate) const LOGIN_PAGE: &str = "https://kyfw.12306.cn/otn/resources/login.html";
-pub(crate) const CREATE_QR: &str = "https://kyfw.12306.cn/passport/web/create-qr64";
-pub(crate) const CHECK_QR: &str = "https://kyfw.12306.cn/passport/web/checkqr";
-pub(crate) const UAMTK: &str = "https://kyfw.12306.cn/passport/web/auth/uamtk";
-pub(crate) const UAMAUTHCLIENT: &str = "https://kyfw.12306.cn/otn/uamauthclient";
-pub(crate) const CHECK_USER: &str = "https://kyfw.12306.cn/otn/login/checkUser";
-pub(crate) const QUERY_NO_COMPLETE: &str =
-    "https://kyfw.12306.cn/otn/queryOrder/queryMyOrderNoComplete";
-pub(crate) const QUERY_ORDERS: &str = "https://kyfw.12306.cn/otn/queryOrder/queryMyOrder";
-pub(crate) const ORDER_REFERER: &str = "https://kyfw.12306.cn/otn/queryOrder/initNoComplete";
+pub(crate) const LOGIN_PAGE_PATH: &str = "/otn/resources/login.html";
+pub(crate) const CREATE_QR_PATH: &str = "/passport/web/create-qr64";
+pub(crate) const CHECK_QR_PATH: &str = "/passport/web/checkqr";
+pub(crate) const UAMTK_PATH: &str = "/passport/web/auth/uamtk";
+pub(crate) const UAMAUTHCLIENT_PATH: &str = "/otn/uamauthclient";
+pub(crate) const CHECK_USER_PATH: &str = "/otn/login/checkUser";
+pub(crate) const QUERY_NO_COMPLETE_PATH: &str = "/otn/queryOrder/queryMyOrderNoComplete";
+pub(crate) const QUERY_ORDERS_PATH: &str = "/otn/queryOrder/queryMyOrder";
+pub(crate) const ORDER_REFERER_PATH: &str = "/otn/queryOrder/initNoComplete";
+pub(crate) const LOGIN_REDIRECT_PATH: &str = "/otn/passport?redirect=/otn/login/userLogin";
 
 const ACCOUNT_TIMEOUT_MS: u64 = 10_000;
 const QR_TTL_MS: i64 = 30_000;
@@ -97,6 +97,7 @@ impl std::error::Error for AccountError {}
 pub struct AccountOptions {
     pub timeout_ms: u64,
     pub session_path: Option<PathBuf>,
+    pub origins: UpstreamOrigins,
     pub now: std::sync::Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -105,6 +106,7 @@ impl Default for AccountOptions {
         Self {
             timeout_ms: ACCOUNT_TIMEOUT_MS,
             session_path: None,
+            origins: UpstreamOrigins::default(),
             now: std::sync::Arc::new(|| jiff::Timestamp::now().as_millisecond()),
         }
     }
@@ -191,8 +193,10 @@ impl<T: OnlineTransport> AccountClient<T> {
 
     pub async fn start_qr(&mut self) -> Result<AccountQrStart, String> {
         self.prune_pending();
+        let create_qr = self.options.origins.kyfw_url(CREATE_QR_PATH)?;
+        let login_page = self.options.origins.kyfw_url(LOGIN_PAGE_PATH)?;
         let payload = self
-            .post(CREATE_QR, &[("appid", "otn")], LOGIN_PAGE, None, false)
+            .post(&create_qr, &[("appid", "otn")], &login_page, None, false)
             .await?;
         let code = number_code(&payload, "result_code");
         if !code.is_empty() && code != "0" {
@@ -240,11 +244,13 @@ impl<T: OnlineTransport> AccountClient<T> {
             });
         }
         let uuid = self.pending[position].1.uuid.clone();
+        let check_qr = self.options.origins.kyfw_url(CHECK_QR_PATH)?;
+        let login_page = self.options.origins.kyfw_url(LOGIN_PAGE_PATH)?;
         let payload = self
             .post(
-                CHECK_QR,
+                &check_qr,
                 &[("uuid", uuid.as_str()), ("appid", "otn")],
-                LOGIN_PAGE,
+                &login_page,
                 None,
                 false,
             )
@@ -297,21 +303,36 @@ impl<T: OnlineTransport> AccountClient<T> {
 
     pub async fn upcoming_trips(&mut self) -> Result<ParsedUpcomingTrips, AccountError> {
         self.ensure_logged_in().await?;
-        self.post(QUERY_NO_COMPLETE, &[], ORDER_REFERER, None, true)
+        let no_complete = self
+            .options
+            .origins
+            .kyfw_url(QUERY_NO_COMPLETE_PATH)
+            .map_err(AccountError::Failed)?;
+        let orders = self
+            .options
+            .origins
+            .kyfw_url(QUERY_ORDERS_PATH)
+            .map_err(AccountError::Failed)?;
+        let referer = self
+            .options
+            .origins
+            .kyfw_url(ORDER_REFERER_PATH)
+            .map_err(AccountError::Failed)?;
+        self.post(&no_complete, &[], &referer, None, true)
             .await
             .map_err(AccountError::Failed)?;
         let start = self.beijing_date(0);
         let end = self.beijing_date(30);
         let payload = self
             .post(
-                QUERY_ORDERS,
+                &orders,
                 &[
                     ("queryType", "2"),
                     ("queryStartDate", start.as_str()),
                     ("queryEndDate", end.as_str()),
                     ("query_where", "G"),
                 ],
-                ORDER_REFERER,
+                &referer,
                 None,
                 true,
             )
@@ -333,8 +354,18 @@ impl<T: OnlineTransport> AccountClient<T> {
                 "登录状态已失效，请重新扫码".to_string(),
             ));
         }
+        let check_user = self
+            .options
+            .origins
+            .kyfw_url(CHECK_USER_PATH)
+            .map_err(AccountError::Failed)?;
+        let referer = self
+            .options
+            .origins
+            .kyfw_url(ORDER_REFERER_PATH)
+            .map_err(AccountError::Failed)?;
         let payload = self
-            .post(CHECK_USER, &[], ORDER_REFERER, None, false)
+            .post(&check_user, &[], &referer, None, false)
             .await
             .map_err(|error| AccountError::Failed(format!("12306 登录状态核验失败：{error}")))?;
         let data = object_of(payload.get("data"));
@@ -376,8 +407,12 @@ impl<T: OnlineTransport> AccountClient<T> {
         generation: u64,
         timeout: Option<Duration>,
     ) -> Result<AccountStatus, String> {
+        let uamtk = self.options.origins.kyfw_url(UAMTK_PATH)?;
+        let login_page = self.options.origins.kyfw_url(LOGIN_PAGE_PATH)?;
+        let redirect = self.options.origins.kyfw_url(LOGIN_REDIRECT_PATH)?;
+        let uamauthclient = self.options.origins.kyfw_url(UAMAUTHCLIENT_PATH)?;
         let first = self
-            .post(UAMTK, &[("appid", "otn")], LOGIN_PAGE, timeout, false)
+            .post(&uamtk, &[("appid", "otn")], &login_page, timeout, false)
             .await?;
         let ticket = ["newapptk", "apptk", "tk"]
             .iter()
@@ -388,9 +423,9 @@ impl<T: OnlineTransport> AccountClient<T> {
         }
         let second = self
             .post(
-                UAMAUTHCLIENT,
+                &uamauthclient,
                 &[("tk", ticket.as_str())],
-                "https://kyfw.12306.cn/otn/passport?redirect=/otn/login/userLogin",
+                &redirect,
                 timeout,
                 false,
             )
@@ -432,7 +467,10 @@ impl<T: OnlineTransport> AccountClient<T> {
                 "content-type".to_string(),
                 "application/x-www-form-urlencoded; charset=UTF-8".to_string(),
             ),
-            ("origin".to_string(), KYFW.to_string()),
+            (
+                "origin".to_string(),
+                self.options.origins.kyfw()?.to_string(),
+            ),
             ("referer".to_string(), referer.to_string()),
             ("user-agent".to_string(), USER_AGENT.to_string()),
             ("x-requested-with".to_string(), "XMLHttpRequest".to_string()),

@@ -18,6 +18,7 @@ use train_core::{
 };
 
 use crate::blocking::{BlockingBridge, run as blocking_run};
+use crate::data_source::UpstreamOrigins;
 use crate::snapshots::{SqliteDiscoveryStatsStore, SqliteJsonCache, SqliteSnapshotLedger};
 use crate::{station_board, train_stops};
 
@@ -39,7 +40,15 @@ pub trait DiscoveryNet: Send + Sync {
 }
 
 /// 真实 12306 网络实现。
-pub struct RealDiscoveryNet;
+pub struct RealDiscoveryNet {
+    origins: UpstreamOrigins,
+}
+
+impl RealDiscoveryNet {
+    pub fn new(origins: UpstreamOrigins) -> Self {
+        Self { origins }
+    }
+}
 
 #[async_trait]
 impl DiscoveryNet for RealDiscoveryNet {
@@ -50,6 +59,7 @@ impl DiscoveryNet for RealDiscoveryNet {
         station_names: &[String],
     ) -> Result<StationBoardResult, String> {
         station_board::fetch_station_board_async(
+            &self.origins,
             runtime_dir,
             service_date,
             station_names,
@@ -59,7 +69,7 @@ impl DiscoveryNet for RealDiscoveryNet {
     }
 
     async fn train_stops(&self, train_no: &str, service_date: &str) -> Result<Vec<String>, String> {
-        train_stops::fetch_train_stops_async(train_no, service_date).await
+        train_stops::fetch_train_stops_async(&self.origins, train_no, service_date).await
     }
 }
 
@@ -91,13 +101,20 @@ pub trait QueryDiscoveryPort {
 pub struct QueryDiscovery {
     runtime_dir: PathBuf,
     budget: usize,
+    origins: UpstreamOrigins,
     ledger: SqliteSnapshotLedger,
     cache: SqliteJsonCache,
     stats: SqliteDiscoveryStatsStore,
 }
 
 impl QueryDiscovery {
-    pub fn open(db_path: &Path, runtime_dir: &Path, budget: usize, now_ms: i64) -> Result<Self> {
+    pub fn open(
+        db_path: &Path,
+        runtime_dir: &Path,
+        budget: usize,
+        now_ms: i64,
+        origins: UpstreamOrigins,
+    ) -> Result<Self> {
         let ledger = SqliteSnapshotLedger::open(db_path)
             .with_context(|| format!("打开快照账本失败：{}", db_path.display()))?;
         let cache = SqliteJsonCache::open(db_path, now_ms)
@@ -107,6 +124,7 @@ impl QueryDiscovery {
         Ok(Self {
             runtime_dir: runtime_dir.to_path_buf(),
             budget,
+            origins,
             ledger,
             cache,
             stats,
@@ -133,12 +151,19 @@ impl QueryDiscovery {
             log: None,
         };
         let runtime_dir = self.runtime_dir.clone();
+        let origins = self.origins.clone();
         let mut board_log = |line: &str| eprintln!("[补全] {line}");
         let mut discover = |date: &str, stations: &[String]| {
-            station_board::fetch_station_board(&runtime_dir, date, stations, &mut board_log)
+            station_board::fetch_station_board(
+                &origins,
+                &runtime_dir,
+                date,
+                stations,
+                &mut board_log,
+            )
         };
         let mut fetch = |train_no: &str, service_date: &str| {
-            train_stops::fetch_train_stops(train_no, service_date)
+            train_stops::fetch_train_stops(&origins, train_no, service_date)
         };
         discover_window_trains(
             &options,
@@ -240,6 +265,7 @@ impl AsyncQueryDiscovery {
         runtime_dir: &Path,
         budget: usize,
         now_ms: i64,
+        origins: UpstreamOrigins,
         bridge: Arc<dyn BlockingBridge>,
     ) -> Result<Self> {
         Self::open_with_net(
@@ -248,7 +274,7 @@ impl AsyncQueryDiscovery {
             budget,
             now_ms,
             bridge,
-            Arc::new(RealDiscoveryNet),
+            Arc::new(RealDiscoveryNet::new(origins)),
         )
     }
 
@@ -612,6 +638,15 @@ mod tests {
     use crate::snapshots::open_snapshots_db;
 
     const NOW: i64 = 1_796_119_200_000;
+
+    fn test_origins() -> UpstreamOrigins {
+        UpstreamOrigins {
+            kyfw: Some("https://kyfw.example.com".to_string()),
+            mobile: Some("https://mobile.example.com".to_string()),
+            search: Some("https://search.example.com".to_string()),
+            web: Some("https://www.example.com".to_string()),
+        }
+    }
     const DATE: &str = "2026-12-07";
     static TEMP_TREE_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -681,13 +716,15 @@ mod tests {
         seed_db(&sync_db, blocks, candidates.clone());
         seed_db(&async_db, blocks, candidates);
 
-        let mut sync = QueryDiscovery::open(&sync_db, &tree.0, budget, NOW).unwrap();
+        let mut sync =
+            QueryDiscovery::open(&sync_db, &tree.0, budget, NOW, test_origins()).unwrap();
         let sync_result = sync.direct(DATE, from, to).unwrap();
         let mut async_discovery = AsyncQueryDiscovery::open(
             &async_db,
             &tree.0,
             budget,
             NOW,
+            test_origins(),
             Arc::new(TokioBlockingBridge),
         )
         .unwrap();

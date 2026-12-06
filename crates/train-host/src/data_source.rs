@@ -412,6 +412,20 @@ pub async fn load_file(path: &Path) -> Result<Option<DataSourceFile>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("读取数据源设置失败：{error}")),
     };
+    parse_file(&text)
+}
+
+/// 同步读取本地设置文件；服务启动和 CLI 外壳在进入异步上下文前使用。
+pub fn load_file_sync(path: &Path) -> Result<Option<DataSourceFile>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("读取数据源设置失败：{error}")),
+    };
+    parse_file(&text)
+}
+
+fn parse_file(text: &str) -> Result<Option<DataSourceFile>, String> {
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -419,6 +433,36 @@ pub async fn load_file(path: &Path) -> Result<Option<DataSourceFile>, String> {
         .map_err(|error| format!("数据源设置解析失败：{error}"))?;
     file.validate()?;
     Ok(Some(file))
+}
+
+/// 只读本地缓存的上游配置，不联网。`path` 来源优先读取目标文件，
+/// 读取失败时回落到上次校验成功的缓存。
+pub fn load_config_sync(path: &Path) -> Result<Option<DataSourceConfig>, String> {
+    let Some(file) = load_file_sync(path)? else {
+        return Ok(None);
+    };
+    if let Some(source_path) = &file.path {
+        match load_document_sync(Path::new(source_path)) {
+            Ok(config) => return Ok(Some(config)),
+            Err(_) if file.config.is_some() => return Ok(file.config),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(file.config)
+}
+
+fn load_document_sync(path: &Path) -> Result<DataSourceConfig, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("读取本地数据源失败：{error}"))?;
+    parse_source_document(&text)
+}
+
+/// 读取与 `data_dir` 同级的数据源设置中缓存的在线入口；缺失时返回空集合。
+pub fn load_cached_origins(data_dir: &Path) -> Result<UpstreamOrigins, String> {
+    let path = path_for_data_dir(data_dir);
+    Ok(load_config_sync(&path)?
+        .map(|config| config.origins)
+        .unwrap_or_default())
 }
 
 pub async fn save_file(path: &Path, file: &DataSourceFile) -> Result<(), String> {
@@ -897,6 +941,34 @@ mod tests {
         assert!(loaded.config.unwrap().capabilities().incremental_update);
         clear_file(&path).await.unwrap();
         assert!(load_file(&path).await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn loads_cached_origins_without_network() {
+        let root = std::env::temp_dir().join(format!(
+            "yizhuan-origin-cache-test-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_millisecond()
+        ));
+        let data_dir = root.join("data");
+        let path = path_for_data_dir(&data_dir);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = DataSourceFile {
+            schema: DATA_SOURCE_SCHEMA,
+            url: Some("https://example.com/source.json".to_string()),
+            path: None,
+            config: Some(sample()),
+        };
+        std::fs::write(&path, serde_json::to_string(&file).unwrap()).unwrap();
+
+        let origins = load_cached_origins(&data_dir).unwrap();
+        assert_eq!(origins.kyfw.as_deref(), Some("https://kyfw.example.com"));
+        assert_eq!(
+            origins.mobile.as_deref(),
+            Some("https://mobile.example.com")
+        );
+        assert_eq!(origins.web_referer().unwrap(), "https://kyfw.example.com/");
         let _ = std::fs::remove_dir_all(root);
     }
 

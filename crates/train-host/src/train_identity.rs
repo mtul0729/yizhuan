@@ -7,11 +7,12 @@ use std::time::Duration;
 use serde_json::Value;
 use train_core::service_calendar::base_code;
 
+use crate::data_source::UpstreamOrigins;
 use crate::http_client;
 use crate::upstream_signal::HttpResponse;
 use crate::urlencode::component as encode_query;
 
-pub(crate) const SEARCH_URL: &str = "https://search.12306.cn/search/v1/train/search";
+pub(crate) const SEARCH_PATH: &str = "/search/v1/train/search";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
 const PREFIX_LENGTHS: [usize; 3] = [2, 3, 4];
@@ -25,37 +26,56 @@ pub struct TrainNumberFetch {
 
 /// 按车次前缀从 12306 搜索接口补 `train_no`，只补给定车次。
 pub fn fetch_train_numbers(
+    origins: &UpstreamOrigins,
     codes: &[String],
     travel_date: &str,
     budget: usize,
     log: &mut dyn FnMut(&str),
 ) -> HashMap<String, String> {
-    fetch_train_numbers_with_usage(codes, travel_date, budget, log).found
+    fetch_train_numbers_with_usage(origins, codes, travel_date, budget, log).found
 }
 
 /// 与 `fetch_train_numbers` 相同，但同时返回消耗的请求预算。
 pub fn fetch_train_numbers_with_usage(
+    origins: &UpstreamOrigins,
     codes: &[String],
     travel_date: &str,
     budget: usize,
     log: &mut dyn FnMut(&str),
 ) -> TrainNumberFetch {
+    let Ok(base_url) = origins.search_url(SEARCH_PATH) else {
+        log("未配置 12306 搜索入口 `search`，跳过车次身份补全");
+        return TrainNumberFetch::default();
+    };
     let mut fetch = |url: &str| {
         crate::pacing::wait_blocking(crate::pacing::Lane::TrainIdentity);
         request_text(url)
     };
     let mut sleep = |ms: u64| thread::sleep(Duration::from_millis(ms));
-    fetch_train_numbers_with_usage_with(codes, travel_date, budget, log, &mut fetch, &mut sleep)
+    fetch_train_numbers_with_usage_with(
+        codes,
+        travel_date,
+        budget,
+        base_url,
+        log,
+        &mut fetch,
+        &mut sleep,
+    )
 }
 
 /// 异步版本；前缀合并、预算与限速顺序与同步实现完全一致。
 pub async fn fetch_train_numbers_with_usage_async(
+    origins: &UpstreamOrigins,
     codes: &[String],
     travel_date: &str,
     budget: usize,
     log: &mut (dyn FnMut(&str) + Send),
 ) -> TrainNumberFetch {
-    let mut query = TrainNumberQuery::new(codes, travel_date, budget);
+    let Ok(base_url) = origins.search_url(SEARCH_PATH) else {
+        log("未配置 12306 搜索入口 `search`，跳过车次身份补全");
+        return TrainNumberFetch::default();
+    };
+    let mut query = TrainNumberQuery::new(codes, travel_date, budget, base_url);
     while let Some(url) = query.next_url() {
         let json = get_text_with_retry_async(&url, log).await;
         if !json.is_empty() {
@@ -74,6 +94,7 @@ pub async fn fetch_train_numbers_with_usage_async(
 
 #[cfg(test)]
 fn fetch_train_numbers_with(
+    origins: &UpstreamOrigins,
     codes: &[String],
     travel_date: &str,
     budget: usize,
@@ -81,18 +102,24 @@ fn fetch_train_numbers_with(
     fetch: &mut dyn FnMut(&str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> HashMap<String, String> {
-    fetch_train_numbers_with_usage_with(codes, travel_date, budget, log, fetch, sleep).found
+    let Ok(base_url) = origins.search_url(SEARCH_PATH) else {
+        log("未配置 12306 搜索入口 `search`，跳过车次身份补全");
+        return HashMap::new();
+    };
+    fetch_train_numbers_with_usage_with(codes, travel_date, budget, base_url, log, fetch, sleep)
+        .found
 }
 
 fn fetch_train_numbers_with_usage_with(
     codes: &[String],
     travel_date: &str,
     budget: usize,
+    base_url: String,
     log: &mut dyn FnMut(&str),
     fetch: &mut dyn FnMut(&str) -> Result<HttpResponse, String>,
     sleep: &mut dyn FnMut(u64),
 ) -> TrainNumberFetch {
-    let mut query = TrainNumberQuery::new(codes, travel_date, budget);
+    let mut query = TrainNumberQuery::new(codes, travel_date, budget, base_url);
     while let Some(url) = query.next_url() {
         let json = get_text_with_retry(&url, log, fetch, sleep);
         if !json.is_empty() {
@@ -116,12 +143,13 @@ struct TrainNumberQuery {
     queried: usize,
     queried_prefixes: HashSet<String>,
     found: HashMap<String, String>,
+    base_url: String,
     level: usize,
     pending: Vec<(String, usize)>,
 }
 
 impl TrainNumberQuery {
-    fn new(codes: &[String], travel_date: &str, budget: usize) -> Self {
+    fn new(codes: &[String], travel_date: &str, budget: usize, base_url: String) -> Self {
         let wanted: HashSet<String> = codes
             .iter()
             .filter_map(|raw| {
@@ -136,6 +164,7 @@ impl TrainNumberQuery {
             queried: 0,
             queried_prefixes: HashSet::new(),
             found: HashMap::new(),
+            base_url,
             level: 0,
             pending: Vec::new(),
         }
@@ -181,7 +210,8 @@ impl TrainNumberQuery {
             self.budget -= 1;
             self.queried += 1;
             return Some(format!(
-                "{SEARCH_URL}?date={}&keyword={}",
+                "{}?date={}&keyword={}",
+                self.base_url,
                 self.day,
                 encode_query(&prefix)
             ));
@@ -307,6 +337,13 @@ fn json_string(value: Option<&Value>) -> String {
 mod tests {
     use super::*;
 
+    fn origins() -> UpstreamOrigins {
+        UpstreamOrigins {
+            search: Some("https://search.example.com".to_string()),
+            ..UpstreamOrigins::default()
+        }
+    }
+
     fn response(pairs: &[(&str, &str)]) -> String {
         let data: Vec<Value> = pairs
             .iter()
@@ -341,8 +378,15 @@ mod tests {
         };
         let mut sleep = |_ms: u64| {};
         let codes = ["G1", "G2", "G10", "G99"].map(str::to_string);
-        let found =
-            fetch_train_numbers_with(&codes, "2026-12-07", 4, &mut log, &mut fetch, &mut sleep);
+        let found = fetch_train_numbers_with(
+            &origins(),
+            &codes,
+            "2026-12-07",
+            4,
+            &mut log,
+            &mut fetch,
+            &mut sleep,
+        );
         let mut entries: Vec<(String, String)> = found.into_iter().collect();
         entries.sort();
         assert_eq!(
@@ -367,8 +411,15 @@ mod tests {
         };
         let mut sleep = |_ms: u64| {};
         let codes = ["G1", "G2"].map(str::to_string);
-        let found =
-            fetch_train_numbers_with(&codes, "2026-12-07", 1, &mut log, &mut fetch, &mut sleep);
+        let found = fetch_train_numbers_with(
+            &origins(),
+            &codes,
+            "2026-12-07",
+            1,
+            &mut log,
+            &mut fetch,
+            &mut sleep,
+        );
         assert!(found.is_empty());
         assert_eq!(calls, vec!["G1"]);
     }
@@ -376,7 +427,12 @@ mod tests {
     #[test]
     fn query_planner_keeps_prefix_order_and_budget() {
         let codes = ["G1", "G2", "G10", "G99"].map(str::to_string);
-        let mut query = TrainNumberQuery::new(&codes, "2026-12-07", 4);
+        let mut query = TrainNumberQuery::new(
+            &codes,
+            "2026-12-07",
+            4,
+            "https://search.example.com/search/v1/train/search".to_string(),
+        );
         let mut keywords = Vec::new();
         while let Some(url) = query.next_url() {
             let keyword = url.split("keyword=").nth(1).unwrap().to_string();
