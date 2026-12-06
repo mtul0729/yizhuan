@@ -232,6 +232,39 @@ fn search_rejects_invalid_arguments() {
 }
 
 #[test]
+fn search_enables_online_verification_when_source_origins_exist() {
+    let (root, _temp) = seed_dir("search-online");
+    let root = PathBuf::from(root);
+    seed_stations(&root, &["北京南", "上海虹桥"]);
+    let data_dir = root.join("data");
+    let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
+    // 不可达的本地上游：核验会立刻失败并保留离线结果，但联网链路必须已启用。
+    ffi.connect_data_source_text(
+        r#"{"schema":2,"origins":{"kyfw":"http://127.0.0.1:1","mobile":"http://127.0.0.1:1","search":"http://127.0.0.1:1","web":"http://127.0.0.1:1"}}"#
+            .to_string(),
+        false,
+    )
+    .unwrap();
+
+    let json = ffi
+        .search(SearchInput {
+            mobile: true,
+            ..search_input(
+                "北京南",
+                "上海虹桥",
+                r#"{"resultLimit":5,"minTransferMinutes":15}"#,
+                "2026-01-01",
+                SearchMode::Normal,
+            )
+        })
+        .unwrap();
+    let body = parse(&json);
+    assert_eq!(body["networkNotice"], "");
+    assert!(!body["journeys"].as_array().unwrap().is_empty());
+    assert!(data_dir.join("snapshots.db").is_file());
+}
+
+#[test]
 fn search_accepts_candidate_sets_and_keeps_their_order() {
     let (root, _temp) = seed_dir("candidate-set");
     let root = PathBuf::from(root);

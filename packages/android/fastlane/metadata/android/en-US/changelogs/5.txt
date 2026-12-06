@@ -1,0 +1,1 @@
+Search now verifies stopped trains against 12306 by default, falling back to offline results when verification fails.

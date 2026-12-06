@@ -25,7 +25,10 @@ use train_host::package_update::{
     import_package_zip_with_log, inspect_package_zip, install_package_source_async,
 };
 use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
-use train_host::snapshots::{ImportOptions, import_package as import_data_package};
+use train_host::service_status::{NetworkStoppedVerifier, ServiceStatusStore};
+use train_host::snapshots::{
+    ImportOptions, SqliteIdentityStore, import_package as import_data_package, open_snapshots_db,
+};
 use train_host::update_runner::{LocalUpdateRunner, UpdateRequest, UpdateRunner};
 
 uniffi::setup_scaffolding!("train_ffi");
@@ -832,12 +835,14 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
         &input.options_json
     })
     .map_err(failure)?;
+    let origins = data_source::load_cached_origins(data_dir).unwrap_or_default();
+    let online_ready = !origins.is_empty() && !travel_date.is_empty();
     let extras = SearchExtras {
         mode: input.mode.into(),
         slack: input.slack.clamp(0, 1440),
         travel_date: travel_date.to_string(),
-        can_network: false,
-        verify_online: false,
+        can_network: online_ready,
+        verify_online: online_ready,
     };
     let profile = if input.mobile {
         MOBILE_PROFILE
@@ -859,6 +864,7 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
     let cache_root = data_dir.parent().unwrap_or(data_dir).join("cache");
     let origin_candidates_for_run = origin_candidates.clone();
     let destination_candidates_for_run = destination_candidates.clone();
+    let origins_for_run = origins.clone();
     let result = run_search(
         SearchRunRequest {
             data_dir,
@@ -910,9 +916,19 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
             if origin_uses_city_semantics(from, &origin_candidates_for_run, city_index) {
                 options.include_same_city_at_start = false;
             }
+            let mut verifier = online_ready.then(|| {
+                NetworkStoppedVerifier::new(
+                    &origins_for_run,
+                    open_status_store(data_dir),
+                    jiff::Timestamp::now().as_millisecond(),
+                )
+            });
+            let verifier = verifier
+                .as_mut()
+                .map(|value| value as &mut dyn train_core::StoppedVerifier);
             let outcome: train_core::SearchOutcome = match (origin, destination) {
                 (None, None) => Ok::<_, anyhow::Error>(search_product(
-                    data, from, to, &options, profile, &extras, None,
+                    data, from, to, &options, profile, &extras, verifier,
                 )),
                 (origin, destination) => {
                     let origin = origin.unwrap_or_else(|| vec![from.to_string()]);
@@ -925,7 +941,7 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
                         &options,
                         profile,
                         &extras,
-                        None,
+                        verifier,
                     ))
                 }
             }?;
@@ -946,6 +962,18 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
         started.elapsed().as_millis()
     );
     serde_json::to_string(&result.outcome).map_err(failure)
+}
+
+/// 逐车停运状态缓存；打不开时退回纯联网核验，不影响搜索。
+fn open_status_store(data_dir: &Path) -> Option<Box<dyn ServiceStatusStore>> {
+    let path = data_dir.join("snapshots.db");
+    match open_snapshots_db(&path).and_then(|_| SqliteIdentityStore::open(&path)) {
+        Ok(store) => Some(Box::new(store)),
+        Err(error) => {
+            log::warn!("逐车状态缓存不可用，停运核验不落盘：{error}");
+            None
+        }
+    }
 }
 
 struct PreparedSearch {
