@@ -19,6 +19,7 @@ use train_host::manifest::read_timetable_header_blocking;
 use train_host::package_update::install_package_source_async;
 use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
 use train_host::snapshots::{ImportOptions, import_package as import_data_package};
+use train_host::update_runner::{LocalUpdateRunner, UpdateRequest, UpdateRunner};
 
 uniffi::setup_scaffolding!("train_ffi");
 
@@ -158,7 +159,7 @@ impl TrainFfi {
         data_source_status(&self.data_dir)
     }
 
-    /// 按已保存的数据源显式更新；当前只支持完整数据包来源。
+    /// 按已保存的数据源显式更新；增量来源与完整数据包都支持。
     pub fn update_from_source(&self) -> Result<String, FfiError> {
         let runtime = runtime()?;
         let loaded = runtime
@@ -167,33 +168,54 @@ impl TrainFfi {
                 &self.data_dir,
             ))
             .map_err(FfiError::new)?;
-        if !matches!(&loaded.config, DataSourceConfig::YizhuanPackage { .. }) {
-            return Err(FfiError::new(
-                "当前 Android 版只支持完整数据包来源；增量来源请先在桌面更新后导出数据包。",
-            ));
-        }
         let cache_root = self
             .data_dir
             .parent()
             .unwrap_or(&self.data_dir)
             .join("cache");
-        let summary = runtime
-            .block_on(install_package_source_async(
-                &AsyncNetworkBridge,
-                &cache_root,
-                &self.data_dir,
-                &loaded.config,
-                &|_line| {},
-            ))
-            .map_err(FfiError::new)?;
-        Ok(serde_json::json!({
-            "updated": true,
-            "bundleId": summary.manifest.bundle_id,
-            "serviceDate": summary.manifest.service_date,
-            "dataVersion": summary.manifest.data_version,
-            "baseFiles": summary.base_files,
-        })
-        .to_string())
+        match &loaded.config {
+            DataSourceConfig::Lulutong { .. } => {
+                std::fs::create_dir_all(&self.data_dir).map_err(failure)?;
+                let runner = LocalUpdateRunner::with_tokio_pool(self.data_dir.clone(), cache_root);
+                let report = runtime
+                    .block_on(runner.update(&UpdateRequest {
+                        service_date: jiff::ZonedDateTime::now().date().to_string(),
+                        include_temp: false,
+                        add_stations: true,
+                        now_ms: jiff::Timestamp::now().as_millisecond(),
+                    }))
+                    .map_err(FfiError::new)?;
+                if !report.outcome.success {
+                    return Err(FfiError::new(report.outcome.message));
+                }
+                Ok(serde_json::json!({
+                    "updated": true,
+                    "serviceDate": report.outcome.service_date,
+                    "dataVersion": report.outcome.version,
+                    "trainCount": report.outcome.train_count,
+                })
+                .to_string())
+            }
+            DataSourceConfig::YizhuanPackage { .. } => {
+                let summary = runtime
+                    .block_on(install_package_source_async(
+                        &AsyncNetworkBridge,
+                        &cache_root,
+                        &self.data_dir,
+                        &loaded.config,
+                        &|_line| {},
+                    ))
+                    .map_err(FfiError::new)?;
+                Ok(serde_json::json!({
+                    "updated": true,
+                    "bundleId": summary.manifest.bundle_id,
+                    "serviceDate": summary.manifest.service_date,
+                    "dataVersion": summary.manifest.data_version,
+                    "baseFiles": summary.base_files,
+                })
+                .to_string())
+            }
+        }
     }
 }
 

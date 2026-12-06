@@ -25,6 +25,7 @@ pub mod station_board;
 pub mod temp_supplement_runner;
 pub mod train_identity;
 pub mod train_stops;
+pub mod update_runner;
 pub mod upstream_signal;
 mod urlencode;
 

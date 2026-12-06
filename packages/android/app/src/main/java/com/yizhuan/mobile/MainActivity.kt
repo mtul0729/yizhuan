@@ -242,7 +242,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateFromSource() {
-        setBusy(true, "正在从数据源下载并导入 ...")
+        setBusy(true, "正在从数据源更新 ...")
         executor.execute {
             try {
                 val summary = JSONObject(ffi.updateFromSource())

@@ -184,9 +184,11 @@ fn write_text_file(path: &Path, text: &str, bom: bool) -> io::Result<()> {
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
-    fs::read(path)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .map_err(|error| format!("读取 {} 失败：{error}", path.display()))
+    match fs::read(path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("读取 {} 失败：{error}", path.display())),
+    }
 }
 
 fn platform_text(

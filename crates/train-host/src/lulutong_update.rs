@@ -203,7 +203,7 @@ pub async fn prepare_update_async<B: AsyncUpdateBridge>(
     }
 }
 
-pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge>(
+pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
     bridge: &B,
     cache_root: &Path,
     version_url: &str,
