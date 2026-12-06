@@ -204,3 +204,39 @@ fn data_status_reads_timetable_header() {
     assert_eq!(status["dataVersion"], "2026-12-05");
     assert_eq!(status["serviceDate"], "2026-12-05");
 }
+
+#[test]
+fn data_source_status_reads_saved_source_and_clears() {
+    let (root, _temp) = seed_dir("data-source");
+    let data_dir = Path::new(&root).join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(
+        Path::new(&root).join(train_host::data_source::DATA_SOURCE_FILE),
+        r#"{"schema":1,"url":"https://example.com/source.json","kind":"yizhuan-package"}"#,
+    )
+    .unwrap();
+    let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
+
+    let status = parse(&ffi.data_source_status().unwrap());
+    assert_eq!(status["configured"], true);
+    assert_eq!(status["url"], "https://example.com/…");
+    assert_eq!(status["kind"], "yizhuan-package");
+
+    ffi.clear_data_source().unwrap();
+    assert_eq!(
+        parse(&ffi.data_source_status().unwrap())["configured"],
+        false
+    );
+}
+
+#[test]
+fn data_source_rejects_invalid_url_and_missing_update_source() {
+    let (data_dir, _temp) = seed_dir("data-source-invalid");
+    let ffi = TrainFfi::new(data_dir);
+
+    let error = ffi.set_data_source("not a url".to_string()).unwrap_err();
+    assert!(error.to_string().contains("合法 URL"));
+
+    let error = ffi.update_from_source().unwrap_err();
+    assert!(error.to_string().contains("未配置数据源"));
+}

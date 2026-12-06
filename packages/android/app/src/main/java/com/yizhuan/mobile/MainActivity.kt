@@ -26,11 +26,18 @@ class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
     private lateinit var importButton: Button
+    private lateinit var sourceStatusView: TextView
+    private lateinit var sourceInput: EditText
+    private lateinit var saveSourceButton: Button
+    private lateinit var updateSourceButton: Button
+    private lateinit var clearSourceButton: Button
     private lateinit var fromInput: EditText
     private lateinit var toInput: EditText
     private lateinit var dateInput: EditText
     private lateinit var searchButton: Button
     private lateinit var resultView: TextView
+    private var dataReady = false
+    private var sourceConfigured = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +66,39 @@ class MainActivity : Activity() {
             setOnClickListener { pickDataPackage() }
         }
         root.addView(importButton, matchWidth())
+
+        root.addView(label("数据源（可选）"))
+        sourceStatusView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF666666.toInt())
+            setPadding(0, 0, 0, dp(6))
+        }
+        root.addView(sourceStatusView, matchWidth())
+        sourceInput = input("返回 source.json 的地址").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        root.addView(sourceInput, matchWidth())
+        saveSourceButton = Button(this).apply {
+            text = "保存数据源"
+            setOnClickListener { saveDataSource() }
+        }
+        clearSourceButton = Button(this).apply {
+            text = "清除"
+            setOnClickListener { clearDataSource() }
+        }
+        root.addView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(saveSourceButton, weight())
+                addView(clearSourceButton, weight())
+            },
+            matchWidth(),
+        )
+        updateSourceButton = Button(this).apply {
+            text = "从数据源更新"
+            setOnClickListener { updateFromSource() }
+        }
+        root.addView(updateSourceButton, matchWidth())
 
         root.addView(label("出发站"))
         fromInput = input("例如：北京南")
@@ -95,6 +135,7 @@ class MainActivity : Activity() {
             },
         )
         refreshStatus()
+        refreshDataSourceStatus()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -152,6 +193,78 @@ class MainActivity : Activity() {
                 }
             } finally {
                 staging.deleteRecursively()
+            }
+        }
+    }
+
+    private fun saveDataSource() {
+        val url = sourceInput.text.toString().trim()
+        if (url.isEmpty()) {
+            sourceStatusView.text = "请填写数据源地址。"
+            return
+        }
+        setBusy(true, "正在校验并保存数据源 ...")
+        executor.execute {
+            try {
+                ffi.setDataSource(url)
+                runOnUiThread {
+                    sourceInput.setText("")
+                    refreshDataSourceStatus()
+                    resultView.text = "数据源已保存。需要更新时点击“从数据源更新”。"
+                    setBusy(false)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    resultView.text = "保存数据源失败：${error.message ?: error.javaClass.simpleName}"
+                    setBusy(false)
+                }
+            }
+        }
+    }
+
+    private fun clearDataSource() {
+        setBusy(true, "正在清除数据源 ...")
+        executor.execute {
+            try {
+                ffi.clearDataSource()
+                runOnUiThread {
+                    refreshDataSourceStatus()
+                    resultView.text = "已清除数据源设置；已导入的数据不受影响。"
+                    setBusy(false)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    resultView.text = "清除数据源失败：${error.message ?: error.javaClass.simpleName}"
+                    setBusy(false)
+                }
+            }
+        }
+    }
+
+    private fun updateFromSource() {
+        setBusy(true, "正在从数据源下载并导入 ...")
+        executor.execute {
+            try {
+                val summary = JSONObject(ffi.updateFromSource())
+                val text = buildString {
+                    append("数据更新完成。")
+                    summary.optString("serviceDate").takeIf { it.isNotEmpty() }?.let {
+                        append("\n服务日：").append(it)
+                    }
+                    summary.optString("dataVersion").takeIf { it.isNotEmpty() }?.let {
+                        append("\n数据版本：").append(it)
+                    }
+                }
+                runOnUiThread {
+                    refreshStatus()
+                    resultView.text = text
+                    setBusy(false)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    resultView.text = "更新失败：${error.message ?: error.javaClass.simpleName}"
+                    setBusy(false)
+                }
             }
         }
     }
@@ -219,16 +332,45 @@ class MainActivity : Activity() {
             } else {
                 "尚未导入数据。请选择包含 state/ 和 base/ 的完整数据包目录。"
             }
-            searchButton.isEnabled = status.optBoolean("ready")
+            dataReady = status.optBoolean("ready")
+            searchButton.isEnabled = dataReady
         } catch (error: Exception) {
             statusView.text = "无法读取数据状态：${error.message}"
+            dataReady = false
             searchButton.isEnabled = false
+        }
+    }
+
+    private fun refreshDataSourceStatus() {
+        try {
+            val status = JSONObject(ffi.dataSourceStatus())
+            sourceConfigured = status.optBoolean("configured")
+            sourceStatusView.text = if (sourceConfigured) {
+                buildString {
+                    append("已配置：").append(status.optString("summary"))
+                    status.optString("url").takeIf { it.isNotEmpty() }?.let {
+                        append(" · ").append(it)
+                    }
+                }
+            } else {
+                "未配置数据源；可导入数据包，或填写返回 source.json 的地址。"
+            }
+            updateSourceButton.isEnabled = sourceConfigured
+            clearSourceButton.isEnabled = sourceConfigured
+        } catch (error: Exception) {
+            sourceConfigured = false
+            sourceStatusView.text = "无法读取数据源设置：${error.message}"
+            updateSourceButton.isEnabled = false
+            clearSourceButton.isEnabled = false
         }
     }
 
     private fun setBusy(busy: Boolean, message: String? = null) {
         importButton.isEnabled = !busy
-        searchButton.isEnabled = !busy && statusView.text.startsWith("数据已就绪")
+        saveSourceButton.isEnabled = !busy
+        updateSourceButton.isEnabled = !busy && sourceConfigured
+        clearSourceButton.isEnabled = !busy && sourceConfigured
+        searchButton.isEnabled = !busy && dataReady
         message?.let { resultView.text = it }
     }
 
@@ -291,6 +433,12 @@ class MainActivity : Activity() {
     private fun matchWidth() = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT,
+    )
+
+    private fun weight() = LinearLayout.LayoutParams(
+        0,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        1f,
     )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

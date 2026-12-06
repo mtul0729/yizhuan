@@ -13,7 +13,10 @@ use train_core::{
     is_iso_date, search_product,
 };
 use train_host::data::TIMETABLE_FILE;
+use train_host::data_source::{self, DataSourceConfig};
+use train_host::lulutong_update::AsyncNetworkBridge;
 use train_host::manifest::read_timetable_header_blocking;
+use train_host::package_update::install_package_source_async;
 use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
 use train_host::snapshots::{ImportOptions, import_package as import_data_package};
 
@@ -109,10 +112,7 @@ impl TrainFfi {
 
     /// 导入朋友分享的完整数据包目录；成功后整体替换本机数据目录。
     pub fn import_package(&self, source: String) -> Result<String, FfiError> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(failure)?;
+        let runtime = runtime()?;
         let summary = runtime
             .block_on(import_data_package(
                 Path::new(&source),
@@ -128,6 +128,96 @@ impl TrainFfi {
         })
         .to_string())
     }
+
+    /// 返回本机数据源设置；地址只展示协议与主机，避免泄露路径中的 token。
+    pub fn data_source_status(&self) -> Result<String, FfiError> {
+        data_source_status(&self.data_dir)
+    }
+
+    /// 校验并保存用户填写的数据源地址；保存动作会显式联网读取 `source.json`。
+    pub fn set_data_source(&self, url: String) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let url = url.trim();
+        let config = runtime
+            .block_on(data_source::resolve_url_async(&AsyncNetworkBridge, url))
+            .map_err(FfiError::new)?;
+        let path = data_source::path_for_data_dir(&self.data_dir);
+        runtime
+            .block_on(data_source::save_url_async(&path, url, config.kind()))
+            .map_err(FfiError::new)?;
+        data_source_status(&self.data_dir)
+    }
+
+    /// 清除本机数据源设置；已导入的数据不受影响。
+    pub fn clear_data_source(&self) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let path = data_source::path_for_data_dir(&self.data_dir);
+        runtime
+            .block_on(data_source::clear_file(&path))
+            .map_err(FfiError::new)?;
+        data_source_status(&self.data_dir)
+    }
+
+    /// 按已保存的数据源显式更新；当前只支持完整数据包来源。
+    pub fn update_from_source(&self) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let loaded = runtime
+            .block_on(data_source::resolve_async(
+                &AsyncNetworkBridge,
+                &self.data_dir,
+            ))
+            .map_err(FfiError::new)?;
+        if !matches!(&loaded.config, DataSourceConfig::YizhuanPackage { .. }) {
+            return Err(FfiError::new(
+                "当前 Android 版只支持完整数据包来源；增量来源请先在桌面更新后导出数据包。",
+            ));
+        }
+        let cache_root = self
+            .data_dir
+            .parent()
+            .unwrap_or(&self.data_dir)
+            .join("cache");
+        let summary = runtime
+            .block_on(install_package_source_async(
+                &AsyncNetworkBridge,
+                &cache_root,
+                &self.data_dir,
+                &loaded.config,
+                &|_line| {},
+            ))
+            .map_err(FfiError::new)?;
+        Ok(serde_json::json!({
+            "updated": true,
+            "bundleId": summary.manifest.bundle_id,
+            "serviceDate": summary.manifest.service_date,
+            "dataVersion": summary.manifest.data_version,
+            "baseFiles": summary.base_files,
+        })
+        .to_string())
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, FfiError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(failure)
+}
+
+fn data_source_status(data_dir: &Path) -> Result<String, FfiError> {
+    let runtime = runtime()?;
+    let status = runtime
+        .block_on(data_source::status(data_dir))
+        .map_err(FfiError::new)?;
+    Ok(serde_json::json!({
+        "configured": status.configured,
+        "origin": status.origin,
+        "url": status.url.as_deref().map(data_source::redact_url),
+        "kind": status.kind.map(|kind| kind.as_str()),
+        "summary": status.summary,
+        "path": status.path,
+    })
+    .to_string())
 }
 
 fn data_status(data_dir: &Path) -> Result<String, FfiError> {
