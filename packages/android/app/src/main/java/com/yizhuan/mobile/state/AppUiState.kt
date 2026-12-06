@@ -1,0 +1,49 @@
+package com.yizhuan.mobile.state
+
+enum class AppScreen {
+    Loading,
+    Guide,
+    Search,
+    Settings,
+}
+
+enum class StatusTone {
+    Neutral,
+    Success,
+    Error,
+}
+
+data class ActionMessage(
+    val text: String,
+    val tone: StatusTone = StatusTone.Neutral,
+)
+
+data class DataStatusUi(
+    val ready: Boolean = false,
+    val serviceDate: String = "",
+    val dataVersion: String = "",
+    val error: String? = null,
+)
+
+data class SourceStatusUi(
+    val configured: Boolean = false,
+    val summary: String = "",
+    val url: String = "",
+    val error: String? = null,
+)
+
+data class AppUiState(
+    val screen: AppScreen = AppScreen.Loading,
+    val dataStatus: DataStatusUi = DataStatusUi(),
+    val sourceStatus: SourceStatusUi = SourceStatusUi(),
+    val sourceUrl: String = "",
+    val from: String = "",
+    val to: String = "",
+    val date: String = "",
+    val resultText: String = "",
+    val busy: Boolean = false,
+    val busyMessage: String = "",
+    val importMessage: ActionMessage? = null,
+    val sourceMessage: ActionMessage? = null,
+    val searchMessage: ActionMessage? = null,
+)

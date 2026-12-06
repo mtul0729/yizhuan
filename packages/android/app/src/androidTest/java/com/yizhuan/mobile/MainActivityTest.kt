@@ -1,0 +1,65 @@
+package com.yizhuan.mobile
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.yizhuan.mobile.state.AppScreen
+import com.yizhuan.mobile.state.AppViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MainActivityTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun showsGuideWhenDataIsMissing() {
+        waitForGuide()
+
+        composeRule.onNodeWithText("先准备数据").assertIsDisplayed()
+        composeRule.onNodeWithText("查询").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsOpenAndReturnToGuide() {
+        waitForGuide()
+        composeRule.onNodeWithText("设置").performClick()
+
+        composeRule.onNodeWithText("数据状态").assertIsDisplayed()
+        composeRule.onNodeWithText("返回").performClick()
+
+        composeRule.onNodeWithText("先准备数据").assertIsDisplayed()
+    }
+
+    @Test
+    fun viewModelStateSurvivesActivityRecreation() {
+        waitForGuide()
+        val viewModel = ViewModelProvider(composeRule.activity)[AppViewModel::class.java]
+        composeRule.runOnUiThread {
+            viewModel.onFromChanged("北京南")
+            viewModel.openSettings()
+        }
+
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+
+        val restored = ViewModelProvider(composeRule.activity)[AppViewModel::class.java]
+        assertEquals("北京南", restored.uiState.value.from)
+        assertEquals(AppScreen.Settings, restored.uiState.value.screen)
+    }
+
+    private fun waitForGuide() {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("先准备数据")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    }
+}

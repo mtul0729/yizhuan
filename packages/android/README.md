@@ -60,7 +60,7 @@ PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名�
 当前 release 脚本仍产出零数据 APK，也不生成或打包 `snapshots.db`。安装后
 点击“导入数据包”，选择包含 `state/` 和 `base/` 的完整数据包目录即可。
 
-也可以在“数据源设置（可选）”中粘贴返回 `source.json` 的地址并保存。保存时会
+也可以在“设置”页粘贴返回 `source.json` 的地址并保存。保存时会
 联网校验该地址并缓存完整配置，之后点击“从数据源下载并导入”才会按需拉取。带
 `lulutong` 段的增量来源会复用与桌面端相同的更新管线，在空数据目录上也能首次
 建立时刻表；`package` 段的完整数据包会校验 SHA-256 后整体导入。`origins`
@@ -85,8 +85,9 @@ adb install -r packages/android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.yizhuan.mobile/.MainActivity
 ```
 
-首次安装应显示“尚未导入数据”。导入完整数据包后状态变为“数据已就绪”，
-输入出发站和目的站即可查询；乘车日期可留空。查询结果来自本地 Rust 核心。
+首次安装显示“先准备数据”引导页，不显示查询表单。导入完整数据包后自动进入
+查询页，输入出发站和目的站即可查询；乘车日期可留空。查询结果来自本地 Rust
+核心。
 
 构建后核对 APK：
 

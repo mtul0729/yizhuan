@@ -1,0 +1,157 @@
+package com.yizhuan.mobile.ui
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.yizhuan.mobile.state.AppScreen
+import com.yizhuan.mobile.state.AppViewModel
+
+@Composable
+fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        uri?.let(viewModel::importDirectory)
+    }
+    val pasteSource = {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.coerceToText(context)
+            ?.toString()
+            .orEmpty()
+        viewModel.pasteSourceUrl(text)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            AppHeader(
+                screen = state.screen,
+                onOpenSettings = viewModel::openSettings,
+                onLeaveSettings = viewModel::leaveSettings,
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .navigationBarsPadding(),
+        ) {
+            when (state.screen) {
+                AppScreen.Loading -> LoadingScreen()
+                AppScreen.Guide -> GuideScreen(
+                    state = state,
+                    onImport = { importLauncher.launch(null) },
+                    onOpenSettings = viewModel::openSettings,
+                )
+                AppScreen.Search -> SearchScreen(
+                    state = state,
+                    onFromChanged = viewModel::onFromChanged,
+                    onToChanged = viewModel::onToChanged,
+                    onDateChanged = viewModel::onDateChanged,
+                    onSearch = viewModel::runSearch,
+                )
+                AppScreen.Settings -> SettingsScreen(
+                    state = state,
+                    onImport = { importLauncher.launch(null) },
+                    onSourceUrlChanged = viewModel::onSourceUrlChanged,
+                    onPaste = pasteSource,
+                    onSaveSource = {
+                        focusManager.clearFocus()
+                        viewModel.saveDataSource()
+                    },
+                    onClearSource = viewModel::clearDataSource,
+                    onUpdateSource = viewModel::updateFromSource,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppHeader(
+    screen: AppScreen,
+    onOpenSettings: () -> Unit,
+    onLeaveSettings: () -> Unit,
+) {
+    Surface(shadowElevation = 2.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "驿转",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp),
+            )
+            when (screen) {
+                AppScreen.Loading -> Unit
+                AppScreen.Settings -> TextButton(onClick = onLeaveSettings) {
+                    Text("返回")
+                }
+                else -> TextButton(onClick = onOpenSettings) {
+                    Text("设置")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadingScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        CircularProgressIndicator()
+        Text(
+            text = "正在读取数据状态…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 14.dp),
+        )
+    }
+}

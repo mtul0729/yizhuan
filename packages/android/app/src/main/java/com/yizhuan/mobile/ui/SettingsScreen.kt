@@ -1,0 +1,159 @@
+package com.yizhuan.mobile.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.yizhuan.mobile.state.AppUiState
+
+@Composable
+fun SettingsScreen(
+    state: AppUiState,
+    onImport: () -> Unit,
+    onSourceUrlChanged: (String) -> Unit,
+    onPaste: () -> Unit,
+    onSaveSource: () -> Unit,
+    onClearSource: () -> Unit,
+    onUpdateSource: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = "数据状态",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = dataStatusText(state),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Button(
+                    onClick = onImport,
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("导入数据包")
+                }
+                StatusMessage(state.importMessage)
+            }
+        }
+
+        Text(
+            text = "数据源",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            text = sourceStatusText(state),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = state.sourceUrl,
+            onValueChange = onSourceUrlChanged,
+            enabled = !state.busy,
+            minLines = 1,
+            maxLines = 4,
+            label = { Text("返回 source.json 的地址") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { onSaveSource() }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = onPaste,
+                enabled = !state.busy,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("粘贴")
+            }
+            Button(
+                onClick = onSaveSource,
+                enabled = !state.busy,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("保存地址")
+            }
+        }
+        StatusMessage(state.sourceMessage)
+        Button(
+            onClick = onUpdateSource,
+            enabled = !state.busy && state.sourceStatus.configured,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("从数据源下载并导入")
+        }
+        TextButton(
+            onClick = onClearSource,
+            enabled = !state.busy && state.sourceStatus.configured,
+        ) {
+            Text("移除数据源设置")
+        }
+        Text(
+            text = "移除数据源不会删除已经导入的数据。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        BusyMessage(state.busyMessage, Modifier.fillMaxWidth())
+    }
+}
+
+private fun dataStatusText(state: AppUiState): String = buildString {
+    append(if (state.dataStatus.ready) "数据已就绪" else "尚未导入数据")
+    state.dataStatus.serviceDate.takeIf { it.isNotEmpty() }?.let {
+        append("\n服务日：").append(it)
+    }
+    state.dataStatus.dataVersion.takeIf { it.isNotEmpty() }?.let {
+        append("\n数据版本：").append(it)
+    }
+    state.dataStatus.error?.let {
+        append("\n").append(it)
+    }
+}
+
+private fun sourceStatusText(state: AppUiState): String {
+    state.sourceStatus.error?.let { return it }
+    if (!state.sourceStatus.configured) {
+        return "未配置数据源。可以直接导入数据包，或粘贴返回 source.json 的地址。"
+    }
+    return buildString {
+        append("已配置：").append(state.sourceStatus.summary)
+        state.sourceStatus.url.takeIf { it.isNotEmpty() }?.let {
+            append("\n").append(it)
+        }
+    }
+}
