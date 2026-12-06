@@ -66,6 +66,7 @@
             ;
           packages = [
             androidSdk
+            pkgs.gradle
             jdk
           ];
           env = {
