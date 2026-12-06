@@ -98,6 +98,20 @@ unzip -l packages/android/app/build/outputs/apk/debug/app-debug.apk |
 
 零数据构建不应出现 `assets/base/` 或 `snapshots.db`。
 
+## 测试
+
+```bash
+nix develop .#android --command bash -lc '
+  cd packages/android &&
+  gradle :app:testDebugUnitTest :app:connectedDebugAndroidTest --console=plain
+'
+```
+
+JVM 测试覆盖状态 reducer、DTO 解析、实际路线推导和错误映射；仪器测试覆盖
+引导态、导入错误、候选选择、结果卡片与筛选、旋转重建、主题与无障碍语义。
+`connectedDebugAndroidTest` 会在设备上重装调试包，需要可用的 Android SDK、
+真机或模拟器；测试数据不会进入 APK。
+
 ## 范围
 
 - 覆盖离线搜索、完整数据包导入、本机数据状态，以及用户显式配置的增量或
