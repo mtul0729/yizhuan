@@ -6,6 +6,7 @@
 mod export;
 mod import;
 mod jsonl;
+mod load;
 mod manifest;
 
 pub use export::{ExportOptions, ExportSummary, export_bundle};
@@ -34,7 +35,8 @@ pub(crate) const SEED_TABLES: [&str; 5] = [
     "train_identity",
 ];
 
-pub(crate) const OPTIONAL_TABLES: [&str; 2] = ["train_override", "derived_provenance"];
+pub(crate) const CANDIDATE_TABLES: [&str; 3] =
+    ["station_identity", "train_identity", "train_override"];
 
 pub(crate) fn table_file(name: &str) -> Option<&'static str> {
     match name {

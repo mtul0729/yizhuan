@@ -295,7 +295,7 @@ impl DataCommand {
     }
 }
 
-/// 种子包类型；候选批次的导出与导入留给后续 RFC。
+/// 状态包类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum DataProfile {
     Seed,
@@ -304,12 +304,15 @@ pub(crate) enum DataProfile {
 
 #[derive(Debug, Args)]
 pub(crate) struct DataExportArgs {
-    /// 种子包类型；当前只支持 seed
+    /// 状态包类型；candidate 需要同时指定 --base
     #[arg(long, value_enum, default_value_t = DataProfile::Seed)]
     pub(crate) profile: DataProfile,
     /// 基线服务日 YYYY-MM-DD
     #[arg(long)]
     pub(crate) date: String,
+    /// 候选批次对照的种子目录（含 manifest.json）
+    #[arg(long)]
+    pub(crate) base: Option<PathBuf>,
     /// 输出目录
     #[arg(long, default_value = "artifacts/state")]
     pub(crate) out: PathBuf,

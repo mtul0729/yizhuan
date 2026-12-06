@@ -24,7 +24,10 @@ struct TableJson {
 #[serde(rename_all = "camelCase")]
 struct ExportJson {
     out: String,
+    kind: String,
     bundle_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base_bundle_id: Option<String>,
     service_date: String,
     data_version: String,
     tables: Vec<TableJson>,
@@ -61,13 +64,16 @@ fn run_export(args: DataExportArgs) -> Result<ExitCode> {
             service_date: args.date,
             out: args.out,
             force: args.force,
+            base: args.base,
         },
     ))?;
     let manifest = &summary.manifest;
     if args.json {
         print_json(&ExportJson {
             out: summary.out.display().to_string(),
+            kind: manifest.kind.as_str().to_string(),
             bundle_id: manifest.bundle_id.clone(),
+            base_bundle_id: manifest.base_bundle_id.clone(),
             service_date: manifest.service_date.clone(),
             data_version: manifest.data_version.clone(),
             tables: manifest
@@ -81,10 +87,20 @@ fn run_export(args: DataExportArgs) -> Result<ExitCode> {
                 .collect(),
         })?;
     } else {
-        println!("已导出种子包：{}", summary.out.display());
+        println!(
+            "已导出{}：{}",
+            match manifest.kind {
+                BundleKind::Seed => "种子包",
+                BundleKind::Candidate => "候选批次",
+            },
+            summary.out.display()
+        );
         println!("服务日：{}", manifest.service_date);
         println!("数据版本：{}", manifest.data_version);
         println!("bundleId：{}", manifest.bundle_id);
+        if let Some(base) = &manifest.base_bundle_id {
+            println!("baseBundleId：{base}");
+        }
         for table in &manifest.tables {
             println!("{}：{} 行 · {} 字节", table.name, table.rows, table.size);
         }

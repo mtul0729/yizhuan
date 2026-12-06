@@ -1,20 +1,24 @@
-//! 从本机状态库导出完整种子包。
+//! 从本机状态库导出完整种子或候选增量。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
-use train_core::{SnapshotSource, materialize_snapshot_text, snapshot_content_hash};
+use train_core::{
+    SnapshotSource, is_telecode, is_valid_train_no, materialize_snapshot_text,
+    normalize_train_block, parse_snapshot_schedules, snapshot_content_hash,
+};
 
 use super::jsonl::{
-    DatedSnapshotRow, StationIdentityRow, TrainIdentityRow, TrainScheduleRow, TrainStopRow,
-    encode_rows,
+    DatedSnapshotRow, StationIdentityRow, TrainIdentityRow, TrainOverrideRow, TrainScheduleRow,
+    TrainStopRow, encode_rows,
 };
+use super::load::load_bundle;
 use super::{
-    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, DATED_SNAPSHOT_FILE,
-    MANIFEST_FILE, STATION_IDENTITY_FILE, TRAIN_IDENTITY_FILE, TRAIN_SCHEDULE_FILE,
-    TRAIN_STOP_FILE, bundle_id, sha256_hex,
+    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, CANDIDATE_TABLES,
+    DATED_SNAPSHOT_FILE, MANIFEST_FILE, STATION_IDENTITY_FILE, TRAIN_IDENTITY_FILE,
+    TRAIN_OVERRIDE_FILE, TRAIN_SCHEDULE_FILE, TRAIN_STOP_FILE, bundle_id, sha256_hex,
 };
 use crate::snapshots::{
     SNAPSHOTS_SCHEMA_VERSION, SqliteSnapshotSource, open_snapshots_db_read_only,
@@ -27,6 +31,7 @@ pub struct ExportOptions {
     pub service_date: String,
     pub out: PathBuf,
     pub force: bool,
+    pub base: Option<PathBuf>,
 }
 
 /// 导出结果。
@@ -38,8 +43,15 @@ pub struct ExportSummary {
 
 /// 从 `db_path` 只读导出种子包，先写临时目录，再整体替换 `out`。
 pub async fn export_bundle(db_path: &Path, options: ExportOptions) -> Result<ExportSummary> {
-    if options.profile != BundleKind::Seed {
-        bail!("候选批次导出尚未实现；当前只支持 --profile seed");
+    match options.profile {
+        BundleKind::Seed => export_seed(db_path, options).await,
+        BundleKind::Candidate => export_candidate(db_path, options).await,
+    }
+}
+
+async fn export_seed(db_path: &Path, options: ExportOptions) -> Result<ExportSummary> {
+    if options.base.is_some() {
+        bail!("--base 只用于 --profile candidate");
     }
     let service_date = options.service_date.clone();
     let conn = open_snapshots_db_read_only(db_path)?;
@@ -108,6 +120,107 @@ pub async fn export_bundle(db_path: &Path, options: ExportOptions) -> Result<Exp
         generated_at: jiff::Timestamp::now().to_string(),
         data_version: head.data_version.clone(),
         service_date: service_date.clone(),
+        tables,
+    };
+
+    let temp = temp_dir(&options.out);
+    if tokio::fs::try_exists(&temp).await? {
+        tokio::fs::remove_dir_all(&temp).await?;
+    }
+    tokio::fs::create_dir_all(&temp).await?;
+    let result = write_bundle(&temp, &manifest, &files).await;
+    if let Err(error) = result {
+        let _ = tokio::fs::remove_dir_all(&temp).await;
+        return Err(error);
+    }
+    replace_output_dir(&temp, &options.out, options.force).await?;
+    Ok(ExportSummary {
+        out: options.out,
+        manifest,
+    })
+}
+
+async fn export_candidate(db_path: &Path, options: ExportOptions) -> Result<ExportSummary> {
+    let base_dir = options
+        .base
+        .as_deref()
+        .context("--profile candidate 需要 --base <种子目录>")?;
+    let (base_manifest, base_tables) = load_bundle(base_dir).await?;
+    if base_manifest.kind != BundleKind::Seed {
+        bail!(
+            "候选批次的 --base 必须指向完整种子，不能是 {}",
+            base_manifest.kind.as_str()
+        );
+    }
+
+    let service_date = options.service_date.clone();
+    let conn = open_snapshots_db_read_only(db_path)?;
+    let data_version = load_data_version(&conn, &service_date)?
+        .unwrap_or_else(|| base_manifest.data_version.clone());
+    let all_station_rows = load_station_identity_rows(&conn)?;
+    let station_rows =
+        candidate_station_rows(all_station_rows.clone(), &base_tables.station_identity);
+    let train_identity_rows = candidate_train_identity_rows(
+        load_train_identity_rows(&conn, &service_date)?,
+        &base_tables.train_identity,
+    );
+    let station_codes = station_codes(&base_tables.station_identity, &all_station_rows);
+    let train_override_rows = candidate_override_rows(
+        load_train_override_rows(&conn, &service_date)?,
+        &service_date,
+        &station_codes,
+    );
+    drop(conn);
+
+    let station_bytes = encode_rows(&station_rows)?;
+    let train_identity_bytes = encode_rows(&train_identity_rows)?;
+    let override_bytes = encode_rows(&train_override_rows)?;
+    let files = [
+        (
+            "station_identity",
+            STATION_IDENTITY_FILE,
+            station_bytes,
+            station_rows.len(),
+        ),
+        (
+            "train_identity",
+            TRAIN_IDENTITY_FILE,
+            train_identity_bytes,
+            train_identity_rows.len(),
+        ),
+        (
+            "train_override",
+            TRAIN_OVERRIDE_FILE,
+            override_bytes,
+            train_override_rows.len(),
+        ),
+    ];
+    debug_assert_eq!(
+        files
+            .iter()
+            .map(|(name, _, _, _)| *name)
+            .collect::<Vec<_>>(),
+        CANDIDATE_TABLES
+    );
+    let mut tables = Vec::with_capacity(files.len());
+    for (name, file, bytes, rows) in &files {
+        tables.push(BundleTable {
+            name: (*name).to_string(),
+            file: (*file).to_string(),
+            rows: *rows as u64,
+            size: bytes.len() as u64,
+            sha256: sha256_hex(bytes),
+        });
+    }
+    let manifest = BundleManifest {
+        bundle_schema_version: BUNDLE_SCHEMA_VERSION,
+        state_schema_version: SNAPSHOTS_SCHEMA_VERSION,
+        kind: BundleKind::Candidate,
+        bundle_id: bundle_id(&tables),
+        base_bundle_id: Some(base_manifest.bundle_id),
+        generated_at: jiff::Timestamp::now().to_string(),
+        data_version,
+        service_date,
         tables,
     };
 
@@ -276,6 +389,139 @@ fn load_station_identity_rows(conn: &Connection) -> Result<Vec<StationIdentityRo
         result.push(row?);
     }
     Ok(result)
+}
+
+fn load_train_override_rows(
+    conn: &Connection,
+    service_date: &str,
+) -> Result<Vec<TrainOverrideRow>> {
+    let mut statement = conn.prepare(
+        "SELECT service_date, train_code, train_no, text, source, source_priority,
+                checked_at, revision
+         FROM train_override WHERE service_date = ?1 ORDER BY train_code",
+    )?;
+    let rows = statement.query_map(params![service_date], |row| {
+        Ok(TrainOverrideRow {
+            service_date: row.get(0)?,
+            train_code: row.get(1)?,
+            train_no: row.get(2)?,
+            text: row.get(3)?,
+            source: row.get(4)?,
+            source_priority: row.get(5)?,
+            checked_at: row.get(6)?,
+            revision: row.get(7)?,
+        })
+    })?;
+    let mut result = Vec::new();
+    for row in rows {
+        result.push(row?);
+    }
+    Ok(result)
+}
+
+fn load_data_version(conn: &Connection, service_date: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT data_version FROM dated_snapshot WHERE service_date = ?1",
+            params![service_date],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn candidate_station_rows(
+    rows: Vec<StationIdentityRow>,
+    base_rows: &[StationIdentityRow],
+) -> Vec<StationIdentityRow> {
+    let base: HashMap<&str, &str> = base_rows
+        .iter()
+        .map(|row| (row.station_name.as_str(), row.telecode.as_str()))
+        .collect();
+    rows.into_iter()
+        .filter(|row| {
+            !row.station_name.trim().is_empty()
+                && is_telecode(&row.telecode)
+                && row.updated_at > 0
+                && station_source_allowed(&row.source)
+                && row.source_priority >= 20
+                && base
+                    .get(row.station_name.as_str())
+                    .is_none_or(|telecode| *telecode != row.telecode)
+        })
+        .collect()
+}
+
+fn candidate_train_identity_rows(
+    rows: Vec<TrainIdentityRow>,
+    base_rows: &[TrainIdentityRow],
+) -> Vec<TrainIdentityRow> {
+    let base: HashMap<(&str, &str), &TrainIdentityRow> = base_rows
+        .iter()
+        .map(|row| ((row.train_code.as_str(), row.service_date.as_str()), row))
+        .collect();
+    rows.into_iter()
+        .filter(|row| {
+            !row.train_code.trim().is_empty()
+                && is_valid_train_no(&row.train_no)
+                && row.checked_at > 0
+                && high_confidence_source(&row.source)
+                && row.source_priority >= 100
+                && base
+                    .get(&(row.train_code.as_str(), row.service_date.as_str()))
+                    .is_none_or(|previous| {
+                        previous.train_no != row.train_no || previous.checked_at < row.checked_at
+                    })
+        })
+        .collect()
+}
+
+fn candidate_override_rows(
+    rows: Vec<TrainOverrideRow>,
+    service_date: &str,
+    station_codes: &HashMap<String, String>,
+) -> Vec<TrainOverrideRow> {
+    rows.into_iter()
+        .filter_map(|row| {
+            if !high_confidence_source(&row.source)
+                || row.source_priority < 100
+                || row.revision < 1
+                || row.checked_at.trim().is_empty()
+                || (!row.train_no.is_empty() && !is_valid_train_no(&row.train_no))
+            {
+                return None;
+            }
+            let text = normalize_train_block(&row.text);
+            let parsed = parse_snapshot_schedules(service_date, &text, station_codes);
+            if parsed.len() != 1
+                || parsed[0].stops.len() < 2
+                || !parsed[0]
+                    .train_code
+                    .eq_ignore_ascii_case(row.train_code.trim())
+            {
+                return None;
+            }
+            Some(TrainOverrideRow { text, ..row })
+        })
+        .collect()
+}
+
+fn high_confidence_source(source: &str) -> bool {
+    source == "manual" || source.starts_with("12306")
+}
+
+fn station_source_allowed(source: &str) -> bool {
+    high_confidence_source(source) || source == "lulutong"
+}
+
+fn station_codes(
+    base_rows: &[StationIdentityRow],
+    candidate_rows: &[StationIdentityRow],
+) -> HashMap<String, String> {
+    base_rows
+        .iter()
+        .chain(candidate_rows)
+        .map(|row| (row.station_name.clone(), row.telecode.clone()))
+        .collect()
 }
 
 fn validate_rows(

@@ -109,6 +109,7 @@ impl Fixture {
                 service_date: DATE.to_string(),
                 out: self.bundle_dir.clone(),
                 force: false,
+                base: None,
             },
         )
         .await
@@ -294,6 +295,107 @@ async fn rejects_non_empty_target_database() {
 }
 
 #[tokio::test]
+async fn exports_only_high_confidence_candidate_rows() {
+    let fixture = Fixture::new("candidate");
+    fixture.export().await;
+    let base = fixture.manifest();
+    let conn = Connection::open(&fixture.source_db).unwrap();
+    conn.execute_batch(&format!(
+        "UPDATE station_identity
+           SET telecode = 'JIA', source = '12306', updated_at = 1000, source_priority = 100
+         WHERE station_name = '甲站';
+         UPDATE station_identity
+           SET telecode = 'YIZ', source = '12306', updated_at = 1000, source_priority = 100
+         WHERE station_name = '乙站';
+         INSERT INTO station_identity
+           (station_name, telecode, source, updated_at, source_priority)
+         VALUES ('丙站', 'BIN', '12306', 1000, 100),
+                ('丁站', 'DIN', 'unknown', 1000, 0),
+                ('戊站', 'WUU', 'lulutong', 1000, 20),
+                ('己站', 'BAD1', '12306', 1000, 100);
+         UPDATE train_identity
+           SET checked_at = 5000
+         WHERE train_code = 'G1';
+         INSERT INTO train_identity
+           (train_code, service_date, train_no, snapshot_revision, checked_at,
+            source, source_priority)
+         VALUES ('G2', '{DATE}', '24000000G20L', 2, 2000, '12306', 100),
+                ('G3', '{DATE}', '24000000G30L', 2, 2000, 'lulutong', 20),
+                ('G4', '{DATE}', 'bad', 2, 2000, '12306', 100);
+         INSERT INTO train_override
+           (service_date, train_code, train_no, text, source, source_priority,
+            checked_at, revision)
+         VALUES ('{DATE}', 'G1', '24000000G10L',
+                 'G1\n甲站\t08:10\t08:10\n乙站\t10:10\t10:10',
+                 '12306', 100, '2026-12-06T12:00:00+08:00', 1),
+                ('{DATE}', 'G2', '24000000G20L',
+                 'G2\n甲站\t08:10\t08:10',
+                 '12306', 100, '2026-12-06T12:00:00+08:00', 1),
+                ('{DATE}', 'G3', '24000000G30L',
+                 'G3\n甲站\t08:10\t08:10\n乙站\t10:10\t10:10',
+                 'lulutong', 20, '2026-12-06T12:00:00+08:00', 1);",
+    ))
+    .unwrap();
+    drop(conn);
+
+    let candidate_dir = fixture.root.join("candidate");
+    let summary = export_bundle(
+        &fixture.source_db,
+        ExportOptions {
+            profile: BundleKind::Candidate,
+            service_date: DATE.to_string(),
+            out: candidate_dir.clone(),
+            force: false,
+            base: Some(fixture.bundle_dir.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(summary.manifest.kind, BundleKind::Candidate);
+    assert_eq!(
+        summary.manifest.base_bundle_id.as_deref(),
+        Some(base.bundle_id.as_str())
+    );
+    assert_eq!(
+        summary
+            .manifest
+            .tables
+            .iter()
+            .map(|table| table.name.as_str())
+            .collect::<Vec<_>>(),
+        ["station_identity", "train_identity", "train_override"]
+    );
+
+    let stations = jsonl_values(&candidate_dir.join("station_identity.jsonl"));
+    assert_eq!(stations.len(), 3);
+    assert!(stations.iter().any(|row| row["station_name"] == "乙站"));
+    assert!(stations.iter().any(|row| row["station_name"] == "丙站"));
+    assert!(stations.iter().any(|row| row["station_name"] == "戊站"));
+    assert!(!stations.iter().any(|row| row["station_name"] == "甲站"));
+    assert!(!stations.iter().any(|row| row["station_name"] == "丁站"));
+    assert!(!stations.iter().any(|row| row["station_name"] == "己站"));
+
+    let identities = jsonl_values(&candidate_dir.join("train_identity.jsonl"));
+    assert_eq!(identities.len(), 2);
+    assert!(identities.iter().any(|row| row["train_code"] == "G1"));
+    assert!(identities.iter().any(|row| row["train_code"] == "G2"));
+    assert!(!identities.iter().any(|row| row["train_code"] == "G3"));
+    assert!(!identities.iter().any(|row| row["train_code"] == "G4"));
+
+    let overrides = jsonl_values(&candidate_dir.join("train_override.jsonl"));
+    assert_eq!(overrides.len(), 1);
+    assert_eq!(overrides[0]["train_code"], "G1");
+}
+
+fn jsonl_values(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
 async fn export_refuses_old_schema_without_migrating_source() {
     let fixture = Fixture::new("read-only");
     let conn = Connection::open(&fixture.source_db).unwrap();
@@ -307,6 +409,7 @@ async fn export_refuses_old_schema_without_migrating_source() {
             service_date: DATE.to_string(),
             out: fixture.bundle_dir.clone(),
             force: false,
+            base: None,
         },
     )
     .await

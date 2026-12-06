@@ -1,23 +1,21 @@
 //! 把状态种子包导入空状态库。
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use train_core::{
-    SnapshotSchedule, SnapshotStop, is_iso_date, materialize_snapshot_text, snapshot_content_hash,
+    SnapshotSchedule, SnapshotStop, materialize_snapshot_text, snapshot_content_hash,
 };
 
+use super::BundleManifest;
 use super::jsonl::{
     DatedSnapshotRow, DerivedProvenanceRow, StationIdentityRow, TrainIdentityRow, TrainOverrideRow,
-    TrainScheduleRow, TrainStopRow, decode_rows,
+    TrainScheduleRow, TrainStopRow,
 };
-use super::{
-    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, MANIFEST_FILE, OPTIONAL_TABLES, SEED_TABLES,
-    bundle_id, sha256_hex, table_file, validate_bundle_id,
-};
-use crate::snapshots::{SNAPSHOTS_SCHEMA_VERSION, open_snapshots_db};
+use super::load::{BundleTables, load_bundle};
+use crate::snapshots::open_snapshots_db;
 
 /// 导入结果。
 #[derive(Debug, Clone)]
@@ -29,22 +27,12 @@ pub struct ImportSummary {
     pub text_bytes: usize,
 }
 
-#[derive(Default)]
-struct BundleTables {
-    station_identity: Vec<StationIdentityRow>,
-    dated_snapshot: Vec<DatedSnapshotRow>,
-    train_schedule: Vec<TrainScheduleRow>,
-    train_stop: Vec<TrainStopRow>,
-    train_identity: Vec<TrainIdentityRow>,
-    train_override: Vec<TrainOverrideRow>,
-    derived_provenance: Vec<DerivedProvenanceRow>,
-}
-
 /// 读取并校验种子包，然后在空库中事务性写入。
 pub async fn import_bundle(bundle_dir: &Path, db_path: &Path) -> Result<ImportSummary> {
-    let manifest = load_manifest(bundle_dir).await?;
-    validate_manifest(&manifest)?;
-    let tables = load_tables(bundle_dir, &manifest).await?;
+    let (manifest, tables) = load_bundle(bundle_dir).await?;
+    if manifest.kind != super::BundleKind::Seed {
+        bail!("候选批次导入尚未实现；当前只支持 kind=seed");
+    }
     let schedules = validate_tables(&tables, &manifest)?;
     let dated = tables
         .dated_snapshot
@@ -87,164 +75,6 @@ pub async fn import_bundle(bundle_dir: &Path, db_path: &Path) -> Result<ImportSu
         station_departure_rows: station_departure_rows.max(0) as usize,
         text_bytes: text.len(),
     })
-}
-
-async fn load_manifest(bundle_dir: &Path) -> Result<BundleManifest> {
-    let path = bundle_dir.join(MANIFEST_FILE);
-    let bytes = tokio::fs::read(&path)
-        .await
-        .with_context(|| format!("读取种子清单失败：{}", path.display()))?;
-    serde_json::from_slice(&bytes).with_context(|| format!("解析种子清单失败：{}", path.display()))
-}
-
-fn validate_manifest(manifest: &BundleManifest) -> Result<()> {
-    if manifest.bundle_schema_version != BUNDLE_SCHEMA_VERSION {
-        bail!(
-            "不支持的 bundleSchemaVersion：{}（当前 {BUNDLE_SCHEMA_VERSION}）",
-            manifest.bundle_schema_version
-        );
-    }
-    if manifest.state_schema_version != SNAPSHOTS_SCHEMA_VERSION {
-        bail!(
-            "不支持的 stateSchemaVersion：{}（当前 {SNAPSHOTS_SCHEMA_VERSION}）",
-            manifest.state_schema_version
-        );
-    }
-    if manifest.kind != BundleKind::Seed {
-        bail!("候选批次导入尚未实现；当前只支持 kind=seed");
-    }
-    if !is_iso_date(&manifest.service_date) {
-        bail!(
-            "serviceDate 需要 YYYY-MM-DD，收到 {}",
-            manifest.service_date
-        );
-    }
-    if manifest.data_version.trim().is_empty() {
-        bail!("manifest 缺少 dataVersion");
-    }
-    if manifest.generated_at.trim().is_empty() {
-        bail!("manifest 缺少 generatedAt");
-    }
-    validate_bundle_id(&manifest.bundle_id)?;
-    if let Some(base) = &manifest.base_bundle_id {
-        validate_bundle_id(base)?;
-    }
-    let mut names = HashSet::new();
-    for table in &manifest.tables {
-        if !names.insert(table.name.as_str()) {
-            bail!("manifest 重复列出表 {}", table.name);
-        }
-        let Some(expected_file) = table_file(&table.name) else {
-            bail!("manifest 含未知表 {}", table.name);
-        };
-        if table.file != expected_file {
-            bail!(
-                "表 {} 的文件名应为 {expected_file}，收到 {}",
-                table.name,
-                table.file
-            );
-        }
-        if !safe_relative_path(&table.file) {
-            bail!("表文件路径必须是相对路径：{}", table.file);
-        }
-        if table.sha256.len() != 64 || !table.sha256.chars().all(|ch| ch.is_ascii_hexdigit()) {
-            bail!("表 {} 的 sha256 不是 64 位十六进制", table.name);
-        }
-    }
-    for required in SEED_TABLES {
-        if !names.contains(required) {
-            bail!("种子缺少必需表 {required}");
-        }
-    }
-    let expected = bundle_id(&manifest.tables);
-    if manifest.bundle_id != expected {
-        bail!(
-            "bundleId 与表哈希不一致：清单 {}，计算 {expected}",
-            manifest.bundle_id
-        );
-    }
-    Ok(())
-}
-
-fn safe_relative_path(value: &str) -> bool {
-    let path = Path::new(value);
-    !path.is_absolute()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-}
-
-async fn load_tables(bundle_dir: &Path, manifest: &BundleManifest) -> Result<BundleTables> {
-    let mut tables = BundleTables::default();
-    for meta in &manifest.tables {
-        let path = bundle_dir.join(&meta.file);
-        let bytes = tokio::fs::read(&path)
-            .await
-            .with_context(|| format!("读取种子文件失败：{}", path.display()))?;
-        if bytes.len() as u64 != meta.size {
-            bail!(
-                "{} 大小不符：清单 {}，实际 {}",
-                meta.file,
-                meta.size,
-                bytes.len()
-            );
-        }
-        let actual = sha256_hex(&bytes);
-        if actual != meta.sha256 {
-            bail!("{} 的 SHA-256 与清单不一致", meta.file);
-        }
-        match meta.name.as_str() {
-            "station_identity" => {
-                tables.station_identity = decode_rows(&bytes, "station_identity")?;
-            }
-            "dated_snapshot" => {
-                tables.dated_snapshot = decode_rows(&bytes, "dated_snapshot")?;
-            }
-            "train_schedule" => {
-                tables.train_schedule = decode_rows(&bytes, "train_schedule")?;
-            }
-            "train_stop" => {
-                tables.train_stop = decode_rows(&bytes, "train_stop")?;
-            }
-            "train_identity" => {
-                tables.train_identity = decode_rows(&bytes, "train_identity")?;
-            }
-            "train_override" => {
-                tables.train_override = decode_rows(&bytes, "train_override")?;
-            }
-            "derived_provenance" => {
-                tables.derived_provenance = decode_rows(&bytes, "derived_provenance")?;
-            }
-            other => bail!("未知表 {other}"),
-        }
-        let actual_rows = match meta.name.as_str() {
-            "station_identity" => tables.station_identity.len(),
-            "dated_snapshot" => tables.dated_snapshot.len(),
-            "train_schedule" => tables.train_schedule.len(),
-            "train_stop" => tables.train_stop.len(),
-            "train_identity" => tables.train_identity.len(),
-            "train_override" => tables.train_override.len(),
-            "derived_provenance" => tables.derived_provenance.len(),
-            _ => 0,
-        };
-        if actual_rows as u64 != meta.rows {
-            bail!(
-                "{} 行数不符：清单 {}，实际 {actual_rows}",
-                meta.file,
-                meta.rows
-            );
-        }
-    }
-    for optional in OPTIONAL_TABLES {
-        if !manifest.tables.iter().any(|table| table.name == optional) {
-            match optional {
-                "train_override" => tables.train_override.clear(),
-                "derived_provenance" => tables.derived_provenance.clear(),
-                _ => {}
-            }
-        }
-    }
-    Ok(tables)
 }
 
 fn validate_tables(
