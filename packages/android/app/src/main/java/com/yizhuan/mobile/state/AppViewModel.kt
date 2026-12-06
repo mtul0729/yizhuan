@@ -861,6 +861,8 @@ class AppViewModel(
                                 searchDiagnostic = null,
                                 lastQueryFrom = from,
                                 lastQueryTo = to,
+                                lastQueryOriginCandidates = originCandidates,
+                                lastQueryDestinationCandidates = destinationCandidates,
                                 recentQueries = recent,
                                 busy = false,
                                 busyMessage = "",

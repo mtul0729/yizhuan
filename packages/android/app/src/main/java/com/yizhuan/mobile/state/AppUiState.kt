@@ -91,6 +91,8 @@ data class AppUiState(
     val minTransferMinutes: Int = 15,
     val lastQueryFrom: String = "",
     val lastQueryTo: String = "",
+    val lastQueryOriginCandidates: List<StationCandidate> = emptyList(),
+    val lastQueryDestinationCandidates: List<StationCandidate> = emptyList(),
     val recentQueries: List<RecentQuery> = emptyList(),
     val resultText: String = "",
     val searchOutcome: SearchOutcomeDto? = null,

@@ -145,6 +145,8 @@ fun SearchScreen(
                 outcome = outcome,
                 queryFrom = state.lastQueryFrom.ifBlank { state.from },
                 queryTo = state.lastQueryTo.ifBlank { state.to },
+                originCandidates = state.lastQueryOriginCandidates,
+                destinationCandidates = state.lastQueryDestinationCandidates,
                 canRelaxTransfer = state.minTransferMinutes > 5,
                 onEditDate = { showDatePicker = true },
                 onEditStations = { onOpenStationPicker(StationTarget.From) },

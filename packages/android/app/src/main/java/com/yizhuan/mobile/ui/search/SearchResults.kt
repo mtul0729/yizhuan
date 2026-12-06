@@ -31,35 +31,112 @@ import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.data.HubRecommendationDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.StationOption
-import com.yizhuan.mobile.data.filterJourneys
 import com.yizhuan.mobile.data.stationFilters
+import com.yizhuan.mobile.state.CandidateFilterOption
+import com.yizhuan.mobile.state.StationCandidate
+import com.yizhuan.mobile.state.candidateDisplayName
+import com.yizhuan.mobile.state.candidateFilterKey
+import com.yizhuan.mobile.state.candidateFilterOptions
+import com.yizhuan.mobile.state.destinationCandidateFilterOptions
+import com.yizhuan.mobile.state.filterResultJourneys
+import com.yizhuan.mobile.state.queryCandidateSummary
+import com.yizhuan.mobile.state.searchedCandidateSummary
 
 @Composable
 fun SearchResults(
     outcome: SearchOutcomeDto,
     queryFrom: String,
     queryTo: String,
+    originCandidates: List<StationCandidate> = emptyList(),
+    destinationCandidates: List<StationCandidate> = emptyList(),
     canRelaxTransfer: Boolean,
     onEditDate: () -> Unit,
     onEditStations: () -> Unit,
     onRelaxTransfer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val filters = remember(outcome.views) { stationFilters(outcome.views) }
-    val filterKey = outcome.views.firstOrNull()?.signature.orEmpty()
-    var fromFilter by rememberSaveable(outcome.travelDate, filterKey) {
+    val resultKey = listOf(
+        outcome.travelDate,
+        outcome.views.firstOrNull()?.signature.orEmpty(),
+        originCandidates.joinToString("|", transform = ::candidateFilterKey),
+        destinationCandidates.joinToString("|", transform = ::candidateFilterKey),
+    ).joinToString(":")
+    var originCandidateKey by rememberSaveable(resultKey) {
         mutableStateOf<String?>(null)
     }
-    var toFilter by rememberSaveable(outcome.travelDate, filterKey) {
+    var destinationCandidateKey by rememberSaveable(resultKey) {
+        mutableStateOf<String?>(null)
+    }
+    var fromFilter by rememberSaveable(resultKey) {
+        mutableStateOf<String?>(null)
+    }
+    var toFilter by rememberSaveable(resultKey) {
         mutableStateOf<String?>(null)
     }
     var showFromDialog by remember { mutableStateOf(false) }
     var showToDialog by remember { mutableStateOf(false) }
-    val filtered = remember(outcome.views, fromFilter, toFilter) {
-        filterJourneys(outcome.views, fromFilter, toFilter)
+
+    val originCandidateOptions = remember(outcome.views, originCandidates) {
+        candidateFilterOptions(outcome.views, originCandidates)
+    }
+    val destinationCandidateOptions = remember(outcome.views, destinationCandidates) {
+        destinationCandidateFilterOptions(outcome.views, destinationCandidates)
+    }
+    val selectedOriginCandidate = originCandidates.firstOrNull {
+        candidateFilterKey(it) == originCandidateKey
+    }
+    val selectedDestinationCandidate = destinationCandidates.firstOrNull {
+        candidateFilterKey(it) == destinationCandidateKey
+    }
+    val candidateFiltered = remember(
+        outcome.views,
+        originCandidateKey,
+        destinationCandidateKey,
+        originCandidates,
+        destinationCandidates,
+    ) {
+        filterResultJourneys(
+            views = outcome.views,
+            originCandidate = selectedOriginCandidate,
+            destinationCandidate = selectedDestinationCandidate,
+            originStation = null,
+            destinationStation = null,
+        )
+    }
+    val filters = remember(candidateFiltered) { stationFilters(candidateFiltered) }
+    val filtered = remember(candidateFiltered, fromFilter, toFilter) {
+        filterResultJourneys(
+            views = candidateFiltered,
+            originCandidate = null,
+            destinationCandidate = null,
+            originStation = fromFilter,
+            destinationStation = toFilter,
+        )
     }
 
-    LaunchedEffect(filters, fromFilter, toFilter) {
+    LaunchedEffect(
+        filters,
+        fromFilter,
+        toFilter,
+        originCandidateKey,
+        destinationCandidateKey,
+        originCandidates,
+        destinationCandidates,
+    ) {
+        if (
+            originCandidateKey != null &&
+            originCandidates.none { candidateFilterKey(it) == originCandidateKey }
+        ) {
+            originCandidateKey = null
+        }
+        if (
+            destinationCandidateKey != null &&
+            destinationCandidates.none {
+                candidateFilterKey(it) == destinationCandidateKey
+            }
+        ) {
+            destinationCandidateKey = null
+        }
         if (fromFilter != null && filters.origins.none { it.name == fromFilter }) {
             fromFilter = null
         }
@@ -76,36 +153,58 @@ fun SearchResults(
             outcome = outcome,
             queryFrom = queryFrom,
             queryTo = queryTo,
+            originCandidates = originCandidates,
+            destinationCandidates = destinationCandidates,
         )
         if (outcome.views.isEmpty()) {
             EmptyResults(
                 outcome = outcome,
+                originCandidates = originCandidates,
+                destinationCandidates = destinationCandidates,
                 canRelaxTransfer = canRelaxTransfer,
                 onEditDate = onEditDate,
                 onEditStations = onEditStations,
                 onRelaxTransfer = onRelaxTransfer,
             )
         } else {
-            if (filters.origins.size > 1 || filters.destinations.size > 1) {
-                FilterBar(
-                    total = outcome.views.size,
+            val showCandidateFilters =
+                originCandidates.size > 1 || destinationCandidates.size > 1
+            val showStationFilters =
+                filters.origins.size > 1 || filters.destinations.size > 1
+            if (showCandidateFilters || showStationFilters) {
+                FilterControls(
+                    candidateTotal = outcome.views.size,
+                    stationTotal = candidateFiltered.size,
+                    showCandidateFilters = showCandidateFilters,
+                    showStationFilters = showStationFilters,
+                    originCandidateOptions = originCandidateOptions,
+                    destinationCandidateOptions = destinationCandidateOptions,
+                    originCandidateKey = originCandidateKey,
+                    destinationCandidateKey = destinationCandidateKey,
                     origins = filters.origins,
                     destinations = filters.destinations,
                     fromFilter = fromFilter,
                     toFilter = toFilter,
+                    hasActiveFilter = originCandidateKey != null ||
+                        destinationCandidateKey != null ||
+                        fromFilter != null ||
+                        toFilter != null,
+                    onOriginCandidateSelected = { originCandidateKey = it },
+                    onDestinationCandidateSelected = { destinationCandidateKey = it },
                     onFromSelected = { fromFilter = it },
                     onToSelected = { toFilter = it },
                     onShowFromDialog = { showFromDialog = true },
                     onShowToDialog = { showToDialog = true },
-                )
-            }
-            if (filtered.isEmpty()) {
-                FilterEmptyState(
                     onClear = {
+                        originCandidateKey = null
+                        destinationCandidateKey = null
                         fromFilter = null
                         toFilter = null
                     },
                 )
+            }
+            if (filtered.isEmpty()) {
+                FilterEmptyState()
             } else {
                 filtered.forEach { journey ->
                     JourneyCard(journey)
@@ -118,7 +217,7 @@ fun SearchResults(
         StationFilterDialog(
             title = "选择出发站",
             options = filters.origins,
-            total = outcome.views.size,
+            total = candidateFiltered.size,
             selected = fromFilter,
             onSelect = {
                 fromFilter = it
@@ -131,7 +230,7 @@ fun SearchResults(
         StationFilterDialog(
             title = "选择到达站",
             options = filters.destinations,
-            total = outcome.views.size,
+            total = candidateFiltered.size,
             selected = toFilter,
             onSelect = {
                 toFilter = it
@@ -147,6 +246,8 @@ private fun ResultHeader(
     outcome: SearchOutcomeDto,
     queryFrom: String,
     queryTo: String,
+    originCandidates: List<StationCandidate>,
+    destinationCandidates: List<StationCandidate>,
 ) {
     val count = if (outcome.journeyCount > 0) outcome.journeyCount else outcome.views.size
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -176,9 +277,15 @@ private fun ResultHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (queryFrom.isNotBlank() || queryTo.isNotBlank()) {
+        val querySummary = queryCandidateSummary(
+            originCandidates = originCandidates,
+            destinationCandidates = destinationCandidates,
+            fallbackOrigin = queryFrom,
+            fallbackDestination = queryTo,
+        )
+        if (querySummary.isNotBlank()) {
             Text(
-                text = "查询：$queryFrom → $queryTo",
+                text = querySummary,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -205,39 +312,123 @@ private fun ResultHeader(
 }
 
 @Composable
-private fun FilterBar(
-    total: Int,
+private fun FilterControls(
+    candidateTotal: Int,
+    stationTotal: Int,
+    showCandidateFilters: Boolean,
+    showStationFilters: Boolean,
+    originCandidateOptions: List<CandidateFilterOption>,
+    destinationCandidateOptions: List<CandidateFilterOption>,
+    originCandidateKey: String?,
+    destinationCandidateKey: String?,
     origins: List<StationOption>,
     destinations: List<StationOption>,
     fromFilter: String?,
     toFilter: String?,
+    hasActiveFilter: Boolean,
+    onOriginCandidateSelected: (String?) -> Unit,
+    onDestinationCandidateSelected: (String?) -> Unit,
     onFromSelected: (String?) -> Unit,
     onToSelected: (String?) -> Unit,
     onShowFromDialog: () -> Unit,
     onShowToDialog: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "筛选",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (hasActiveFilter) {
+                TextButton(onClick = onClear) {
+                    Text("清除筛选")
+                }
+            }
+        }
+        if (showCandidateFilters) {
+            Text(
+                text = "按候选查看",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            CandidateFilterRow(
+                label = "出发候选",
+                total = candidateTotal,
+                options = originCandidateOptions,
+                selectedKey = originCandidateKey,
+                onSelected = onOriginCandidateSelected,
+            )
+            CandidateFilterRow(
+                label = "到达候选",
+                total = candidateTotal,
+                options = destinationCandidateOptions,
+                selectedKey = destinationCandidateKey,
+                onSelected = onDestinationCandidateSelected,
+            )
+        }
+        if (showStationFilters) {
+            Text(
+                text = "按实际车站筛选",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            StationFilterRow(
+                label = "出发站",
+                total = stationTotal,
+                options = origins,
+                selected = fromFilter,
+                onSelected = onFromSelected,
+                onShowMore = onShowFromDialog,
+            )
+            StationFilterRow(
+                label = "到达站",
+                total = stationTotal,
+                options = destinations,
+                selected = toFilter,
+                onSelected = onToSelected,
+                onShowMore = onShowToDialog,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CandidateFilterRow(
+    label: String,
+    total: Int,
+    options: List<CandidateFilterOption>,
+    selectedKey: String?,
+    onSelected: (String?) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = "按实际车站筛选",
-            style = MaterialTheme.typography.labelLarge,
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        StationFilterRow(
-            label = "出发站",
-            total = total,
-            options = origins,
-            selected = fromFilter,
-            onSelected = onFromSelected,
-            onShowMore = onShowFromDialog,
-        )
-        StationFilterRow(
-            label = "到达站",
-            total = total,
-            options = destinations,
-            selected = toFilter,
-            onSelected = onToSelected,
-            onShowMore = onShowToDialog,
-        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selectedKey == null,
+                onClick = { onSelected(null) },
+                label = { Text("全部 ($total)") },
+            )
+            options.forEach { option ->
+                FilterChip(
+                    selected = selectedKey == option.key,
+                    onClick = { onSelected(option.key) },
+                    label = {
+                        Text(
+                            "${candidateDisplayName(option.candidate)} · " +
+                                "${option.count} 个",
+                        )
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -331,7 +522,7 @@ private fun StationFilterDialog(
 }
 
 @Composable
-private fun FilterEmptyState(onClear: () -> Unit) {
+private fun FilterEmptyState() {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         shape = RoundedCornerShape(10.dp),
@@ -347,13 +538,10 @@ private fun FilterEmptyState(onClear: () -> Unit) {
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                text = "本次查询仍有其它方案，清除筛选后可以继续查看。",
+                text = "本次查询仍有其它方案，清除上方筛选后可以继续查看。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
-            TextButton(onClick = onClear) {
-                Text("清除筛选")
-            }
         }
     }
 }
@@ -361,6 +549,8 @@ private fun FilterEmptyState(onClear: () -> Unit) {
 @Composable
 private fun EmptyResults(
     outcome: SearchOutcomeDto,
+    originCandidates: List<StationCandidate>,
+    destinationCandidates: List<StationCandidate>,
     canRelaxTransfer: Boolean,
     onEditDate: () -> Unit,
     onEditStations: () -> Unit,
@@ -376,6 +566,15 @@ private fun EmptyResults(
                 text = outcome.text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (originCandidates.isNotEmpty() || destinationCandidates.isNotEmpty()) {
+            Text(
+                text = searchedCandidateSummary(
+                    originCandidates,
+                    destinationCandidates,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
         if (outcome.hubs.isNotEmpty()) {
@@ -397,10 +596,10 @@ private fun EmptyResults(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(onClick = onEditDate) {
-                Text("改日期")
+                Text("更换日期")
             }
             OutlinedButton(onClick = onEditStations) {
-                Text("换站")
+                Text("增加候选")
             }
             if (canRelaxTransfer) {
                 OutlinedButton(onClick = onRelaxTransfer) {

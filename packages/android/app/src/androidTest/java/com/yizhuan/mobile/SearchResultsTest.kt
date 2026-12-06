@@ -1,15 +1,22 @@
 package com.yizhuan.mobile
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
+import com.yizhuan.mobile.state.CANDIDATE_KIND_CITY
+import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.ui.search.JourneyCard
 import com.yizhuan.mobile.ui.search.SearchResults
 import org.junit.Assert.assertEquals
@@ -97,6 +104,14 @@ class SearchResultsTest {
                     outcome = outcome,
                     queryFrom = "北京",
                     queryTo = "杭州",
+                    originCandidates = listOf(
+                        StationCandidate("北京"),
+                        StationCandidate("天津"),
+                    ),
+                    destinationCandidates = listOf(
+                        StationCandidate("杭州"),
+                        StationCandidate("上海"),
+                    ),
                     canRelaxTransfer = true,
                     onEditDate = {},
                     onEditStations = {},
@@ -106,9 +121,84 @@ class SearchResultsTest {
         }
 
         composeRule.onNodeWithText("本次查询无方案").assertIsDisplayed()
+        composeRule.onNodeWithText("已搜索 2 个出发候选、2 个到达候选。")
+            .assertIsDisplayed()
         composeRule.onNodeWithText("可以中转的城市").assertIsDisplayed()
         composeRule.onNodeWithText("武汉").assertIsDisplayed()
-        composeRule.onNodeWithText("改日期").assertIsDisplayed()
+        composeRule.onNodeWithText("更换日期").assertIsDisplayed()
+        composeRule.onNodeWithText("增加候选").assertIsDisplayed()
+    }
+
+    @Test
+    fun candidateFiltersCombineWithActualStationsAndKeepZeroCandidatesVisible() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "北京西", "杭州东"), arrive("杭州东"))),
+            view(lines = listOf(leg("G3", "天津南", "上海南"), arrive("上海南"))),
+        )
+        val beijing = StationCandidate(
+            name = "北京",
+            kind = CANDIDATE_KIND_CITY,
+            stationCount = 2,
+            stations = listOf("北京南", "北京西"),
+        )
+        val shanghai = StationCandidate(
+            name = "上海",
+            kind = CANDIDATE_KIND_CITY,
+            stationCount = 2,
+            stations = listOf("上海虹桥", "上海南"),
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "上海",
+                        originCandidates = listOf(
+                            beijing,
+                            StationCandidate("天津南"),
+                        ),
+                        destinationCandidates = listOf(
+                            shanghai,
+                            StationCandidate("杭州东"),
+                            StationCandidate("南京南"),
+                        ),
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText(
+            "查询：北京（2 站）、天津南 → 上海（2 站）、杭州东 等 3 个",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("南京南 · 0 个")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithText("北京（2 站） · 2 个").performClick()
+        composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G2").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G3").assertDoesNotExist()
+
+        composeRule.onNodeWithText("上海虹桥 (1)").performScrollTo().performClick()
+        composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G2").assertDoesNotExist()
+
+        composeRule.onNodeWithText("南京南 · 0 个")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithText("当前筛选下无方案").assertIsDisplayed()
+
+        composeRule.onNodeWithText("清除筛选").performClick()
+        composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G2").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G3").performScrollTo().assertIsDisplayed()
     }
 
     private fun parseOutcome(vararg views: String): SearchOutcomeDto {
