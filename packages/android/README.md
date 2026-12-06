@@ -46,6 +46,10 @@ packages/android/scripts/build-release.sh
 `assets/base/` 或 `snapshots.db`（构建器生成的 baseline profile 不属于数据
 资产），并在找到 `apksigner` 时验证签名。
 
+发布密钥必须长期有效（至少 25 年）并跨版本保持不变。不要使用 debug key
+或临时测试 key；生成后把 keystore 和口令移到仓库外单独备份。证书 SHA-256
+一旦用于发布就不应改变，否则已安装用户无法覆盖升级。
+
 PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名失败时改用 JKS，
 或重新生成 PKCS12 时把两个密码设为相同。
 

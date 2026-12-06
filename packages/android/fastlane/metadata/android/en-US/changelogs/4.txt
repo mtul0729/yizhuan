@@ -1,0 +1,1 @@
+Switch to a long-lived release signing key; same features as 0.1.2. Uninstall the previous test-signed build once before installing.
