@@ -2,18 +2,25 @@ package com.yizhuan.mobile.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.state.AppUiState
 
@@ -21,7 +28,9 @@ import com.yizhuan.mobile.state.AppUiState
 fun GuideScreen(
     state: AppUiState,
     onImport: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onSourceUrlChanged: (String) -> Unit,
+    onPaste: () -> Unit,
+    onConnect: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -74,21 +83,50 @@ fun GuideScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "从数据源更新",
+                    text = "连接数据源",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "如果维护者给了你返回 source.json 的地址，可以在设置里保存并下载。",
+                    text = "粘贴维护者给的 source.json 地址，一次完成校验、保存和首次导入。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(
-                    onClick = onOpenSettings,
+                OutlinedTextField(
+                    value = state.sourceUrl,
+                    onValueChange = onSourceUrlChanged,
                     enabled = !state.busy,
+                    minLines = 1,
+                    maxLines = 4,
+                    label = { Text("source.json 地址") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onConnect() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sourceUrl"),
+                )
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("打开设置")
+                    OutlinedButton(
+                        onClick = onPaste,
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("粘贴")
+                    }
+                    Button(
+                        onClick = onConnect,
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("连接并导入")
+                    }
                 }
+                StatusMessage(state.sourceMessage)
             }
         }
 

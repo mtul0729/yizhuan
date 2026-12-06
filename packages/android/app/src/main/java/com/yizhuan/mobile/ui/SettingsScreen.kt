@@ -30,7 +30,7 @@ fun SettingsScreen(
     onImport: () -> Unit,
     onSourceUrlChanged: (String) -> Unit,
     onPaste: () -> Unit,
-    onSaveSource: () -> Unit,
+    onConnect: () -> Unit,
     onClearSource: () -> Unit,
     onUpdateSource: () -> Unit,
 ) {
@@ -82,12 +82,12 @@ fun SettingsScreen(
             enabled = !state.busy,
             minLines = 1,
             maxLines = 4,
-            label = { Text("返回 source.json 的地址") },
+            label = { Text("source.json 地址") },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Done,
             ),
-            keyboardActions = KeyboardActions(onDone = { onSaveSource() }),
+            keyboardActions = KeyboardActions(onDone = { onConnect() }),
             modifier = Modifier.fillMaxWidth(),
         )
         Row(
@@ -102,20 +102,20 @@ fun SettingsScreen(
                 Text("粘贴")
             }
             Button(
-                onClick = onSaveSource,
+                onClick = onConnect,
                 enabled = !state.busy,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("保存地址")
+                Text("连接并导入")
             }
         }
         StatusMessage(state.sourceMessage)
-        Button(
+        OutlinedButton(
             onClick = onUpdateSource,
             enabled = !state.busy && state.sourceStatus.configured,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("从数据源下载并导入")
+            Text("从数据源更新")
         }
         TextButton(
             onClick = onClearSource,

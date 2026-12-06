@@ -149,6 +149,45 @@ impl TrainFfi {
         data_source_status(&self.data_dir)
     }
 
+    /// 一次完成地址校验、保存和首次导入。
+    ///
+    /// `import_now` 为 `true` 时校验成功后立即按已保存配置更新数据；失败不会回滚
+    /// 已保存的设置，错误消息带阶段前缀，调用方据此保留输入并提示重试。
+    pub fn connect_data_source(&self, url: String, import_now: bool) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let url = url.trim();
+        let config = runtime
+            .block_on(data_source::resolve_url_async(&AsyncNetworkBridge, url))
+            .map_err(|error| FfiError::new(format!("地址校验失败：{error}")))?;
+        let path = data_source::path_for_data_dir(&self.data_dir);
+        runtime
+            .block_on(data_source::save_config_async(&path, url, &config))
+            .map_err(|error| FfiError::new(format!("保存数据源失败：{error}")))?;
+        if !import_now {
+            let status = data_source_status(&self.data_dir)?;
+            let mut output = match serde_json::from_str::<serde_json::Value>(&status) {
+                Ok(serde_json::Value::Object(map)) => map,
+                _ => serde_json::Map::new(),
+            };
+            output.insert("connected".to_string(), serde_json::Value::Bool(true));
+            output.insert("imported".to_string(), serde_json::Value::Bool(false));
+            return Ok(serde_json::Value::Object(output).to_string());
+        }
+        let loaded = data_source::LoadedDataSource {
+            origin: data_source::SourceOrigin::File,
+            url: Some(url.to_string()),
+            config,
+        };
+        let mut output = self
+            .update_with_loaded(&runtime, &loaded)
+            .map_err(|error| FfiError::new(format!("导入失败：{error}")))?;
+        if let serde_json::Value::Object(map) = &mut output {
+            map.insert("connected".to_string(), serde_json::Value::Bool(true));
+            map.insert("imported".to_string(), serde_json::Value::Bool(true));
+        }
+        Ok(output.to_string())
+    }
+
     /// 清除本机数据源设置；已导入的数据不受影响。
     pub fn clear_data_source(&self) -> Result<String, FfiError> {
         let runtime = runtime()?;
@@ -168,6 +207,16 @@ impl TrainFfi {
                 &self.data_dir,
             ))
             .map_err(FfiError::new)?;
+        Ok(self.update_with_loaded(&runtime, &loaded)?.to_string())
+    }
+}
+
+impl TrainFfi {
+    fn update_with_loaded(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        loaded: &data_source::LoadedDataSource,
+    ) -> Result<serde_json::Value, FfiError> {
         let cache_root = self
             .data_dir
             .parent()
@@ -193,8 +242,7 @@ impl TrainFfi {
                     "serviceDate": report.outcome.service_date,
                     "dataVersion": report.outcome.version,
                     "trainCount": report.outcome.train_count,
-                })
-                .to_string())
+                }))
             }
             Some(PreferredUpdate::Package(package)) => {
                 let summary = runtime
@@ -212,8 +260,7 @@ impl TrainFfi {
                     "serviceDate": summary.manifest.service_date,
                     "dataVersion": summary.manifest.data_version,
                     "baseFiles": summary.base_files,
-                })
-                .to_string())
+                }))
             }
             None => Err(FfiError::new("数据源没有可用的更新来源")),
         }

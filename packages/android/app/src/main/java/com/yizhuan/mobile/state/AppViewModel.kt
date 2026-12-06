@@ -143,7 +143,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveDataSource() {
+    fun connectDataSource() {
         val state = mutableUiState.value
         if (state.busy) return
         val url = state.sourceUrl.trim()
@@ -161,21 +161,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         mutableUiState.update {
             it.copy(
                 busy = true,
-                busyMessage = "正在校验并保存数据源地址…",
+                busyMessage = "正在校验地址并导入数据…",
                 sourceMessage = null,
             )
         }
         executor.execute {
             try {
-                ffi.setDataSource(url)
+                val summary = JSONObject(ffi.connectDataSource(url, true))
+                val dataStatus = readDataStatus()
                 mutableUiState.update {
                     it.copy(
+                        dataStatus = dataStatus,
                         sourceStatus = readSourceStatus(),
                         sourceUrl = "",
                         busy = false,
                         busyMessage = "",
+                        screen = if (dataStatus.ready) AppScreen.Search else it.screen,
                         sourceMessage = ActionMessage(
-                            "地址已保存。下一步点击“从数据源下载并导入”。",
+                            summaryText("已连接数据源并导入数据。", summary),
                             StatusTone.Success,
                         ),
                     )
@@ -183,10 +186,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 mutableUiState.update {
                     it.copy(
+                        dataStatus = readDataStatus(),
+                        sourceStatus = readSourceStatus(),
                         busy = false,
                         busyMessage = "",
                         sourceMessage = ActionMessage(
-                            "保存地址失败：${errorText(error)}",
+                            errorText(error),
                             StatusTone.Error,
                         ),
                     )

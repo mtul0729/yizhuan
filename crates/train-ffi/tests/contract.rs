@@ -238,3 +238,66 @@ fn data_source_rejects_invalid_url_and_missing_update_source() {
     let error = ffi.update_from_source().unwrap_err();
     assert!(error.to_string().contains("未配置数据源"));
 }
+
+#[test]
+fn connect_data_source_saves_before_reporting_missing_update_source() {
+    let (data_dir, _temp) = seed_dir("connect-data-source");
+    let url = serve_json(
+        r#"{"schema":2,"origins":{"kyfw":"https://kyfw.example.com"}}"#,
+        2,
+    );
+    let ffi = TrainFfi::new(data_dir);
+
+    let error = ffi.connect_data_source(url.clone(), true).unwrap_err();
+    assert!(error.to_string().contains("导入失败"), "{error}");
+    assert!(error.to_string().contains("没有可用的更新来源"), "{error}");
+
+    let status = parse(&ffi.data_source_status().unwrap());
+    assert_eq!(status["configured"], true);
+
+    let connected = parse(&ffi.connect_data_source(url, false).unwrap());
+    assert_eq!(connected["connected"], true);
+    assert_eq!(connected["imported"], false);
+    assert_eq!(connected["configured"], true);
+}
+
+#[test]
+fn connect_data_source_rejects_invalid_url_and_keeps_saved_source() {
+    let (root, _temp) = seed_dir("connect-invalid");
+    let data_dir = Path::new(&root).join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let file = Path::new(&root).join(train_host::data_source::DATA_SOURCE_FILE);
+    let saved = r#"{"schema":2,"url":"https://example.com/source.json"}"#;
+    fs::write(&file, saved).unwrap();
+    let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
+
+    let error = ffi
+        .connect_data_source("not a url".to_string(), true)
+        .unwrap_err();
+    assert!(error.to_string().contains("地址校验失败"), "{error}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+}
+
+fn serve_json(body: &'static str, requests: usize) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for _ in 0..requests {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buffer = [0_u8; 2048];
+            let _ = stream.read(&mut buffer);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    format!("http://{address}/source.json")
+}

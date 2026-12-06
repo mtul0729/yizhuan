@@ -76,7 +76,12 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 AppScreen.Guide -> GuideScreen(
                     state = state,
                     onImport = { importLauncher.launch(null) },
-                    onOpenSettings = viewModel::openSettings,
+                    onSourceUrlChanged = viewModel::onSourceUrlChanged,
+                    onPaste = pasteSource,
+                    onConnect = {
+                        focusManager.clearFocus()
+                        viewModel.connectDataSource()
+                    },
                 )
                 AppScreen.Search -> SearchScreen(
                     state = state,
@@ -90,9 +95,9 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     onImport = { importLauncher.launch(null) },
                     onSourceUrlChanged = viewModel::onSourceUrlChanged,
                     onPaste = pasteSource,
-                    onSaveSource = {
+                    onConnect = {
                         focusManager.clearFocus()
-                        viewModel.saveDataSource()
+                        viewModel.connectDataSource()
                     },
                     onClearSource = viewModel::clearDataSource,
                     onUpdateSource = viewModel::updateFromSource,

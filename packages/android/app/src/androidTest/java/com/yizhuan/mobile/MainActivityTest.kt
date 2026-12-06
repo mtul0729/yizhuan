@@ -3,8 +3,10 @@ package com.yizhuan.mobile
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.state.AppScreen
@@ -36,6 +38,20 @@ class MainActivityTest {
         composeRule.onNodeWithText("返回").performClick()
 
         composeRule.onNodeWithText("先准备数据").assertIsDisplayed()
+    }
+
+    @Test
+    fun guideConnectKeepsInputWhenAddressIsInvalid() {
+        waitForGuide()
+        composeRule.onNodeWithTag("sourceUrl").performTextInput("not a url")
+        composeRule.onNodeWithText("连接并导入").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("地址校验失败", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("not a url").assertIsDisplayed()
     }
 
     @Test
