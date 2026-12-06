@@ -86,9 +86,9 @@ yizhuan api check \
 
 ## 定期巡检
 
-`.github/workflows/api-audit.yml` 每天运行一次 `yizhuan api check --json`，也支持
-手动触发。JSON 报告作为 workflow artifact 保存；发现漂移、错误或命令失败时
-workflow 失败。它不会自动更新基线或提交代码。
+`.github/workflows/api-audit.yml` 每周一凌晨（北京时间）运行一次
+`yizhuan api check --json`，也支持手动触发。JSON 报告作为 workflow artifact
+保存；发现漂移、错误或命令失败时 workflow 失败。它不会自动更新基线或提交代码。
 
 排查顺序：
 
