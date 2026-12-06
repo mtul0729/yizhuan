@@ -39,6 +39,8 @@ export interface AppBootstrap {
   data: DataInfo;
   capabilities: ApiCapabilities;
   settings: string;
+  /** 时刻表尚未初始化时给出可执行的下一步提示。 */
+  dataError?: string;
 }
 
 export interface SearchPayload {

@@ -59,13 +59,15 @@ if ($listener) { Fail "端口 $Port 已被占用。请关闭占用程序，或�
 
 if (-not (Test-Path (Join-Path $DataDir '列车时刻表.txt'))) {
   $SeedDir = Join-Path $RepoRoot 'data\base'
-  if (-not (Test-Path (Join-Path $SeedDir '列车时刻表.txt'))) {
-    Fail "没有找到时刻表数据。请先运行 yizhuan data import --from <数据包目录> 导入，或用 TRAIN_DATA_DIR 指定数据目录。"
+  if (Test-Path $SeedDir) {
+    Write-Host "首次运行：从 data\base 播种公开数据文件到 $DataDir"
+    Get-ChildItem $SeedDir -File |
+      Where-Object { $_.Name -notlike 'snapshots.db*' } |
+      ForEach-Object { Copy-Item $_.FullName (Join-Path $DataDir $_.Name) -Force }
   }
-  Write-Host "首次运行：从 data\base 播种数据到 $DataDir"
-  Get-ChildItem $SeedDir -File |
-    Where-Object { $_.Name -notlike 'snapshots.db*' } |
-    ForEach-Object { Copy-Item $_.FullName (Join-Path $DataDir $_.Name) -Force }
+  Write-Host '尚无时刻表数据，启动后请在“数据更新/设置”中配置数据源，或运行：'
+  Write-Host '  yizhuan data source set <source.json 地址>'
+  Write-Host '  yizhuan update --apply'
 }
 
 if (-not (Test-Path (Join-Path $RepoRoot 'node_modules'))) {

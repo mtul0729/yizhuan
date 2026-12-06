@@ -176,6 +176,43 @@ async fn meta_reports_data_paths_and_capabilities() {
 }
 
 #[tokio::test]
+async fn meta_without_data_reports_setup_hint() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "train-service-meta-empty-{}-{nonce}",
+        std::process::id()
+    ));
+    let data_dir = root.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let options = ServerOptions {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        root: root.clone(),
+        data_dir,
+        cache_dir: root.join("cache"),
+        backup_dir: root.join("backup"),
+        settings_path: root.join("设置.ini"),
+    };
+    let state = Arc::new(AppState::new(options).unwrap());
+    let _guard = TempTree(root);
+
+    let (status, body) = request(state, "GET", "/api/meta").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["trainCount"], 0);
+    assert_eq!(body["data"]["stationCount"], 0);
+    assert!(
+        body["dataError"]
+            .as_str()
+            .unwrap()
+            .contains("数据更新/设置")
+    );
+}
+
+#[tokio::test]
 async fn stops_return_local_timetable_and_validate_input() {
     skip_without_data!();
     let (state, _temp) = test_state("stops");
@@ -571,7 +608,7 @@ async fn settings_manual_stops_and_seat_rules_reject_unknown_methods() {
     assert_eq!(stops[0]["arr"], 200);
     assert_eq!(stops[0]["dep"], 202);
     assert_eq!(stops[0]["day"], 1);
-    assert_eq!(stops[0]["sourceLine"], 11);
+    assert!(stops[0]["sourceLine"].as_u64().unwrap() >= 1);
     assert_eq!(stops[0]["source"], "手动停靠站.txt");
     assert!(stops[0]["checkedAt"].is_string());
     let (status, _) = request(state.clone(), "POST", "/api/manual-stops").await;

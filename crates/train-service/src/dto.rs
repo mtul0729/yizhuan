@@ -34,6 +34,23 @@ pub struct CityInfo {
 }
 
 impl DataInfo {
+    pub fn empty(options: &ServerOptions) -> Self {
+        Self {
+            version: String::new(),
+            service_date: String::new(),
+            station_count: 0,
+            train_count: 0,
+            station_names: Vec::new(),
+            cities: Vec::new(),
+            paths: HostPaths {
+                root: options.root.to_string_lossy().into_owned(),
+                data_dir: options.data_dir.to_string_lossy().into_owned(),
+                cache_dir: options.cache_dir.to_string_lossy().into_owned(),
+                backup_dir: options.backup_dir.to_string_lossy().into_owned(),
+            },
+        }
+    }
+
     pub fn from_timetable(options: &ServerOptions, timetable: &Timetable) -> Self {
         let known: std::collections::HashSet<String> = timetable
             .stations
@@ -81,10 +98,13 @@ pub struct Capabilities {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
     pub data: DataInfo,
     pub capabilities: Capabilities,
     pub settings: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

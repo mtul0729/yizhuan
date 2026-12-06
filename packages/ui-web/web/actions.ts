@@ -91,9 +91,11 @@ async function doInitialize(): Promise<void> {
       addStations: settings.addShiGang,
       fromHistory: settings.fromHistory.slice(0, 15),
       toHistory: settings.toHistory.slice(0, 15),
-      notice: boot.capabilities.canNetwork
-        ? ''
-        : '当前环境未联网，停运核验与一键更新不可用，离线查询照常可用',
+      notice:
+        boot.dataError ||
+        (boot.capabilities.canNetwork
+          ? ''
+          : '当前环境未联网，停运核验与一键更新不可用，离线查询照常可用'),
       dataInfo: boot.data,
       capabilities: boot.capabilities,
       stations: boot.data.stationNames || [],

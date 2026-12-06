@@ -14,14 +14,21 @@ pub(crate) async fn handle(ctx: &Ctx<'_>) -> Response {
 }
 
 async fn build(ctx: &Ctx<'_>) -> anyhow::Result<Bootstrap> {
-    let data = ctx.state.ensure_data().await?;
     let options = &ctx.state.options;
-    let timetable = &data.timetable;
     let settings = tokio::fs::read_to_string(&options.settings_path)
         .await
         .unwrap_or_default();
+    let (data, data_error) = match ctx.state.ensure_data().await {
+        Ok(data) => (DataInfo::from_timetable(options, &data.timetable), None),
+        Err(error) => (
+            DataInfo::empty(options),
+            Some(format!(
+                "尚未初始化时刻表数据，请到“数据更新/设置”配置数据源并更新。原始错误：{error:#}"
+            )),
+        ),
+    };
     Ok(Bootstrap {
-        data: DataInfo::from_timetable(options, timetable),
+        data,
         capabilities: Capabilities {
             can_network: true,
             can_update: true,
@@ -32,5 +39,6 @@ async fn build(ctx: &Ctx<'_>) -> anyhow::Result<Bootstrap> {
             can_account: http::local_request(ctx.peer),
         },
         settings,
+        data_error,
     })
 }

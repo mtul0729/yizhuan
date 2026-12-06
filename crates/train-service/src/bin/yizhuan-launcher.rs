@@ -89,7 +89,11 @@ fn run() -> Result<u8> {
 
 fn seed_data(source: &Path, target: &Path) -> Result<()> {
     if !source.is_dir() {
-        bail!("安装包缺少种子数据：{}", source.display());
+        println!(
+            "未找到安装包种子目录 {}，首次启动后请在“数据更新/设置”中配置数据源",
+            source.display()
+        );
+        return Ok(());
     }
     let mut copied = 0usize;
     for entry in fs::read_dir(source)? {
@@ -104,10 +108,15 @@ fn seed_data(source: &Path, target: &Path) -> Result<()> {
         fs::copy(entry.path(), target.join(&name))?;
         copied += 1;
     }
-    if !target.join(TIMETABLE_FILE).is_file() {
-        bail!("种子数据缺少 {TIMETABLE_FILE}");
+    if copied > 0 {
+        println!("已播种 {copied} 个公开数据文件到 {}", target.display());
     }
-    println!("已播种 {copied} 个数据文件到 {}", target.display());
+    if !target.join(TIMETABLE_FILE).is_file() {
+        println!(
+            "尚无{}，首次启动后请在“数据更新/设置”中配置数据源并更新",
+            TIMETABLE_FILE
+        );
+    }
     Ok(())
 }
 
