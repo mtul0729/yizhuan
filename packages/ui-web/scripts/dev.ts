@@ -23,6 +23,12 @@ const serverBinary = path.join(
 );
 
 if (!existsSync(devDataDir)) {
+  if (!existsSync(path.join(seedDataDir, '列车时刻表.txt'))) {
+    throw new Error(
+      `没有找到时刻表数据：${seedDataDir}\n` +
+        '请先用 yizhuan data import --from <数据包目录> 导入，或用 TRAIN_DATA_DIR 指定数据目录。',
+    );
+  }
   cpSync(seedDataDir, devDataDir, { recursive: true });
   console.log(`已创建开发数据目录 ${devDataDir}（来自 ${seedDataDir}）`);
 }

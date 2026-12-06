@@ -30,12 +30,28 @@ use crate::temp_supplement_runner::{
     TempSupplementPort, supplement_temporary_trains, supplement_temporary_trains_async,
 };
 
-pub(crate) const VERSION_URL: &str = "http://down.lltskb.com/android.ver";
-const DATA_URLS: [&str; 2] = [
-    "http://223.107.87.50:8011/an.db",
-    "http://down.lltskb.com/an.db",
-];
+/// 上游来源由维护者通过环境变量提供；公开仓库不分发具体地址。
+pub const VERSION_URL_ENV: &str = "YIZHUAN_LULUTONG_VERSION_URL";
+pub const DATA_URLS_ENV: &str = "YIZHUAN_LULUTONG_DATA_URLS";
+pub const SOURCE_HINT: &str = "未配置路路通数据源。请先用 data import 导入数据包；维护者可通过 YIZHUAN_LULUTONG_VERSION_URL / YIZHUAN_LULUTONG_DATA_URLS 指定来源。";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub fn configured_version_url() -> Option<String> {
+    std::env::var(VERSION_URL_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+pub fn configured_data_urls() -> Vec<String> {
+    std::env::var(DATA_URLS_ENV)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
 
 type LogSink = Arc<Mutex<dyn FnMut(&str) + Send>>;
 
@@ -170,11 +186,29 @@ pub async fn prepare_update_async<B: AsyncUpdateBridge>(
     cache_root: &Path,
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PreparedUpdate, String> {
+    let version_url = configured_version_url().ok_or_else(|| SOURCE_HINT.to_string())?;
+    prepare_update_with_source_async(
+        bridge,
+        cache_root,
+        &version_url,
+        &configured_data_urls(),
+        log,
+    )
+    .await
+}
+
+pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge>(
+    bridge: &B,
+    cache_root: &Path,
+    version_url: &str,
+    fallback_urls: &[String],
+    log: &(dyn Fn(&str) + Send + Sync),
+) -> Result<PreparedUpdate, String> {
     tokio::fs::create_dir_all(cache_root)
         .await
         .map_err(|error| format!("创建缓存目录失败：{error}"))?;
     log("正在检查路路通数据版本 ...");
-    let text = bridge.fetch_text(VERSION_URL).await.unwrap_or_default();
+    let text = bridge.fetch_text(version_url).await.unwrap_or_default();
     let info = parse_remote_info(&text);
     let remote_version = info.data.clone();
     if remote_version.is_empty() {
@@ -213,7 +247,7 @@ pub async fn prepare_update_async<B: AsyncUpdateBridge>(
         });
     }
     let data_urls = if info.data_urls.is_empty() {
-        DATA_URLS.iter().map(|url| (*url).to_string()).collect()
+        fallback_urls.to_vec()
     } else {
         info.data_urls
     };
@@ -520,6 +554,8 @@ pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     prepared: Option<PreparedUpdate>,
     temp_port: Option<Box<dyn TempSupplementPort>>,
     async_temp_port: Option<Box<dyn AsyncTempSupplementPort>>,
+    version_url: Option<String>,
+    fallback_urls: Vec<String>,
     log: LogSink,
 }
 
@@ -539,8 +575,21 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             prepared: None,
             temp_port: None,
             async_temp_port: None,
+            version_url: configured_version_url(),
+            fallback_urls: configured_data_urls(),
             log: Arc::new(Mutex::new(log)),
         }
+    }
+
+    /// 显式指定路路通来源，覆盖构造时从环境变量读取的值。
+    pub fn with_source(
+        mut self,
+        version_url: impl Into<String>,
+        fallback_urls: Vec<String>,
+    ) -> Self {
+        self.version_url = Some(version_url.into());
+        self.fallback_urls = fallback_urls;
+        self
     }
 
     /// 使用 async 预取结果，跳过物化器内部的版本检查与下载。
@@ -598,9 +647,10 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         emit_log(&self.log, line);
     }
 
-    fn fetch_remote_info(&mut self) -> RemoteInfo {
-        let text = self.bridge.fetch_text(VERSION_URL).unwrap_or_default();
-        parse_remote_info(&text)
+    fn fetch_remote_info(&mut self) -> Option<RemoteInfo> {
+        let url = self.version_url.clone()?;
+        let text = self.bridge.fetch_text(&url).unwrap_or_default();
+        Some(parse_remote_info(&text))
     }
 
     fn download_first(&mut self, urls: &[String], target: &Path) -> bool {
@@ -700,7 +750,13 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             return Ok(SyncPrepare::Ready(prepared));
         }
         self.log("正在检查路路通数据版本 ...");
-        let info = self.fetch_remote_info();
+        let Some(info) = self.fetch_remote_info() else {
+            return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
+                service_date,
+                UpdateFailure::Network,
+                SOURCE_HINT,
+            )));
+        };
         let remote_version = info.data.clone();
         if remote_version.is_empty() {
             return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
@@ -726,7 +782,7 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             self.log("开始下载离线数据包 ...");
             let zip = self.cache_root.join("an.db.zip");
             let data_urls = if info.data_urls.is_empty() {
-                DATA_URLS.iter().map(|url| (*url).to_string()).collect()
+                self.fallback_urls.clone()
             } else {
                 info.data_urls.clone()
             };
@@ -1253,6 +1309,7 @@ mod tests {
             },
             Box::new(|_line| {}),
         )
+        .with_source("http://example.test/android.ver", vec![])
     }
 
     #[test]
@@ -1301,7 +1358,15 @@ mod tests {
         let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = logs.clone();
         let log = move |line: &str| sink.lock().unwrap().push(line.to_string());
-        let prepared = prepare_update_async(&bridge, &root, &log).await.unwrap();
+        let prepared = prepare_update_with_source_async(
+            &bridge,
+            &root,
+            "http://example.test/android.ver",
+            &[],
+            &log,
+        )
+        .await
+        .unwrap();
         assert_eq!(prepared.remote_version, "20261205");
         let zip = prepared.zip.expect("需要下载数据包");
         assert_eq!(tokio::fs::read(&zip).await.unwrap(), b"zip-bytes");
@@ -1321,7 +1386,15 @@ mod tests {
             version: "\"version\":{\"data\":\"20261205\"}".to_string(),
             downloads: BTreeMap::new(),
         };
-        let prepared = prepare_update_async(&bridge, &root, &|_| {}).await.unwrap();
+        let prepared = prepare_update_with_source_async(
+            &bridge,
+            &root,
+            "http://example.test/android.ver",
+            &[],
+            &|_| {},
+        )
+        .await
+        .unwrap();
         assert_eq!(prepared.remote_version, "20261205");
         assert!(prepared.zip.is_none());
         let _ = fs::remove_dir_all(root);

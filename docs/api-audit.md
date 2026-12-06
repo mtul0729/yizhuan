@@ -27,6 +27,9 @@
 开行状态、停站和车次身份检查在当天没有该车次时报告 `skipped`，不误判为契约
 漂移。
 
+公开构建不内置路路通来源地址。`lulutong_version` 只有部署者设置
+`YIZHUAN_LULUTONG_VERSION_URL` 时才会运行；未设置时报告 `skipped`，不会联网。
+
 ## 报告状态
 
 | 状态 | 含义 |

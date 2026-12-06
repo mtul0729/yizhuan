@@ -11,6 +11,15 @@ use tower::ServiceExt;
 use train_service::http::SEARCH_LIMIT;
 use train_service::{AppState, ServerOptions, app};
 
+macro_rules! skip_without_data {
+    () => {
+        if train_testkit::data_dir().is_none() {
+            eprintln!("跳过：未找到测试数据。请用 YIZHUAN_TEST_DATA_DIR 或 data/base 提供。");
+            return;
+        }
+    };
+}
+
 struct TempTree(PathBuf);
 
 impl Drop for TempTree {
@@ -28,8 +37,8 @@ fn test_state(label: &str) -> (Arc<AppState>, TempTree) {
         "train-service-{label}-{}-{nonce}",
         std::process::id()
     ));
-    let data_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/base")
+    let data_dir = train_testkit::data_dir()
+        .expect("测试需要本机数据包")
         .canonicalize()
         .unwrap();
     let options = ServerOptions {
@@ -69,7 +78,7 @@ fn test_state_with_data_copy(label: &str) -> (Arc<AppState>, TempTree) {
         std::process::id()
     ));
     let data_dir = root.join("data");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/base");
+    let fixture = train_testkit::data_dir().expect("测试需要本机数据包");
     copy_tree(&fixture, &data_dir);
     let options = ServerOptions {
         host: "127.0.0.1".to_string(),
@@ -131,6 +140,7 @@ fn leg_codes(journey: &serde_json::Value) -> String {
 
 #[tokio::test]
 async fn meta_reports_data_paths_and_capabilities() {
+    skip_without_data!();
     let (state, _temp) = test_state("meta");
     let (status, body) = request(state, "GET", "/api/meta").await;
 
@@ -147,11 +157,14 @@ async fn meta_reports_data_paths_and_capabilities() {
             .any(|name| name == "北京南")
     );
     assert!(body["data"]["cities"].is_array());
-    assert!(
-        body["data"]["paths"]["dataDir"]
-            .as_str()
+    assert_eq!(
+        body["data"]["paths"]["dataDir"],
+        train_testkit::data_dir()
+            .expect("测试需要本机数据包")
+            .canonicalize()
             .unwrap()
-            .ends_with("data/base")
+            .to_string_lossy()
+            .as_ref()
     );
     assert_eq!(body["capabilities"]["platform"], "server");
     assert_eq!(body["capabilities"]["canNetwork"], true);
@@ -164,6 +177,7 @@ async fn meta_reports_data_paths_and_capabilities() {
 
 #[tokio::test]
 async fn stops_return_local_timetable_and_validate_input() {
+    skip_without_data!();
     let (state, _temp) = test_state("stops");
     let (status, body) = request(state.clone(), "GET", "/api/train/stops?code=g1").await;
 
@@ -191,6 +205,7 @@ async fn stops_return_local_timetable_and_validate_input() {
 
 #[tokio::test]
 async fn search_matches_typescript_offline_outcomes() {
+    skip_without_data!();
     let (state, _temp) = test_state("search");
     let modes = [
         (
@@ -275,6 +290,7 @@ async fn search_matches_typescript_offline_outcomes() {
 
 #[tokio::test]
 async fn search_accepts_candidate_station_sets_and_rejects_bad_arrays() {
+    skip_without_data!();
     let (state, _temp) = test_state("search-candidates");
     let headers = [
         ("origin", "http://127.0.0.1:8766"),
@@ -381,6 +397,7 @@ async fn search_accepts_candidate_station_sets_and_rejects_bad_arrays() {
 
 #[tokio::test]
 async fn search_city_name_origin_boards_at_any_station_without_city_leg() {
+    skip_without_data!();
     let (state, _temp) = test_state("search-city-origin");
     let runtime = state.options.cache_dir.join("runtime");
     fs::create_dir_all(&runtime).unwrap();
@@ -448,6 +465,7 @@ async fn search_city_name_origin_boards_at_any_station_without_city_leg() {
 
 #[tokio::test]
 async fn search_validates_envelope_and_origin() {
+    skip_without_data!();
     let (state, _temp) = test_state("search-errors");
     let valid = serde_json::json!({ "from": "北京南", "to": "上海虹桥" }).to_string();
 
@@ -527,6 +545,7 @@ async fn search_validates_envelope_and_origin() {
 
 #[tokio::test]
 async fn settings_manual_stops_and_seat_rules_reject_unknown_methods() {
+    skip_without_data!();
     let (state, _temp) = test_state("read-only");
 
     let (status, headers, bytes) = send(state.clone(), "GET", "/api/settings", None, &[]).await;
@@ -559,7 +578,9 @@ async fn settings_manual_stops_and_seat_rules_reject_unknown_methods() {
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 
     let expected = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/base/普速卧铺规则.txt"),
+        train_testkit::data_dir()
+            .expect("测试需要本机数据包")
+            .join("普速卧铺规则.txt"),
     )
     .unwrap();
     let (status, body) = request(state.clone(), "GET", "/api/seat-rules").await;
@@ -571,6 +592,7 @@ async fn settings_manual_stops_and_seat_rules_reject_unknown_methods() {
 
 #[tokio::test]
 async fn settings_and_seat_rules_accept_writes() {
+    skip_without_data!();
     let (state, _temp) = test_state_with_data_copy("writes");
 
     let (status, _, bytes) = send(
@@ -684,6 +706,7 @@ async fn settings_and_seat_rules_accept_writes() {
 
 #[tokio::test]
 async fn manual_stops_put_saves_and_reloads() {
+    skip_without_data!();
     let (state, _temp) = test_state_with_data_copy("manual-stops");
 
     let (status, _, bytes) = send(
@@ -783,6 +806,7 @@ async fn manual_stops_put_saves_and_reloads() {
 
 #[tokio::test]
 async fn data_import_validates_name_and_size() {
+    skip_without_data!();
     let (state, _temp) = test_state_with_data_copy("import");
 
     let (status, _, bytes) = send(
@@ -851,6 +875,7 @@ async fn data_import_validates_name_and_size() {
 
 #[tokio::test]
 async fn reload_refreshes_local_data_and_honors_methods() {
+    skip_without_data!();
     let (state, _temp) = test_state_with_data_copy("reload");
 
     let (status, _) = request(state.clone(), "GET", "/api/reload").await;

@@ -10,6 +10,8 @@ packages/ui-web/public/data/
 packages/ui-web/.dev/
 packages/ui-web/.dev-data/
 
+data/base/*
+!data/base/README.md
 data/base/snapshots.db*
 data/base/设置.ini
 data/base/state/

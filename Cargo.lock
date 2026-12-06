@@ -2190,6 +2190,7 @@ dependencies = [
  "tokio",
  "train-core",
  "train-host",
+ "train-testkit",
 ]
 
 [[package]]
@@ -2213,6 +2214,7 @@ dependencies = [
  "thiserror",
  "train-core",
  "train-host",
+ "train-testkit",
  "uniffi",
 ]
 
@@ -2234,6 +2236,7 @@ dependencies = [
  "sha2",
  "tokio",
  "train-core",
+ "train-testkit",
  "zip",
 ]
 
@@ -2254,7 +2257,12 @@ dependencies = [
  "tower",
  "train-core",
  "train-host",
+ "train-testkit",
 ]
+
+[[package]]
+name = "train-testkit"
+version = "0.1.0"
 
 [[package]]
 name = "try-lock"

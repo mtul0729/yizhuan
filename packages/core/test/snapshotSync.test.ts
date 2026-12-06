@@ -126,6 +126,10 @@ class UpdateBridge extends NodeBridge {
   constructor() {
     super();
     this.capabilities.canNetwork = false;
+    this.lulutongSource = {
+      versionUrl: 'http://example.invalid/android.ver',
+      dataUrls: ['http://example.invalid/an.db'],
+    };
   }
 
   override async http(_request: HttpRequest): Promise<HttpResponse> {

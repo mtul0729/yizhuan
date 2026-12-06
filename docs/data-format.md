@@ -1,6 +1,6 @@
 # 数据文件格式与校验
 
-仓库里的 `data/base/` 是冻结种子数据；部署时的可写副本在
+公开仓库不附带真实数据；导入后的可写副本在
 `~/.local/state/yizhuan/data`。网页构建会把数据复制到
 `packages/ui-web/dist/data/`，这个目录是产物，不要手改。
 
@@ -89,8 +89,8 @@ G1
 身份来自 `train_identity` / `station_identity`，写入快照时补齐；身份晚到会回写
 已存正文。快照只有一种读取格式。没有 `@train_no` 只表示这趟车尚未查到身份。
 
-快照仓库与刷新账本共用一个数据库（默认 `<数据目录>/snapshots.db`；
-数据目录是仓库种子时改用本机 state，可用 `TRAIN_SNAPSHOT_DB` 覆盖）：
+快照仓库与刷新账本共用一个数据库（默认 `<数据目录>/snapshots.db`，
+可用 `TRAIN_SNAPSHOT_DB` 覆盖）：
 
 ```sql
 dated_snapshot(service_date, text, train_count, data_version, fetched_at, source,
@@ -287,14 +287,19 @@ yizhuan provenance --kind manual-stop --all
 `snapshots sync --force` 只绕过 TTL 和失败退避，不绕过 `--budget`，也不会抢占正在
 执行的任务。整日时刻表主源仍是路路通；12306 用于单趟停站、开行状态和在线增强。
 
-## 状态种子包（独立发布包）
+## 完整数据包（本地导出，私下分享）
 
-完整状态种子不放进 Git 仓库：29 MB 的 JSONL 会放大每次克隆。维护者从本机状态库
-导出后压成 `tar.gz`，作为 GitHub Release asset 单独发布；仓库只保留导出 / 导入
-代码和打包脚本。
+公开仓库不附带真实时刻表数据，也不提供数据下载。需要查询时，从你信任的来源取得
+数据包并用 `data import` 导入；已有数据的人可以用 `data export --with-base`
+导出后私下分享。仓库只保留导出 / 导入代码和数据格式。
 
-包内是一个 `state/` 目录，把 `snapshots.db` 的结构化事实投影成可 diff、可审计
-的文本：
+完整数据包 = 状态种子 `state/`（或根目录的 `manifest.json` + JSONL）+ 可选的
+`base/` 静态参考文件。`base/` 包含 `列车时刻表.txt`、站名、经纬度、站台、同城
+关系和规则文件，以及 `数据清单.json`。导入时先校验状态包的 manifest、SHA-256、
+行数和 `bundleId`，再校验 `base/数据清单.json`、文件大小 / 哈希、数据版本与
+服务日是否一致，最后写临时目录并整体替换目标目录。
+
+状态种子把 `snapshots.db` 的结构化事实投影成可 diff、可审计的文本：
 
 ```text
 state/
@@ -338,38 +343,26 @@ CRLF、空行、缺字段、多字段和非法 JSON。完整种子固定包含 5
 manifest、文件大小、SHA-256、行数、`bundleId`、基线日、主键、停站序号、电报码
 和正文内容哈希后，在单个事务里写入并重建按站索引。
 
-当前发布包是 `state-2026-12-06`，压缩后约 1.8 MB：
-
-```text
-https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
-```
-
 ```bash
-# 用户：下载、解压并导入本机 state（默认 <数据目录>/snapshots.db）
-curl -L -o /tmp/yizhuan-state.tar.gz \
-  https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
-mkdir -p /tmp/yizhuan-state
-tar -xzf /tmp/yizhuan-state.tar.gz -C /tmp/yizhuan-state
-yizhuan data import --from /tmp/yizhuan-state/state
+# 导出完整数据包（状态 + 静态参考文件）
+yizhuan data export --profile seed --date YYYY-MM-DD \
+  --data-dir <本机数据目录> --out <数据包目录> --with-base
 
-# 维护者：从本机 state 导出并打包，默认写入 ignored 的 artifacts/
-bash scripts/package-state.sh 2026-12-06
+# 导入本机 state（默认 ~/.local/state/yizhuan/data）
+yizhuan data import --from <数据包目录>
 
-# 发布新包
-gh release create state-2026-12-06 \
-  artifacts/yizhuan-state-2026-12-06.tar.gz \
-  artifacts/yizhuan-state-2026-12-06.tar.gz.sha256 \
-  --title "状态种子 2026-12-06" \
-  --notes "完整状态种子，不含查询历史、Cookie 或账号信息。"
+# 目标目录非空时显式覆盖
+yizhuan data import --from <数据包目录> --force
 
-# 导入到显式数据库或临时目录
-yizhuan data import --from /tmp/yizhuan-state/state --db /tmp/yizhuan/snapshots.db
+# 只导入状态种子到显式数据库
+yizhuan data import --from <数据包目录>/state --db /tmp/yizhuan/snapshots.db
 ```
 
-`data export` 的默认输出目录是 `artifacts/state`，该目录已被 Git 忽略。新克隆
-的仓库不再自带状态种子；首次使用先下载发布包。`data import` 是可重复的本地
-初始化步骤，不是每次查询都要跑。导入后的库可以直接用于 `search --date`、
-`snapshots list` 和按站查询，不需要先联网。
+`data export` 的默认输出目录是 `artifacts/state`，该目录已被 Git 忽略。
+`--with-base` 会检查 `base/` 的数据版本和服务日与导出的快照一致；不一致时先
+更新数据目录再导出。`data import` 是可重复的本地初始化步骤，不是每次查询都要
+跑。导入后的库可以直接用于 `search --date`、`snapshots list` 和按站查询，
+不需要先联网。
 
 ### 候选批次与人工合并
 
@@ -408,8 +401,8 @@ yizhuan data merge --seed artifacts/state --candidate artifacts/candidate \
 
 `data merge` 只生成新的完整种子目录，不修改原种子或本机状态库。合并会把
 `train_override.text` 展开为 `train_schedule` / `train_stop` 表行，并重新
-物化 `dated_snapshot.text`；新种子仍可用 `data import` 导入空库，或重新打包
-为 Release asset。
+物化 `dated_snapshot.text`；新种子仍可用 `data import` 导入空库，或用
+`data export --with-base` 重新导出完整数据包。
 
 ## 数据来源与可信度层级
 

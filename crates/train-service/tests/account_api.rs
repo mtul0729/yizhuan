@@ -1,6 +1,6 @@
 use std::fs;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +20,15 @@ use train_host::account::{
 };
 use train_host::online::SeatStops;
 use train_service::{AccountRunner, AppState, OnlineRunner, ServerOptions, app};
+
+macro_rules! skip_without_data {
+    () => {
+        if train_testkit::data_dir().is_none() {
+            eprintln!("跳过：未找到测试数据。请用 YIZHUAN_TEST_DATA_DIR 或 data/base 提供。");
+            return;
+        }
+    };
+}
 
 struct TempTree(PathBuf);
 
@@ -164,8 +173,8 @@ impl OnlineRunner for FakeOnline {
 }
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/base")
+    train_testkit::data_dir()
+        .expect("测试需要本机数据包")
         .canonicalize()
         .unwrap()
 }
@@ -288,6 +297,7 @@ fn sample_online(train: &str) -> OnlineEnhancementResult {
 
 #[tokio::test]
 async fn local_session_qr_poll_trips_and_logout() {
+    skip_without_data!();
     let account = FakeAccount::new();
     let online = FakeOnline::ready(sample_online("G1"));
     let (state, _temp) = test_state("happy", account.clone(), online.clone());
@@ -377,6 +387,7 @@ async fn local_session_qr_poll_trips_and_logout() {
 
 #[tokio::test]
 async fn remote_peer_is_rejected_everywhere_and_meta_disables_entry() {
+    skip_without_data!();
     let account = FakeAccount::new();
     let online = FakeOnline::ready(sample_online("G1"));
     let (state, _temp) = test_state("remote", account, online);
@@ -425,6 +436,7 @@ async fn remote_peer_is_rejected_everywhere_and_meta_disables_entry() {
 
 #[tokio::test]
 async fn qr_and_poll_guard_method_origin_and_upstream_errors() {
+    skip_without_data!();
     let account = FakeAccount::new();
     let online = FakeOnline::ready(sample_online("G1"));
     let (state, _temp) = test_state("qr", account, online);
@@ -482,6 +494,7 @@ async fn qr_and_poll_guard_method_origin_and_upstream_errors() {
 
 #[tokio::test]
 async fn poll_validates_method_origin_body_and_id_limits() {
+    skip_without_data!();
     let account = FakeAccount::new();
     let online = FakeOnline::ready(sample_online("G1"));
     let (state, _temp) = test_state("poll", account.clone(), online);
@@ -602,6 +615,7 @@ async fn poll_validates_method_origin_body_and_id_limits() {
 
 #[tokio::test]
 async fn trips_report_login_required_upstream_failure_and_online_degrade() {
+    skip_without_data!();
     let login_required = FakeAccount::new().with_trips(Err(AccountError::LoginRequired(
         "登录已过期，请重新扫码".to_string(),
     )));

@@ -7,6 +7,7 @@ members = [
   "crates/train-cli",
   "crates/train-ffi",
   "crates/train-bench",
+  "crates/train-testkit",
 ]
 default-members = ["crates/train-cli"]
 

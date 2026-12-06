@@ -6,7 +6,7 @@ use serde_json::Value;
 use train_core::service_calendar::base_code;
 
 use crate::account::{CREATE_QR, LOGIN_PAGE};
-use crate::lulutong_update::{VERSION_URL, parse_remote_info};
+use crate::lulutong_update::{configured_version_url, parse_remote_info};
 use crate::service_status::DIAGRAM_URL;
 use crate::station_board::STATION_URL;
 use crate::train_identity::SEARCH_URL;
@@ -350,7 +350,15 @@ fn prefix_keyword(train: &str) -> String {
 
 async fn check_lulutong_version(context: &mut AuditContext<'_>) -> CheckDraft {
     let started = Instant::now();
-    let request = request_get(VERSION_URL, Duration::from_secs(30));
+    let Some(url) = configured_version_url() else {
+        return skipped(
+            "lulutong_version",
+            "路路通版本",
+            started,
+            "未配置路路通数据源，跳过",
+        );
+    };
+    let request = request_get(&url, Duration::from_secs(30));
     let response = match context.send(&request).await {
         Ok(response) => response,
         Err(issue) => return error("lulutong_version", "路路通版本", started, issue),

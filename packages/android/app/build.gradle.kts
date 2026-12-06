@@ -39,7 +39,7 @@ val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
         val missing = requiredDataFiles.filterNot { File(base, it).isFile }
         if (missing.isNotEmpty()) {
             throw GradleException(
-                "Android assets 缺少数据文件：${missing.joinToString()}（base=$base）",
+                "Android assets 缺少数据文件：${missing.joinToString()}（base=$base）。请先用 yizhuan data import 导入数据，或用 -PdataDir 指向完整数据目录。",
             )
         }
     }

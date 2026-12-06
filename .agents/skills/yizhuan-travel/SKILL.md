@@ -11,7 +11,8 @@ Codex 会自动发现，不需要另外安装。
 
 用户不需要先学命令，也不需要启动 Web 服务。把仓库克隆到本机、构建一次 CLI，在仓库
 根目录打开 agent，直接说“下周末去杭州，别太折腾”即可。你负责把需求翻译成下面的
-命令，并在写入数据前征得同意。
+命令，并在写入数据前征得同意。公开仓库不附带真实时刻表数据，首次使用要先导入
+用户信任的数据包；没有数据时先处理数据，再开始规划。
 
 ## 找到 CLI
 
@@ -31,6 +32,11 @@ Codex 会自动发现，不需要另外安装。
 yizhuan info --json
 yizhuan snapshots list --json
 ```
+
+如果报“找不到时刻表数据”，不要继续猜车次，也不要从非官方渠道下载数据。先问用户：
+“你是否有朋友分享的数据包，或自己已有的数据目录？”拿到路径并确认后执行
+`yizhuan data import --from <数据包目录>`，再重新运行上面的检查。数据来源和使用
+范围由用户自行确认，不要替用户判断是否“完全合法”。
 
 `info` 给出数据版本和开行日期；`snapshots list` 给出已缓存的乘车日。`info` 不保证
 目标日已有快照，实际使用日期以搜索结果的 `dataAsOf` 为准。目标日期不在覆盖范围
@@ -61,7 +67,7 @@ yizhuan snapshots list --json
 | 查某站在日期区间内的发车 | `snapshots station <站名> --from ... --to ...` |
 | 核验某站某日开行状态 | `snapshots status --date ... --station ...` |
 | 更新时刻表 | `update`（默认 dry-run） |
-| 导出 / 导入完整状态种子 | `data export`、`data import` |
+| 导出 / 导入完整数据包 | `data export --with-base`、`data import` |
 | 审核 / 合并候选数据（维护者） | `data diff`、`data merge` |
 | 校验数据、查来源 | `data-check`、`provenance` |
 
@@ -265,35 +271,33 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 `snapshots sync`、`status`、`train`、`discover`、`identity` 默认写本机 state，不接受
 仓库种子目录作为写入目标。快照窗口默认带回看 2 天，`--days` 控制最晚到达日。
 
-### 种子导出与导入
+### 数据包导出与导入
 
-- 完整状态种子不随仓库分发，而是 GitHub Release asset。当前包
-  `state-2026-12-06` 约 1.8 MB：
-  `https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz`
-- 本机没有快照、需要初始化时，先告诉用户要下载约 1.8 MB 并写入本机 state，
-  然后执行：
+- 公开仓库不分发真实数据，也不提供下载地址；不要向用户给出任何数据下载链接。
+- 没有数据时先问用户是否有可信来源的数据包。导入会写入本机 state，先说明再执行：
 
   ```bash
-  curl -L -o /tmp/yizhuan-state.tar.gz https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
-  mkdir -p /tmp/yizhuan-state
-  tar -xzf /tmp/yizhuan-state.tar.gz -C /tmp/yizhuan-state
-  yizhuan data import --from /tmp/yizhuan-state/state
+  yizhuan data import --from <数据包目录>
   ```
 
-- `yizhuan data import --from <目录>/state`：把完整状态种子导入本机 state 的空库，
-  适合新克隆后初始化日期快照；目标库非空会拒绝。
-- `yizhuan data export --profile seed --date YYYY-MM-DD --out artifacts/state --force`：
-  仅维护者使用；从本机 state 导出某个基线日，输出目录已被 Git 忽略。会覆盖非空
-  输出目录，执行前先确认。
+- 整包可以包含 `state/`（或根目录的 `manifest.json` + JSONL）和 `base/`。导入会先
+  校验 manifest、SHA-256、行数、`base/数据清单.json`、数据版本和服务日，再写临时
+  目录并整体替换；目标目录非空时默认拒绝，确认覆盖后才加 `--force`。
+- 朋友之间分享完整数据包：
+
+  ```bash
+  yizhuan data export --profile seed --date YYYY-MM-DD \
+    --data-dir <本机数据目录> --out <数据包目录> --with-base
+  ```
+
+  不加 `--with-base` 只导出状态种子，仍可导入，但缺少 `base/` 时搜索没有时刻表
+  正文。导出要求 `base/` 的数据版本和服务日与快照一致；不一致时先更新数据目录。
 - `yizhuan data export --profile candidate ... --base <种子目录>`、`data diff`、
   `data merge`：仅维护者使用；候选批次只含高置信增量，diff 不信任导出器过滤，
   合并前必须逐条确认冲突。普通用户不需要这些命令。
-- 维护者打包发布：`bash scripts/package-state.sh YYYY-MM-DD`，生成
-  `artifacts/yizhuan-state-YYYY-MM-DD.tar.gz` 和同名 `.sha256`。
 - 种子包含站点身份、基线快照元数据、结构化车次 / 停站和车次身份，不含
   `train_override.text`、逐车状态、查询历史、Cookie 或账号。
-- 导出只读源库并要求 schema 已是当前 v12；导入校验 manifest、SHA-256、行数、
-  `bundleId`、主键和内容哈希，失败时整体回滚。
+- 导出只读源库并要求 schema 已是当前 v12；导入失败时不会留下半成品目录。
 
 ### 更新时刻表
 
@@ -305,8 +309,10 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 - `--no-new-stations`：不自动新建车站。
 - `--cache-dir`：路路通离线包缓存目录。
 
-更新和同步都可能访问外网。失败时先说明是网络、上游还是本地数据问题，不要反复重试
-同一个写入命令。
+更新和同步都可能访问外网。公开构建不内置路路通来源地址，需要部署者设置
+`YIZHUAN_LULUTONG_VERSION_URL` / `YIZHUAN_LULUTONG_DATA_URLS`；未配置时会直接
+提示先导入数据包。不要把具体来源地址写进回复或提交到仓库。失败时先说明是网络、
+上游还是本地数据问题，不要反复重试同一个写入命令。
 
 ## 写入与错误处理
 

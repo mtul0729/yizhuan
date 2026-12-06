@@ -887,6 +887,7 @@ mod tests {
         DiscoverTransferResult, DiscoverWindowResult, Journey, SnapshotPlanResult,
         SnapshotSyncReport, SnapshotWindow, TransferTarget,
     };
+    use train_testkit::require_data;
 
     struct FakeRunner {
         present: Mutex<bool>,
@@ -972,10 +973,6 @@ mod tests {
         }
     }
 
-    fn base_dir() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/base")
-    }
-
     struct FailingDiscovery;
 
     #[async_trait::async_trait]
@@ -1050,7 +1047,7 @@ mod tests {
 
     #[test]
     fn offline_run_does_not_touch_ports() {
-        let data_dir = base_dir();
+        let data_dir = require_data!();
         let result = run(
             SearchRunRequest {
                 data_dir: &data_dir,
@@ -1075,7 +1072,7 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_failures_leave_search_outcome_untouched() {
-        let data_dir = base_dir();
+        let data_dir = require_data!();
         let result = run_async::<TestOutcome, (), _, _>(
             AsyncSearchRunRequest {
                 data_dir,
@@ -1107,7 +1104,7 @@ mod tests {
 
     #[test]
     fn failed_sync_notice_is_merged_into_outcome() {
-        let data_dir = base_dir();
+        let data_dir = require_data!();
         let runner = FakeRunner::new(false, false, true);
         let failures = Mutex::new(HashMap::new());
         let result = run(
@@ -1142,7 +1139,7 @@ mod tests {
 
     #[test]
     fn required_station_error_is_reported_before_search() {
-        let data_dir = base_dir();
+        let data_dir = require_data!();
         let error = match run(
             SearchRunRequest {
                 data_dir: &data_dir,

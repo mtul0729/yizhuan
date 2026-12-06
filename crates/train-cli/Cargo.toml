@@ -18,3 +18,5 @@ tokio.workspace = true
 train-core = { path = "../train-core" }
 train-host = { path = "../train-host" }
 
+[dev-dependencies]
+train-testkit = { path = "../train-testkit" }

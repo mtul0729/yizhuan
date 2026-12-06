@@ -90,7 +90,7 @@ async function requireBundledSources(dataDir: string): Promise<void> {
     if (!info?.isFile()) {
       throw new Error(
         '缺少内置数据文件：' + name + '（' + source + '）。' +
-          '请检查 TRAIN_DATA_DIR 指向的数据目录是否完整。',
+          '请先用 yizhuan data import --from <数据包目录> 导入数据，或让 TRAIN_DATA_DIR 指向完整数据目录。',
       );
     }
   }
@@ -170,7 +170,7 @@ export async function buildWeb(options: BuildOptions = {}): Promise<BuildResult>
         if (OPTIONAL_FILES.has(name)) continue;
         throw new Error(
           '缺少内置数据文件：' + name + '（' + source + '）。' +
-            '请检查 TRAIN_DATA_DIR 指向的数据目录是否完整。',
+            '请先用 yizhuan data import --from <数据包目录> 导入数据，或让 TRAIN_DATA_DIR 指向完整数据目录。',
         );
       }
       await copyTree(source, path.join(target, name));

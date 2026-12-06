@@ -12,11 +12,7 @@
 git clone https://github.com/mtul0729/yizhuan.git
 cd yizhuan
 cargo build -p train-cli
-curl -L -o /tmp/yizhuan-state.tar.gz \
-  https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
-mkdir -p /tmp/yizhuan-state
-tar -xzf /tmp/yizhuan-state.tar.gz -C /tmp/yizhuan-state
-target/debug/yizhuan data import --from /tmp/yizhuan-state/state
+./target/debug/yizhuan data import --from <可信数据包目录>
 ```
 
 然后在这个目录里对 agent 说“帮我规划下周末北京去杭州，别太折腾”。agent 会自动读取
@@ -25,6 +21,10 @@ target/debug/yizhuan data import --from /tmp/yizhuan-state/state
 数据校验、来源盘点和时刻表更新；写入或删除数据前会先征得同意。
 
 skill 不需要安装，也不需要 Bun。Web UI 仍然是可选界面；部署方式见下文。
+
+公开仓库只包含代码、数据格式和测试，不附带任何真实时刻表数据。数据包请从你信任
+的来源取得，或由已有数据的朋友用 `data export --with-base` 导出后私下分享。如果
+还没有数据，直接告诉 agent，它会先帮你确认和导入数据，再开始规划。
 
 把列车中转查询的思路落到 Rust 核心与本机 Axum 服务；Rust 服务是唯一后端。
 这个项目最初源于群友的讨论与灵感，在此致敬群友。浏览器只提交查询参数并渲染
@@ -69,7 +69,8 @@ Pull Request、Wiki 或 Release。问题与合并请求请优先提交到 GitHub
 [GitHub Releases](https://github.com/mtul0729/yizhuan/releases) 下载
 `yizhuan-0.0.1-x64-setup.exe`。安装包按当前用户安装，不需要管理员权限；
 安装包没有代码签名，SmartScreen 提示“未知发布者”时点“更多信息”→“仍要运行”。
-安装完成后会启动驿转并打开 `http://127.0.0.1:8766/`。
+安装完成后会启动驿转并打开 `http://127.0.0.1:8766/`。安装包不含时刻表数据，
+首次使用需要导入可信来源的数据包。
 
 想从源码运行，或需要使用 `-Lan`、自定义端口等参数：
 
@@ -119,10 +120,12 @@ Windows PowerShell 5.1。
   候补或积分，也不做购票。登录不用于公共时刻表 / 余票抓取，也不提高查询额度。
   Unix 下会话文件权限为 `0600`；Windows 下放在当前用户目录，继承用户 ACL。
 
-仓库内置数据是冻结种子，部署时的可写数据在
+公开仓库不附带真实数据。导入后的可写数据在
 `~/.local/state/yizhuan/data`（Windows 为
-`%LOCALAPPDATA%\yizhuan\data`）；需要时通过页面按钮或
-`POST /api/update` 手动推进到路路通最新离线包。
+`%LOCALAPPDATA%\yizhuan\data`）。公开构建不内置路路通来源地址；部署者要使用
+页面按钮或 `POST /api/update` 拉取离线包时，需自行设置
+`YIZHUAN_LULUTONG_VERSION_URL` 和 `YIZHUAN_LULUTONG_DATA_URLS`。没有配置来源
+时会提示先导入数据包，而不是静默联网。
 
 ## 结构
 
@@ -142,11 +145,9 @@ Windows PowerShell 5.1。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
 - `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划与数据运维 skill，
   覆盖全部 CLI 命令；在仓库根目录启动 Codex 即自动发现。
-- `data/base/`：冻结的演示 / 测试种子。完整状态种子体积较大，不随 Git 仓库
-  分发，而是作为 GitHub Release asset 单独打包；下载解压后用
-  `yizhuan data import --from <解压目录>/state` 导入本机
-  `<数据目录>/snapshots.db`。普通实例导出的候选批次只用于维护者人工 diff /
-  合并，不自动回流。
+- `data/base/`：数据目录占位与格式说明；公开仓库不分发真实时刻表。用
+  `yizhuan data import --from <数据包>` 导入可信来源的数据包，数据落到本机
+  state 目录。普通实例导出的候选批次只用于维护者人工 diff / 合并，不自动回流。
 
 核心数据加载顺序：站名 → 经纬度 → 时刻表 → 补站 → 双编号分组 →
 同城关系。浏览器首屏只下载页面壳和基础数据，搜索与快照读取都在服务端完成。
@@ -193,8 +194,8 @@ nix develop .#android     # Android SDK/JDK 开发环境
 
 冒烟脚本用 `CHROME_PATH` 指定的 Chromium，devShell 已设置好；也可以用同一个
 `APP_URL` 指向正在运行的服务。
-`accept:web` 默认复制 `data/base` 到临时目录、放入 12306 站名 fixture 并自行
-启动服务，不读写正式数据、设置或缓存；截图和通过项落在
+`accept:web` 使用 `data/base` 下的本地数据副本（需要先导入数据包）、放入
+12306 站名 fixture 并自行启动服务，不读写正式数据、设置或缓存；截图和通过项落在
 `/tmp/yizhuan-acceptance/<时间>/`（Windows 在 `%TEMP%` 下）。验证已运行的服务时传
 `--url http://127.0.0.1:5173/`。
 
@@ -314,7 +315,6 @@ yizhuan update --apply  # 写入；自动快照，校验失败回滚
 2. 环境变量 `TRAIN_DATA_DIR`
 3. 本机部署数据 `~/.local/state/yizhuan/data`（Windows 为
    `%LOCALAPPDATA%\yizhuan\data`）
-4. 仓库冻结种子 `data/base`（可能不是最新）
 
 完整的 `search` 筛选、模式和输出选项见 `yizhuan search --help`。
 
@@ -388,8 +388,8 @@ yizhuan update
 # 真正写入本机 state；自动建快照，校验失败回滚
 yizhuan update --apply
 
-# 只有确实要刷新仓库冻结种子时才显式指定
-yizhuan update --apply --data-dir data/base
+# 只有确实要刷新某个显式数据目录时才指定
+yizhuan update --apply --data-dir <数据目录>
 
 # 不补录 12306 临客，快很多
 yizhuan update --no-temp
@@ -454,8 +454,9 @@ Linux 端面向单用户本机或可信局域网，不面向公网多用户访�
 
 - 可以修改、再分发，也可以商业使用。
 - 分发修改版，或通过网络向用户提供修改版服务时，必须按 AGPL-3.0 提供对应源码。
-- `data/base/` 中的时刻表、站名、站台等数据来自第三方公开信息，不在本项目
-  代码许可证的授权范围内；再分发前请自行确认上游条款。详见 [NOTICE](NOTICE)。
+- 公开仓库不包含真实时刻表数据。你导入或分享的数据不在本项目代码许可证的
+  授权范围内；来源、使用范围和再分发条款由数据提供方与使用者自行确认。详见
+  [NOTICE](NOTICE)。
 
 更完整的中文说明见 [docs/license-zh.md](docs/license-zh.md)。该文件是非官方
 说明，不改变许可证文本；法律效力以 [LICENSE](LICENSE) 英文原文为准。

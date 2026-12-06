@@ -23,6 +23,15 @@ use train_service::{
     SnapshotSyncRequest, app,
 };
 
+macro_rules! skip_without_data {
+    () => {
+        if train_testkit::data_dir().is_none() {
+            eprintln!("跳过：未找到测试数据。请用 YIZHUAN_TEST_DATA_DIR 或 data/base 提供。");
+            return;
+        }
+    };
+}
+
 struct TempTree(PathBuf);
 
 impl Drop for TempTree {
@@ -55,7 +64,7 @@ fn options(label: &str) -> (ServerOptions, TempTree) {
         std::process::id()
     ));
     let data_dir = root.join("data");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/base");
+    let fixture = train_testkit::data_dir().expect("测试需要本机数据包");
     copy_tree(&fixture, &data_dir);
     let options = ServerOptions {
         host: "127.0.0.1".to_string(),
@@ -451,6 +460,7 @@ async fn search(state: Arc<AppState>, travel_date: &str, result_limit: u32) -> s
 
 #[tokio::test]
 async fn missing_snapshot_syncs_once_and_reports_discovery_pending() {
+    skip_without_data!();
     let (runner, sync_calls) = FakeRunner::new(false, true, false);
     let (state, _temp, discovery_calls) = build("sync-once", runner, 3, &[]);
 
@@ -473,6 +483,7 @@ async fn missing_snapshot_syncs_once_and_reports_discovery_pending() {
 
 #[tokio::test]
 async fn failed_sync_skips_direct_discovery_and_backs_off() {
+    skip_without_data!();
     let (runner, sync_calls) = FakeRunner::new(false, false, true);
     let (state, _temp, discovery_calls) = build("sync-fail", runner, 3, &[]);
 
@@ -502,6 +513,7 @@ async fn failed_sync_skips_direct_discovery_and_backs_off() {
 
 #[tokio::test]
 async fn dated_snapshot_is_used_as_window_data() {
+    skip_without_data!();
     let (runner, _) = FakeRunner::new(true, true, false);
     let (state, _temp, _) = build("window", runner, 0, &[]);
     seed_snapshot(&state, "2026-12-01");
@@ -514,6 +526,7 @@ async fn dated_snapshot_is_used_as_window_data() {
 
 #[tokio::test]
 async fn future_travel_date_falls_back_and_reports_both_dates() {
+    skip_without_data!();
     let (runner, _) = FakeRunner::new(true, true, false);
     let (state, _temp, _) = build("future-fallback", runner, 0, &[]);
 
@@ -528,6 +541,7 @@ async fn future_travel_date_falls_back_and_reports_both_dates() {
 
 #[tokio::test]
 async fn network_verifier_removes_stopped_train() {
+    skip_without_data!();
     let (runner, _) = FakeRunner::new(true, true, false);
     let (state, _temp, _) = build("verifier", runner, 0, &["G25"]);
     seed_snapshot(&state, "2026-12-01");
@@ -553,6 +567,7 @@ async fn network_verifier_removes_stopped_train() {
 
 #[tokio::test]
 async fn async_verifier_is_awaited_and_reruns_search() {
+    skip_without_data!();
     let (runner, _) = FakeRunner::new(true, true, false);
     let (state, _temp, _, async_calls) =
         build_with_async("async-verifier", runner, 0, &["G25"], true);

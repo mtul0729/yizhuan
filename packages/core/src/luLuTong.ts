@@ -1,4 +1,4 @@
-import { httpGet, type PlatformBridge } from './bridge';
+import { httpGet, type LuLuTongSource, type PlatformBridge } from './bridge';
 import { ServiceCalendar } from './serviceCalendar';
 import { isRegionPriorityStation } from './regionPriority';
 import { AppSettings } from './settings';
@@ -16,8 +16,6 @@ import { dateKey, isoDate, joinLines, joinPath, slashDate, splitLines } from './
 import type { DiscoveredTrain, TimetableRecord, UpdateOutcome } from './types';
 import { emptyUpdateOutcome, RunStatus } from './types';
 
-const VERSION_URL = 'http://down.lltskb.com/android.ver';
-const DATA_URLS = ['http://223.107.87.50:8011/an.db', 'http://down.lltskb.com/an.db'];
 const TYPE_ORDER = ['X', 'G', 'T', 'D', 'C', 'S', 'K', 'L', 'Z', 'N', 'V', 'Y'];
 
 const SHI_GANG_NAMES = [
@@ -92,10 +90,16 @@ export class LuLuTongUpdater {
       await this.bridge.makeDir(this.cacheRoot);
       const runtime = joinPath(this.cacheRoot, 'runtime');
 
+      const source = this.bridge.lulutongSource;
+      if (!source?.versionUrl) {
+        outcome.message = '未配置路路通数据源；请先导入数据包，或由宿主设置来源';
+        outcome.failure = 'network';
+        return outcome;
+      }
       this.log('正在检查路路通数据版本 ...');
-      const info = await this.fetchVersion();
+      const info = await this.fetchVersion(source);
       const remoteVersion = info.data;
-      const dataUrls = info.dataUrls.length > 0 ? info.dataUrls : DATA_URLS;
+      const dataUrls = info.dataUrls.length > 0 ? info.dataUrls : source.dataUrls;
       if (!remoteVersion) {
         outcome.message = '无法获取远端数据版本号';
         outcome.failure = 'network';
@@ -260,10 +264,10 @@ export class LuLuTongUpdater {
 
   // ---------- 版本 / 下载 / 解包 ----------
 
-  private async fetchVersion(): Promise<RemoteInfo> {
+  private async fetchVersion(source: LuLuTongSource): Promise<RemoteInfo> {
     let text = '';
     try {
-      const resp = await this.bridge.http(httpGet(VERSION_URL, 30000));
+      const resp = await this.bridge.http(httpGet(source.versionUrl, 30000));
       text = (resp.text || '').replace(/^\uFEFF/, '');
     } catch (_error) {
       text = '';

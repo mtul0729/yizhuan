@@ -70,12 +70,11 @@ fn search_input(
 
 #[test]
 fn search_matches_the_offline_http_contract() {
-    let data_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/base")
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let Some(dir) = train_testkit::data_dir() else {
+        eprintln!("跳过：未找到测试数据。请用 YIZHUAN_TEST_DATA_DIR 或 data/base 提供。");
+        return;
+    };
+    let data_dir = dir.canonicalize().unwrap().to_string_lossy().into_owned();
     let ffi = TrainFfi::new(data_dir);
     let json = ffi
         .search(SearchInput {

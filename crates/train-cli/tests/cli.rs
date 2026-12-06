@@ -4,15 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use train_testkit::require_data;
+
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_yizhuan")
-}
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonicalize repo root")
 }
 
 struct TempDir(PathBuf);
@@ -159,10 +154,11 @@ fn runtime_errors_report_command_failed() {
 
 #[test]
 fn json_env_switch_works_without_the_flag() {
+    let data_dir = require_data!();
     let output = Command::new(binary())
         .env("YIZHUAN_JSON", "1")
         .args(["data-check", "--data-dir"])
-        .arg(repo_root().join("data/base"))
+        .arg(data_dir)
         .output()
         .unwrap();
     assert!(
@@ -199,10 +195,11 @@ fn json_as_a_value_does_not_switch_output_mode() {
 }
 
 #[test]
-fn data_check_reads_tracked_seed_data() {
+fn data_check_reports_supplied_seed_data() {
+    let data_dir = require_data!();
     let output = Command::new(binary())
         .args(["data-check", "--json", "--data-dir"])
-        .arg(repo_root().join("data/base"))
+        .arg(data_dir)
         .output()
         .unwrap();
     assert!(
@@ -212,8 +209,8 @@ fn data_check_reads_tracked_seed_data() {
     );
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(payload["ok"], true);
-    assert!(payload["trainCount"].as_u64().unwrap() > 1000);
-    assert!(payload["stationCount"].as_u64().unwrap() > 1000);
+    assert!(payload["trainCount"].as_u64().unwrap() > 0);
+    assert!(payload["stationCount"].as_u64().unwrap() > 0);
 }
 
 #[test]

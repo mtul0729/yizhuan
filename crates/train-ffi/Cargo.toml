@@ -25,3 +25,6 @@ thiserror.workspace = true
 train-core = { path = "../train-core" }
 train-host = { path = "../train-host" }
 uniffi = "0.33"
+
+[dev-dependencies]
+train-testkit = { path = "../train-testkit" }

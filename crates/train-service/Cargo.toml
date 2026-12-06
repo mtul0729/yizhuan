@@ -29,5 +29,6 @@ train-core = { path = "../train-core" }
 train-host = { path = "../train-host" }
 
 [dev-dependencies]
+train-testkit = { path = "../train-testkit" }
 http-body-util = "0.1"
 tower.workspace = true

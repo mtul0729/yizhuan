@@ -11,7 +11,9 @@ function readLines(name: string): string[] {
     .replace(/^\uFEFF/, '').split(/\r?\n/);
 }
 
-describe('同城车站数据文件格式', () => {
+const hasData = fs.existsSync(path.join(dataDir, '同城车站.txt'));
+
+describe.skipIf(!hasData)('同城车站数据文件格式', () => {
   it('显式表为 3 列 Tab 分隔且带 BOM', () => {
     const raw = fs.readFileSync(path.join(dataDir, '同城车站.txt'));
     expect(raw[0]).toBe(0xef);

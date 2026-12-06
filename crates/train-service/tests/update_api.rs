@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,6 +11,15 @@ use tower::ServiceExt;
 
 use train_core::{UpdateFailure, UpdateOutcome};
 use train_service::{AppState, ServerOptions, UpdateReport, UpdateRequest, UpdateRunner, app};
+
+macro_rules! skip_without_data {
+    () => {
+        if train_testkit::data_dir().is_none() {
+            eprintln!("跳过：未找到测试数据。请用 YIZHUAN_TEST_DATA_DIR 或 data/base 提供。");
+            return;
+        }
+    };
+}
 
 struct TempTree(PathBuf);
 
@@ -54,8 +63,8 @@ impl UpdateRunner for FakeRunner {
 }
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/base")
+    train_testkit::data_dir()
+        .expect("测试需要本机数据包")
         .canonicalize()
         .unwrap()
 }
@@ -130,6 +139,7 @@ fn successful_outcome() -> UpdateOutcome {
 
 #[tokio::test]
 async fn update_validates_method_origin_and_payload() {
+    skip_without_data!();
     let runner = FakeRunner::ready(UpdateReport {
         outcome: successful_outcome(),
         logs: Vec::new(),
@@ -167,6 +177,7 @@ async fn update_validates_method_origin_and_payload() {
 
 #[tokio::test]
 async fn update_returns_outcome_and_logs_with_request_flags() {
+    skip_without_data!();
     let runner = FakeRunner::ready(UpdateReport {
         outcome: successful_outcome(),
         logs: vec!["远端数据版本：20261205".to_string(), "更新完成".to_string()],
@@ -204,6 +215,7 @@ async fn update_returns_outcome_and_logs_with_request_flags() {
 
 #[tokio::test]
 async fn update_maps_failures_and_runner_errors() {
+    skip_without_data!();
     let failed =
         UpdateOutcome::failed("2026-12-02", UpdateFailure::NoService, "没有匹配到任何车次");
     let runner = FakeRunner::ready(UpdateReport {
@@ -230,6 +242,7 @@ async fn update_maps_failures_and_runner_errors() {
 
 #[tokio::test]
 async fn update_fails_when_reload_fails_and_flags_require_true() {
+    skip_without_data!();
     let empty = TempTree(std::env::temp_dir().join(format!(
         "train-service-update-empty-{}-{}",
         std::process::id(),

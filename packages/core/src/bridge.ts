@@ -31,8 +31,16 @@ export interface HttpResponse {
   text: string;
 }
 
+/** 外部离线包的来源配置；具体地址由宿主注入，核心不内置上游地址。 */
+export interface LuLuTongSource {
+  versionUrl: string;
+  dataUrls: string[];
+}
+
 export interface PlatformBridge {
   capabilities: Capabilities;
+  /** 可选：按需同步与更新所需的离线包来源。 */
+  lulutongSource?: LuLuTongSource;
   /** 读取文本；实现方负责识别 UTF-8 BOM / UTF-16 / GBK。 */
   readText(path: string): Promise<string>;
   writeText(path: string, text: string, bom?: boolean): Promise<void>;

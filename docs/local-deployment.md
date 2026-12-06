@@ -24,7 +24,9 @@
    二进制；静态文件读 `state/www`，时刻表与快照直接读 `state/data`；同时提供
    搜索、按需同步、在线增强和 `/api/snapshots/*` 接口。
 2. `POST /api/update` 或页面上的更新按钮：从路路通离线包和 12306 更新时刻表，
-   写本机 state，不碰仓库 `data/base`；写入前备份主数据文件，失败自动回滚。
+   只写本机 state；写入前备份主数据文件，失败自动回滚。公开构建不内置路路通
+   来源，需由部署者设置 `YIZHUAN_LULUTONG_VERSION_URL` 与
+   `YIZHUAN_LULUTONG_DATA_URLS`；未配置时更新会明确失败并提示先导入数据包。
 3. `POST /api/snapshots/sync` 或手动 `snapshots sync`：
    按预算补未来日期的快照；需要时再手动跑 `snapshots prune`。
 4. 前端发布：改 UI 后手动 `bun run build` 并 `rsync` 到 `state/www`。
@@ -32,9 +34,8 @@
 仓库不安装夜间更新或预建 timer。时刻表、快照和前端都只在需要时手动更新，
 避免无人值守任务在数据源异常时反复联网。
 
-仓库里的 `data/base/` 是冻结种子，不参与日常更新，也不接收 `snapshots`
-写操作；构建时用 `TRAIN_DATA_DIR` 指向状态目录。只有显式传
-`--data-dir data/base` 才会刷新种子。
+公开仓库不附带真实数据。首次使用时用 `yizhuan data import --from <数据包>`
+把可信数据写入状态目录；之后由更新接口和服务维护，不接收 Git 仓库内的写操作。
 
 ## 目录布局
 
@@ -46,7 +47,7 @@ Linux 默认状态目录是 `~/.local/state/yizhuan`；Windows 是
 
 | 路径 | 内容 |
 | --- | --- |
-| `data/` | 可写数据。首次部署时从仓库 `data/base/` 播种，之后只由更新接口和服务写入 |
+| `data/` | 可写数据。首次部署时由 `yizhuan data import` 导入，之后只由更新接口和服务写入 |
 | `data/snapshots.db` | 按服务日存放的时刻表快照、按站按日索引、逐车状态、稳定身份与刷新账本 |
 | `snapshots/<时间戳>/` | 每次 `--apply` 前的数据快照，保留 10 份 |
 | `www/` | 当前前端构建产物，Rust 服务的站点根目录；不承载快照数据 |
@@ -77,7 +78,7 @@ PowerShell 7 时按提示安装后重试。
 
 1. 在 `%LOCALAPPDATA%\yizhuan` 下创建 `data\`、`www\`、`cache\`，并把
    旧的 `%LOCALAPPDATA%\train-transfer` 改名迁移过来；
-2. 首次运行时从 `data\base\` 复制种子文件，跳过 `snapshots.db*`；
+2. 首次运行时提示导入数据包，或从本机已有数据目录复制（跳过 `snapshots.db*`）；
 3. 缺少 `node_modules` 时执行 `bun install`；
 4. 用 `TRAIN_OUT_DIR` 把前端构建到 `www\`；
 5. 执行 `cargo build --release -p train-service`；
@@ -142,13 +143,14 @@ systemctl --user enable --now yizhuan-web.service
 
 第一次启动会：
 
-1. 发现 `data/` 为空时从 `data/base/` 复制；
-2. 用 `bun scripts/sync-seed-data.mjs` 同步仓库里的静态参考文件
-   （`同城车站.txt`、`同城换乘时间.txt`、`假同城车站.txt`）；
+1. 发现 `data/` 为空时提示先运行 `yizhuan data import --from <数据包>`；
+2. 数据包内的静态参考文件随导入一起写入；
 3. 执行 `cargo build --release -p train-service`；
 4. 运行 `target/release/yizhuan-server`。
 
-时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。
+时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。没有配置
+路路通来源时，请先用 `yizhuan data import --from <数据包>` 导入，或由部署者
+注入来源环境变量。
 生成物（时刻表、站台、站名列表）由更新器重建；`普速卧铺规则.txt` 和
 `手动停靠站.txt` 属于用户可编辑文件，同步时不会覆盖本机版本。
 

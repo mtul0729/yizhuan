@@ -6,7 +6,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isUtf8 } from 'node:buffer';
-import type { Capabilities, HttpRequest, HttpResponse, PlatformBridge } from '../bridge';
+import type {
+  Capabilities,
+  HttpRequest,
+  HttpResponse,
+  LuLuTongSource,
+  PlatformBridge,
+} from '../bridge';
 
 export interface NodeBridgePaths {
   root?: string;
@@ -22,6 +28,7 @@ export class NodeBridge implements PlatformBridge {
     canImportFile: false,
     platform: 'node',
   };
+  lulutongSource?: LuLuTongSource;
 
   private readonly paths: {
     root: string;
@@ -39,6 +46,12 @@ export class NodeBridge implements PlatformBridge {
       cacheDir: paths.cacheDir || path.join(process.cwd(), '.cache'),
       backupDir: paths.backupDir || path.join(process.cwd(), '备份'),
     };
+    const versionUrl = process.env.YIZHUAN_LULUTONG_VERSION_URL?.trim() || '';
+    const dataUrls = (process.env.YIZHUAN_LULUTONG_DATA_URLS || '')
+      .split(',')
+      .map((url) => url.trim())
+      .filter((url) => url.length > 0);
+    if (versionUrl) this.lulutongSource = { versionUrl, dataUrls };
   }
 
   async getPaths(): Promise<typeof this.paths> {

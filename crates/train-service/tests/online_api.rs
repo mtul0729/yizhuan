@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,6 +16,15 @@ use train_core::{
 };
 use train_host::online::SeatStops;
 use train_service::{AppState, OnlineRunner, ServerOptions, app};
+
+macro_rules! skip_without_data {
+    () => {
+        if train_testkit::data_dir().is_none() {
+            eprintln!("跳过：未找到测试数据。请用 YIZHUAN_TEST_DATA_DIR 或 data/base 提供。");
+            return;
+        }
+    };
+}
 
 struct TempTree(PathBuf);
 
@@ -104,8 +113,8 @@ impl OnlineRunner for FakeRunner {
 }
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/base")
+    train_testkit::data_dir()
+        .expect("测试需要本机数据包")
         .canonicalize()
         .unwrap()
 }
@@ -253,6 +262,7 @@ fn sample_seat_change() -> SeatChangeResult {
 
 #[tokio::test]
 async fn online_train_returns_result_and_normalizes_query() {
+    skip_without_data!();
     let runner = FakeRunner::ready(sample_result());
     let (state, _temp) = test_state("ok", runner.clone());
     let (status, body) = send(
@@ -283,6 +293,7 @@ async fn online_train_returns_result_and_normalizes_query() {
 
 #[tokio::test]
 async fn online_train_validates_query_and_method() {
+    skip_without_data!();
     let runner = FakeRunner::failing("不会被调用");
     let (state, _temp) = test_state("invalid", runner.clone());
     for (uri, message) in [
@@ -319,6 +330,7 @@ async fn online_train_validates_query_and_method() {
 
 #[tokio::test]
 async fn online_train_degrades_when_runner_fails() {
+    skip_without_data!();
     let runner = FakeRunner::failing("上游异常");
     let (state, _temp) = test_state("degrade", runner);
     let (status, body) = send(
@@ -342,6 +354,7 @@ async fn online_train_degrades_when_runner_fails() {
 
 #[tokio::test]
 async fn seat_change_reads_local_stops_and_returns_options() {
+    skip_without_data!();
     let runner = FakeRunner::seat_ready(sample_seat_change());
     let (state, _temp) = test_state("seat-ok", runner.clone());
     let (status, body) = send(
@@ -381,6 +394,7 @@ async fn seat_change_reads_local_stops_and_returns_options() {
 
 #[tokio::test]
 async fn seat_change_validates_query_and_method() {
+    skip_without_data!();
     let runner = FakeRunner::seat_ready(sample_seat_change());
     let (state, _temp) = test_state("seat-invalid", runner.clone());
     for (uri, message) in [
@@ -413,6 +427,7 @@ async fn seat_change_validates_query_and_method() {
 
 #[tokio::test]
 async fn seat_change_degrades_when_runner_fails() {
+    skip_without_data!();
     let runner = FakeRunner::failing("上游异常");
     let (state, _temp) = test_state("seat-degrade", runner.clone());
     let (status, body) = send(
@@ -435,6 +450,7 @@ async fn seat_change_degrades_when_runner_fails() {
 
 #[tokio::test]
 async fn journey_dedupes_queries_and_preserves_input_order() {
+    skip_without_data!();
     let g1 = OnlineQuery {
         train: "G1".to_string(),
         date: "2026-12-05".to_string(),
@@ -475,6 +491,7 @@ async fn journey_dedupes_queries_and_preserves_input_order() {
 
 #[tokio::test]
 async fn journey_degrades_only_the_failed_segment() {
+    skip_without_data!();
     let g1 = OnlineQuery {
         train: "G1".to_string(),
         date: "2026-12-05".to_string(),
@@ -522,6 +539,7 @@ async fn journey_degrades_only_the_failed_segment() {
 
 #[tokio::test]
 async fn journey_validates_payload_method_and_size() {
+    skip_without_data!();
     let runner = FakeRunner::by_query(Vec::new());
     let (state, _temp) = test_state("journey-invalid", runner.clone());
 

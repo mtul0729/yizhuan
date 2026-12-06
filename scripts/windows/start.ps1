@@ -58,8 +58,12 @@ try {
 if ($listener) { Fail "端口 $Port 已被占用。请关闭占用程序，或用 -Port 换一个端口。" }
 
 if (-not (Test-Path (Join-Path $DataDir '列车时刻表.txt'))) {
+  $SeedDir = Join-Path $RepoRoot 'data\base'
+  if (-not (Test-Path (Join-Path $SeedDir '列车时刻表.txt'))) {
+    Fail "没有找到时刻表数据。请先运行 yizhuan data import --from <数据包目录> 导入，或用 TRAIN_DATA_DIR 指定数据目录。"
+  }
   Write-Host "首次运行：从 data\base 播种数据到 $DataDir"
-  Get-ChildItem (Join-Path $RepoRoot 'data\base') -File |
+  Get-ChildItem $SeedDir -File |
     Where-Object { $_.Name -notlike 'snapshots.db*' } |
     ForEach-Object { Copy-Item $_.FullName (Join-Path $DataDir $_.Name) -Force }
 }

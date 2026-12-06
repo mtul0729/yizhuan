@@ -9,6 +9,7 @@ import type { HttpRequest, HttpResponse } from '../src/bridge';
 
 class FakeBridge extends NodeBridge {
   downloads: string[] = [];
+  httpCalls: number = 0;
   failUnzip: boolean = false;
   remoteVersion: string = '20260101';
   archiveFiles: Record<string, Buffer | string> | null = null;
@@ -16,9 +17,14 @@ class FakeBridge extends NodeBridge {
   constructor() {
     super();
     this.capabilities.canNetwork = false; // 避免联网补录，专注更新安全规则
+    this.lulutongSource = {
+      versionUrl: 'http://example.invalid/android.ver',
+      dataUrls: ['http://example.invalid/an.db'],
+    };
   }
 
   async http(_req: HttpRequest): Promise<HttpResponse> {
+    this.httpCalls += 1;
     return {
       ok: true,
       status: 200,
@@ -104,6 +110,18 @@ async function makeEnvironment(remoteVersion: string, localVersion: string, with
 }
 
 describe('一键更新安全规则', () => {
+  it('未配置来源时不联网、不下载、不覆盖旧数据', async () => {
+    const env = await makeEnvironment('20270101', '20260101', false, 0);
+    env.bridge.lulutongSource = undefined;
+    const updater = new LuLuTongUpdater(env.bridge, env.dataDir, env.cacheRoot);
+    const outcome = await updater.update(new Date(2026, 0, 2), false, false);
+    expect(outcome.success).toBe(false);
+    expect(outcome.message).toContain('未配置路路通数据源');
+    expect(env.bridge.httpCalls).toBe(0);
+    expect(env.bridge.downloads.length).toBe(0);
+    expect(fs.readFileSync(path.join(env.dataDir, '列车时刻表.txt'), 'utf8')).toContain('原始时刻表未改动');
+  });
+
   it('远端版本不更新时不下载、不覆盖；0 车次放弃写入', async () => {
     const env = await makeEnvironment('20260101', '20261231', false, 0);
     const updater = new LuLuTongUpdater(env.bridge, env.dataDir, env.cacheRoot);

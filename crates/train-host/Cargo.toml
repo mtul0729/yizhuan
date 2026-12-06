@@ -25,4 +25,5 @@ reqwest.workspace = true
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+train-testkit = { path = "../train-testkit" }
 tokio = { workspace = true, features = ["test-util"] }
