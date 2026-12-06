@@ -1,8 +1,5 @@
 /** 公共 API 门面：三端只依赖本文件。 */
-export type {
-  Capabilities, HttpRequest, HttpResponse,
-} from './bridge';
-export { httpGet, httpPost } from './bridge';
+export type { PlatformBridge } from './bridge';
 
 /** 有构造函数的 class 必须值导出：三端会在运行时 new 这些构造器。 */
 export {
@@ -11,7 +8,7 @@ export {
 } from './types';
 /** 纯接口 / 类型别名保持 type 导出，不产生运行时代码。 */
 export type {
-  CityLink, Leg, CityLeg, SequenceItem, BanRule, PerfProfile,
+  Capabilities, CityLink, Leg, CityLeg, SequenceItem, BanRule, PerfProfile,
   SearchOutcome, HubRecommendation, CityLinkSource, UpdateOutcome,
   UpdateFailure,
   DiscoveredTrain, ManualStop, ManualApplyResult,
@@ -24,7 +21,6 @@ export {
 } from './text';
 
 export { AppSettings } from './settings';
-export type { PlatformBridge } from './bridge';
 
 export {
   DATA_MANIFEST_SCHEMA_VERSION,
@@ -55,68 +51,6 @@ export type {
   DataManifestFile,
   ManifestValidation,
 } from './dataManifest';
-export {
-  addDaysIso,
-  daysBetweenIso,
-  isIsoDate,
-  normalizeServiceDate,
-} from './datedSnapshots';
-export type {
-  SnapshotMeta,
-  SnapshotRecord,
-  SnapshotSource,
-  SnapshotWriteOptions,
-  SnapshotWriter,
-} from './snapshotSource';
-export {
-  DEFAULT_SERVICE_STATUS_TTL_MS,
-  DEFAULT_SERVICE_STATUS_UNKNOWN_TTL_MS,
-  isFreshServiceStatus,
-} from './serviceStatus';
-export type {
-  ServiceStatusCoverage,
-  ServiceStatusRecord,
-  ServiceStatusStore,
-} from './serviceStatus';
-export {
-  normalizeStationName,
-  parseStationNameIndex,
-} from './stationCodes';
-export {
-  applyTrainOverrides,
-  isTrainCodeLine,
-  normalizeTrainBlock,
-  parseTrainBlockStops,
-  parseTrainStopLines,
-  readTrainBlock,
-} from './trainOverride';
-export type { TrainOverrideLike, TrainStopLine } from './trainOverride';
-export type {
-  IdentityCoverage,
-  StationIdentityRecord,
-  TrainIdentityRecord,
-  TrainIdentityWriter,
-} from './identity';
-export { identitySourcePriority } from './identity';
-export {
-  PROVENANCE_PRIORITY_AUTO,
-  PROVENANCE_PRIORITY_LOCAL,
-  PROVENANCE_PRIORITY_LOCAL_PUBLIC,
-  PROVENANCE_PRIORITY_LULUTONG,
-  PROVENANCE_PRIORITY_MANUAL,
-  PROVENANCE_PRIORITY_OFFICIAL,
-  PROVENANCE_PRIORITY_UNKNOWN,
-  buildDerivedProvenance,
-  cityLinkSourceLabel,
-  cityLinkSourcePriority,
-} from './provenance';
-export type {
-  DerivedProvenanceBuild,
-  DerivedProvenanceKind,
-  DerivedProvenanceRecord,
-} from './provenance';
-export { PlatformStore } from './platform';
-
 export type {
   JourneyArriveLine,
   JourneyCityLine,
@@ -127,7 +61,6 @@ export type {
   JourneyViewLine,
   JourneyWaitLine,
 } from './journeyView';
-export { ServiceCalendar } from './serviceCalendar';
 export {
   REGION_PRIORITY_PREFIXES, BIG_SCREEN_STATION_LIMIT,
   isRegionPriorityStation, orderStationsByRegion,
@@ -137,7 +70,6 @@ export {
   USER_STATION_LIMIT, TRANSFER_CANDIDATE_LIMIT, MAX_USER_PAIRS,
 } from './userRoutePriority';
 export type { UserStationPair } from './userRoutePriority';
-export { LuLuTongUpdater } from './luLuTong';
 export {
   PRODUCT_MAX_TRANSFERS,
   PRODUCT_SEARCH_DEFAULTS,

@@ -6,16 +6,15 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use train_core::{OnlineQuery, OnlineSeatStop};
 
-const STATION_FIXTURE: &str =
-    include_str!("../../../../packages/ui-web/test/fixtures/12306/station_name.js");
+const STATION_FIXTURE: &str = "var station_names ='@bjn|北京南|VNP|beijingnan|bjn|1@aoh|上海虹桥|AOH|shanghaihongqiao|shhq|2@bjp|北京|BJP|beijing|bj|3@shh|上海|SHH|shanghai|sh|4@zzn|郑州|ZZF|zhengzhou|zz|5';";
 const INIT_FIXTURE: &str =
-    include_str!("../../../../packages/ui-web/test/fixtures/12306/left_ticket_init.html");
+    include_str!("../../../train-core/test/fixtures/12306/left_ticket_init.html");
 const TICKET_FIXTURE: &str =
-    include_str!("../../../../packages/ui-web/test/fixtures/12306/left_ticket_query.json");
+    include_str!("../../../train-core/test/fixtures/12306/left_ticket_query.json");
 const PRICE_FIXTURE: &str =
-    include_str!("../../../../packages/ui-web/test/fixtures/12306/left_ticket_price.json");
+    include_str!("../../../train-core/test/fixtures/12306/left_ticket_price.json");
 const STATUS_FIXTURE: &str =
-    include_str!("../../../../packages/ui-web/test/fixtures/12306/train_status.json");
+    include_str!("../../../train-core/test/fixtures/12306/train_status.json");
 
 type Handler = Arc<dyn Fn(&HttpRequest) -> Result<HttpResponse, String> + Send + Sync>;
 

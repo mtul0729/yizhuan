@@ -1,18 +1,9 @@
 /** 仅供测试/脚本使用的 Node PlatformBridge 适配器（不属于核心源码）。 */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { HttpRequest, HttpResponse, PlatformBridge } from '../src/bridge';
+import type { PlatformBridge } from '../src/bridge';
 
 export class NodeBridge implements PlatformBridge {
-  capabilities = {
-    canNetwork: false,
-    canOpenFolder: false,
-    canImportFile: false,
-    platform: 'node-test',
-  };
-
-  private store = new Map<string, string>();
-
   async readText(filePath: string): Promise<string> {
     const buf = fs.readFileSync(filePath);
     if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
@@ -42,67 +33,8 @@ export class NodeBridge implements PlatformBridge {
     fs.writeFileSync(filePath, (bom ? '\uFEFF' : '') + text, 'utf8');
   }
 
-  async readBytes(filePath: string): Promise<Uint8Array> {
-    return new Uint8Array(fs.readFileSync(filePath));
-  }
-
-  async writeBytes(filePath: string, bytes: Uint8Array): Promise<void> {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, Buffer.from(bytes));
-  }
-
-  async listDir(dirPath: string): Promise<string[]> {
-    if (!fs.existsSync(dirPath)) return [];
-    return fs.readdirSync(dirPath).map((n) => path.basename(n));
-  }
-
   async exists(filePath: string): Promise<boolean> {
     return fs.existsSync(filePath);
-  }
-
-  async makeDir(dirPath: string): Promise<void> {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-
-  async copyFile(src: string, dest: string): Promise<void> {
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(src, dest);
-  }
-
-  async removePath(target: string): Promise<void> {
-    fs.rmSync(target, { recursive: true, force: true });
-  }
-
-  async http(_req: HttpRequest): Promise<HttpResponse> {
-    return { ok: false, status: 0, text: '' };
-  }
-
-  async download(_url: string, _dest: string): Promise<void> {
-    throw new Error('测试桥接器不提供网络下载');
-  }
-
-  async unzip(_zip: string, _dest: string): Promise<void> {
-    throw new Error('测试桥接器不提供解压');
-  }
-
-  async openFolder(_dirPath: string): Promise<void> {
-    // no-op in tests
-  }
-
-  async clipboard(_text: string): Promise<void> {
-    // no-op in tests
-  }
-
-  async storeGet(key: string): Promise<string> {
-    return this.store.get(key) || '';
-  }
-
-  async storeSet(key: string, value: string): Promise<void> {
-    this.store.set(key, value);
-  }
-
-  async sleep(ms: number): Promise<void> {
-    await new Promise<void>((resolve) => setTimeout(resolve, ms));
   }
 }
 

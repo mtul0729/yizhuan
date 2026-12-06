@@ -160,8 +160,6 @@ yizhuan update --apply
   Tailwind。
 - `packages/ui-web/web/`：页面入口、视图、对话和状态；只通过 `web/api/client.ts`
   访问 `/api/*`。
-- `packages/ui-web/server/online/`：12306 只读在线增强；接口常量、样本契约、
-  超时 / 缓存 / 限流集中维护。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
 - `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划与数据运维 skill，
   覆盖全部 CLI 命令；在仓库根目录启动 Codex 即自动发现。

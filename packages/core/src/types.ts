@@ -1,5 +1,15 @@
 import type { JourneyView } from './journeyView';
 
+/** 服务端声明的平台能力；只放可 JSON 化的数据结构。 */
+export interface Capabilities {
+  canNetwork: boolean;
+  /** 能否在应用内一键更新时刻表。 */
+  canUpdate?: boolean;
+  canOpenFolder: boolean;
+  canImportFile: boolean;
+  platform: string;
+}
+
 /** 同城接驳边的时间来源：完整本地表、公开知识表、12306 官方兜底、前缀距离估算。 */
 export type CityLinkSource = 'local' | 'local-public' | 'official' | 'auto';
 

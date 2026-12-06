@@ -130,9 +130,8 @@ derived_provenance_state(key, fingerprint, updated_at)
 ```
 
 建库与升级由 `crates/train-host/src/snapshots/schema.rs` 统一负责，用
-`PRAGMA user_version` 记录 schema 版本（当前 v12）；
-`packages/core/src/server/snapshotsDb.ts` 保持同一版本，供仍使用 TypeScript
-数据层的测试与契约代码打开同一数据库。
+`PRAGMA user_version` 记录 schema 版本（当前 v12）；TypeScript 侧不再维护
+同一数据库的读写实现。
 
 `train_schedule` / `train_stop` 是整日时刻表的权威结构：一行车次加逐站行，
 分钟数从服务日 `00:00` 起算，跨日停站保留 `>= 1440` 的累计值。

@@ -1,4 +1,4 @@
-/** 服务端默认路径；可用环境变量覆盖，便于容器部署。 */
+/** 本机状态路径；浏览器不引入本模块。 */
 import { existsSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -22,18 +22,6 @@ function stateHome(): string {
     if (profile) return path.join(profile, 'AppData/Local');
   }
   return path.join(homedir(), '.local/state');
-}
-
-function cacheHome(): string {
-  const explicit = envPath('XDG_CACHE_HOME');
-  if (explicit) return explicit;
-  if (process.platform === 'win32') {
-    const local = envPath('LOCALAPPDATA');
-    if (local) return local;
-    const profile = envPath('USERPROFILE');
-    if (profile) return path.join(profile, 'AppData/Local');
-  }
-  return path.join(homedir(), '.cache');
 }
 
 /**
@@ -61,37 +49,4 @@ function migrateAppDir(home: string): string {
 
 export function stateDataDir(): string {
   return path.join(migrateAppDir(stateHome()), 'data');
-}
-
-export function updateCacheDir(): string {
-  const base = migrateAppDir(cacheHome());
-  if (process.platform === 'win32') {
-    return path.join(base, 'cache/lulutong');
-  }
-  return path.join(base, 'lulutong');
-}
-
-/** 默认与数据目录放在一起，避免服务端、CLI 与构建脚本指向不同数据库。 */
-export function defaultSnapshotDbPath(dataDir?: string): string {
-  const explicit = (process.env.TRAIN_SNAPSHOT_DB || '').trim();
-  if (explicit) return path.resolve(explicit);
-  if (dataDir && dataDir.trim()) return path.resolve(dataDir, 'snapshots.db');
-  return path.join(stateDataDir(), 'snapshots.db');
-}
-
-export function defaultUpdateCacheDir(): string {
-  const explicit = (process.env.TRAIN_UPDATE_CACHE || '').trim();
-  if (explicit) return path.resolve(explicit);
-  return updateCacheDir();
-}
-
-/** 规划缓存独立放在用户缓存目录，不写入 snapshots.db 或其他状态文件。 */
-export function defaultPlannerCacheDbPath(): string {
-  const explicit = (process.env.TRAIN_PLANNER_CACHE_DB || '').trim();
-  if (explicit) return path.resolve(explicit);
-  const base = migrateAppDir(cacheHome());
-  if (process.platform === 'win32') {
-    return path.join(base, 'cache/planner/planner-cache.db');
-  }
-  return path.join(base, 'planner/planner-cache.db');
 }

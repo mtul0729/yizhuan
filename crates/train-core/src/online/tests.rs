@@ -317,9 +317,9 @@ fn formats_seat_change_text() {
 
 #[test]
 fn parses_station_name_fixture_and_suffixes() {
-    let table = parse_station_name_script(include_str!(
-        "../../../../packages/ui-web/test/fixtures/12306/station_name.js"
-    ));
+    let table = parse_station_name_script(
+        "var station_names ='@bjn|北京南|VNP|beijingnan|bjn|1@aoh|上海虹桥|AOH|shanghaihongqiao|shhq|2@bjp|北京|BJP|beijing|bj|3@shh|上海|SHH|shanghai|sh|4@zzn|郑州|ZZF|zhengzhou|zz|5';",
+    );
     assert_eq!(table.len(), 5);
     assert_eq!(table.get("北京南").map(String::as_str), Some("VNP"));
     assert_eq!(table.get("郑州").map(String::as_str), Some("ZZF"));
@@ -330,8 +330,7 @@ fn parses_station_name_fixture_and_suffixes() {
 
 #[test]
 fn parses_left_ticket_init_and_paths() {
-    let html =
-        include_str!("../../../../packages/ui-web/test/fixtures/12306/left_ticket_init.html");
+    let html = include_str!("../../test/fixtures/12306/left_ticket_init.html");
     assert_eq!(
         parse_left_ticket_init(html).as_deref(),
         Some("leftTicket/queryG")
@@ -355,7 +354,7 @@ fn parses_left_ticket_init_and_paths() {
 #[test]
 fn parses_left_ticket_fixture_like_typescript() {
     let payload: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../packages/ui-web/test/fixtures/12306/left_ticket_query.json"
+        "../../test/fixtures/12306/left_ticket_query.json"
     ))
     .unwrap();
     let parsed = parse_ticket_payload(&payload, "g531").unwrap().unwrap();
@@ -422,7 +421,7 @@ fn rejects_short_left_ticket_rows_without_panicking() {
 #[test]
 fn parses_ticket_prices_and_attaches_them() {
     let payload: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../packages/ui-web/test/fixtures/12306/left_ticket_price.json"
+        "../../test/fixtures/12306/left_ticket_price.json"
     ))
     .unwrap();
     assert_eq!(
@@ -473,10 +472,8 @@ fn parses_ticket_prices_and_attaches_them() {
 
 #[test]
 fn parses_punctuality_fixture_and_text_forms() {
-    let payload: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../packages/ui-web/test/fixtures/12306/train_status.json"
-    ))
-    .unwrap();
+    let payload: serde_json::Value =
+        serde_json::from_str(include_str!("../../test/fixtures/12306/train_status.json")).unwrap();
     let parsed = parse_train_status_payload(&payload);
     assert_eq!(parsed.status, "ok");
     assert_eq!(parsed.expected_time.as_deref(), Some("06:08"));
