@@ -165,6 +165,8 @@ fn search_input(
         mode,
         slack: 0,
         mobile: true,
+        origin_candidates: None,
+        destination_candidates: None,
     }
 }
 
@@ -227,6 +229,98 @@ fn search_rejects_invalid_arguments() {
         ))
         .unwrap_err();
     assert_eq!(error.to_string(), "travelDate 需要 YYYY-MM-DD");
+}
+
+#[test]
+fn search_accepts_candidate_sets_and_keeps_their_order() {
+    let (root, _temp) = seed_dir("candidate-set");
+    let root = PathBuf::from(root);
+    let data = root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("全国火车站列表.txt"),
+        "北京南\n北京北\n上海虹桥\n",
+    )
+    .unwrap();
+    fs::write(
+        data.join("列车时刻表.txt"),
+        "离线数据版本：20260101\n开行日期：2026/01/01\n共计2趟\n\n\
+         G1\n北京南\t06:30\t06:30\n上海虹桥\t12:00\t12:00\n\n\
+         G2\n北京北\t07:00\t07:00\n上海虹桥\t13:00\t13:00\n",
+    )
+    .unwrap();
+    let ffi = TrainFfi::new(data.to_string_lossy().into_owned());
+    let body = parse(
+        &ffi.search(SearchInput {
+            origin_candidates: Some(vec!["北京南".into(), "北京北".into()]),
+            destination_candidates: Some(vec!["上海虹桥".into()]),
+            ..search_input(
+                "北京南",
+                "上海虹桥",
+                r#"{"resultLimit":10,"minTransferMinutes":15}"#,
+                "",
+                SearchMode::Normal,
+            )
+        })
+        .unwrap(),
+    );
+
+    assert_eq!(body["views"].as_array().unwrap().len(), 2);
+    assert!(
+        body["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("【北京南 / 北京北 → 上海虹桥】")
+    );
+}
+
+#[test]
+fn search_rejects_too_many_candidates() {
+    let (data_dir, _temp) = seed_dir("candidate-limit");
+    let ffi = TrainFfi::new(data_dir);
+    let error = ffi
+        .search(SearchInput {
+            origin_candidates: Some(vec![
+                "北京南".into(),
+                "北京北".into(),
+                "北京".into(),
+                "上海".into(),
+                "天津".into(),
+            ]),
+            ..search_input("北京南", "上海虹桥", "", "", SearchMode::Normal)
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "originCandidates 最多 4 个名称");
+}
+
+#[test]
+fn search_rejects_invalid_candidate_sets() {
+    let (data_dir, _temp) = seed_dir("candidate-invalid");
+    let ffi = TrainFfi::new(data_dir);
+
+    let error = ffi
+        .search(SearchInput {
+            origin_candidates: Some(Vec::new()),
+            ..search_input("北京南", "上海虹桥", "", "", SearchMode::Normal)
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "originCandidates 不能为空");
+
+    let error = ffi
+        .search(SearchInput {
+            destination_candidates: Some(vec!["上海虹桥".into(), "  ".into()]),
+            ..search_input("北京南", "上海虹桥", "", "", SearchMode::Normal)
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "destinationCandidates 存在空名称");
+
+    let error = ffi
+        .search(SearchInput {
+            origin_candidates: Some(vec!["北京南".into(), "北京南".into()]),
+            ..search_input("北京南", "上海虹桥", "", "", SearchMode::Normal)
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "originCandidates 中“北京南”重复");
 }
 
 #[test]

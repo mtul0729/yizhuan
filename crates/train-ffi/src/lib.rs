@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use train_core::{
     DESKTOP_PROFILE, MOBILE_PROFILE, SearchExtras, SearchMode as CoreSearchMode, SearchRequest,
-    is_iso_date, normalize_station_name, search_product,
+    is_iso_date, normalize_station_name, search_product, search_product_set,
 };
 use train_host::data::{
     TIMETABLE_FILE, data_dir_usable, filter_city_index, load_city_index, load_data,
@@ -77,6 +77,10 @@ pub struct SearchInput {
     pub mode: SearchMode,
     pub slack: i32,
     pub mobile: bool,
+    /// 出发侧候选名称；首个名称同时作为 `from` 的展示名。
+    pub origin_candidates: Option<Vec<String>>,
+    /// 目的侧候选名称；首个名称同时作为 `to` 的展示名。
+    pub destination_candidates: Option<Vec<String>>,
 }
 
 /// 绑定到某个数据目录的核心客户端。
@@ -655,6 +659,9 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
     if !travel_date.is_empty() && !is_iso_date(travel_date) {
         return Err(FfiError::new("travelDate 需要 YYYY-MM-DD"));
     }
+    let origin_candidates = candidate_names(input.origin_candidates, "originCandidates")?;
+    let destination_candidates =
+        candidate_names(input.destination_candidates, "destinationCandidates")?;
     let request = SearchRequest::from_json_str(if input.options_json.trim().is_empty() {
         "{}"
     } else {
@@ -673,6 +680,9 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
     } else {
         DESKTOP_PROFILE
     };
+    let cache_root = data_dir.parent().unwrap_or(data_dir).join("cache");
+    let origin_candidates_for_run = origin_candidates.clone();
+    let destination_candidates_for_run = destination_candidates.clone();
     let result = run_search(
         SearchRunRequest {
             data_dir,
@@ -691,16 +701,113 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
                 .resolve(&data.timetable)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             options.bed_rules = Some(data.seat_rules.clone());
-            Ok(options)
+            let known: HashSet<String> = data
+                .timetable
+                .stations
+                .iter()
+                .map(|station| station.name.clone())
+                .collect();
+            let city_index = filter_city_index(load_city_index(&cache_root), &known);
+            Ok(PreparedSearch {
+                options,
+                city_index,
+            })
         },
-        |data, options, _context| {
-            Ok(search_product(
-                data, from, to, options, profile, &extras, None,
-            ))
+        |data, prepared, _context| {
+            let PreparedSearch {
+                options,
+                city_index,
+            } = prepared;
+            let mut options = options.clone();
+            let origin = effective_candidates(from, &origin_candidates_for_run, city_index);
+            let destination = effective_candidates(to, &destination_candidates_for_run, city_index);
+            if origin_uses_city_semantics(from, &origin_candidates_for_run, city_index) {
+                options.include_same_city_at_start = false;
+            }
+            match (origin, destination) {
+                (None, None) => Ok(search_product(
+                    data, from, to, &options, profile, &extras, None,
+                )),
+                (origin, destination) => {
+                    let origin = origin.unwrap_or_else(|| vec![from.to_string()]);
+                    let destination = destination.unwrap_or_else(|| vec![to.to_string()]);
+                    Ok(search_product_set(
+                        data,
+                        &origin,
+                        &destination,
+                        city_index,
+                        &options,
+                        profile,
+                        &extras,
+                        None,
+                    ))
+                }
+            }
         },
     )
     .map_err(failure)?;
     serde_json::to_string(&result.outcome).map_err(failure)
+}
+
+struct PreparedSearch {
+    options: train_core::SearchOptions,
+    city_index: BTreeMap<String, Vec<String>>,
+}
+
+/// 与服务端 `POST /api/search` 的候选字段规则保持一致。
+fn candidate_names(names: Option<Vec<String>>, key: &str) -> Result<Option<Vec<String>>, FfiError> {
+    let Some(names) = names else {
+        return Ok(None);
+    };
+    if names.is_empty() {
+        return Err(FfiError::new(format!("{key} 不能为空")));
+    }
+    if names.len() > train_core::MAX_CANDIDATE_NAMES {
+        return Err(FfiError::new(format!(
+            "{key} 最多 {} 个名称",
+            train_core::MAX_CANDIDATE_NAMES
+        )));
+    }
+    let mut output = Vec::with_capacity(names.len());
+    for raw in names {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err(FfiError::new(format!("{key} 存在空名称")));
+        }
+        if output.iter().any(|existing| existing == name) {
+            return Err(FfiError::new(format!("{key} 中“{name}”重复")));
+        }
+        output.push(name.to_string());
+    }
+    Ok(Some(output))
+}
+
+/// 城市名端点直接展开为城市车站集合；显式候选原样保留。
+fn effective_candidates(
+    name: &str,
+    explicit: &Option<Vec<String>>,
+    city_index: &BTreeMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    explicit.clone().or_else(|| {
+        let name = name.trim();
+        city_index
+            .contains_key(name)
+            .then(|| vec![name.to_string()])
+    })
+}
+
+/// 城市名出发表示“城市任一车站直接上车”，不再补出发端同城接驳。
+fn origin_uses_city_semantics(
+    name: &str,
+    explicit: &Option<Vec<String>>,
+    city_index: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    match explicit {
+        Some(names) => names
+            .iter()
+            .any(|name| city_index.contains_key(name.trim())),
+        None => city_index.contains_key(name.trim()),
+    }
 }
 
 #[cfg(test)]
