@@ -4,10 +4,10 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use jiff::civil::Date;
@@ -36,6 +36,8 @@ pub const VERSION_URL_ENV: &str = crate::data_source::LULUTONG_VERSION_URL_ENV;
 pub const DATA_URLS_ENV: &str = crate::data_source::LULUTONG_DATA_URLS_ENV;
 pub use crate::data_source::SOURCE_HINT;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// 单个离线数据包允许的最大字节数；超过即中止并删除暂存文件，避免异常响应写满磁盘。
+pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 pub fn configured_version_url() -> Option<String> {
     std::env::var(VERSION_URL_ENV)
@@ -114,13 +116,18 @@ impl UpdateBridge for NetworkBridge {
         if !response.status().is_success() {
             return Err(format!("下载失败：HTTP {}", response.status()));
         }
+        if let Some(expected) = response
+            .content_length()
+            .filter(|bytes| *bytes > MAX_DOWNLOAD_BYTES)
+        {
+            return Err(format!(
+                "下载超过上限：{expected} 字节，上限 {MAX_DOWNLOAD_BYTES} 字节"
+            ));
+        }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("创建缓存目录失败：{error}"))?;
         }
-        let mut file =
-            File::create(target).map_err(|error| format!("创建下载文件失败：{error}"))?;
-        io::copy(&mut response, &mut file).map_err(|error| format!("写入下载文件失败：{error}"))?;
-        Ok(())
+        write_download_limited(&mut response, target, MAX_DOWNLOAD_BYTES).map(|_| ())
     }
 }
 
@@ -143,7 +150,7 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
     }
 
     async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
-        let mut response = http_client::shared_async()
+        let response = http_client::shared_async()
             .get(url)
             .timeout(REQUEST_TIMEOUT)
             .send()
@@ -151,6 +158,14 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
             .map_err(|error| format!("下载失败：{}", error.without_url()))?;
         if !response.status().is_success() {
             return Err(format!("下载失败：HTTP {}", response.status()));
+        }
+        if let Some(expected) = response
+            .content_length()
+            .filter(|bytes| *bytes > MAX_DOWNLOAD_BYTES)
+        {
+            return Err(format!(
+                "下载超过上限：{expected} 字节，上限 {MAX_DOWNLOAD_BYTES} 字节"
+            ));
         }
         if let Some(parent) = target.parent() {
             tokio::fs::create_dir_all(parent)
@@ -160,17 +175,79 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
         let mut file = tokio::fs::File::create(target)
             .await
             .map_err(|error| format!("创建下载文件失败：{error}"))?;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| format!("读取下载响应失败：{error}"))?
-        {
-            tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
-                .await
-                .map_err(|error| format!("写入下载文件失败：{error}"))?;
+        match write_response_limited(response, &mut file, MAX_DOWNLOAD_BYTES).await {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(target).await;
+                Err(error)
+            }
         }
-        Ok(())
     }
+}
+
+/// 把响应体写入目标文件；超过上限或写入失败时删除暂存文件。
+fn write_download_limited<R: Read>(
+    reader: &mut R,
+    target: &Path,
+    limit: u64,
+) -> Result<u64, String> {
+    let mut file = File::create(target).map_err(|error| format!("创建下载文件失败：{error}"))?;
+    match copy_limited(reader, &mut file, limit) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) => {
+            drop(file);
+            let _ = fs::remove_file(target);
+            Err(error)
+        }
+    }
+}
+
+fn copy_limited<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    limit: u64,
+) -> Result<u64, String> {
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| format!("读取下载响应失败：{error}"))?;
+        if read == 0 {
+            return Ok(total);
+        }
+        total += read as u64;
+        if total > limit {
+            return Err(format!("下载超过上限：{total} 字节，上限 {limit} 字节"));
+        }
+        writer
+            .write_all(&buffer[..read])
+            .map_err(|error| format!("写入下载文件失败：{error}"))?;
+    }
+}
+
+async fn write_response_limited(
+    mut response: reqwest::Response,
+    file: &mut tokio::fs::File,
+    limit: u64,
+) -> Result<u64, String> {
+    use tokio::io::AsyncWriteExt;
+    let mut total = 0u64;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("读取下载响应失败：{error}"))?
+    {
+        total += chunk.len() as u64;
+        if total > limit {
+            return Err(format!("下载超过上限：{total} 字节，上限 {limit} 字节"));
+        }
+        file.write_all(&chunk)
+            .await
+            .map_err(|error| format!("写入下载文件失败：{error}"))?;
+    }
+    Ok(total)
 }
 
 /// 异步预取结果：远端版本与（需要解包时的）本地 zip 路径。
@@ -261,19 +338,39 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
     } else {
         info.data_urls
     };
-    log("开始下载离线数据包 ...");
+    log(&format!(
+        "开始下载离线数据包（{} 个来源）...",
+        data_urls.len()
+    ));
     let zip = cache_root.join("an.db.zip");
     for (index, url) in data_urls.iter().enumerate() {
+        let position = format!("来源 {}/{}", index + 1, data_urls.len());
+        log(&format!("尝试{position} ..."));
+        let started = Instant::now();
         match bridge.download(url, &zip).await {
             Ok(()) if tokio::fs::try_exists(&zip).await.unwrap_or(false) => {
+                let bytes = tokio::fs::metadata(&zip)
+                    .await
+                    .map(|meta| meta.len())
+                    .unwrap_or(0);
+                log(&format!(
+                    "{position} 下载完成：{bytes} 字节，耗时 {} ms",
+                    started.elapsed().as_millis()
+                ));
                 return Ok(PreparedUpdate {
                     remote_version,
                     temp_version: info.temp,
                     zip: Some(zip),
                 });
             }
-            Ok(()) => log(&format!("下载失败（来源 {}）：没有生成文件", index + 1)),
-            Err(error) => log(&format!("下载失败（来源 {}）：{error}", index + 1)),
+            Ok(()) => log(&format!(
+                "下载失败（{position}，没有生成文件，耗时 {} ms）",
+                started.elapsed().as_millis()
+            )),
+            Err(error) => log(&format!(
+                "下载失败（{position}，耗时 {} ms）：{error}",
+                started.elapsed().as_millis()
+            )),
         }
     }
     Err("离线数据包下载失败，请检查网络后重试".to_string())
@@ -665,10 +762,26 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
 
     fn download_first(&mut self, urls: &[String], target: &Path) -> bool {
         for (index, url) in urls.iter().enumerate() {
+            let position = format!("来源 {}/{}", index + 1, urls.len());
+            self.log(&format!("尝试{position} ..."));
+            let started = Instant::now();
             match self.bridge.download(url, target) {
-                Ok(()) if target.is_file() => return true,
-                Ok(()) => self.log(&format!("下载失败（来源 {}）：没有生成文件", index + 1)),
-                Err(error) => self.log(&format!("下载失败（来源 {}）：{error}", index + 1)),
+                Ok(()) if target.is_file() => {
+                    let bytes = fs::metadata(target).map(|meta| meta.len()).unwrap_or(0);
+                    self.log(&format!(
+                        "{position} 下载完成：{bytes} 字节，耗时 {} ms",
+                        started.elapsed().as_millis()
+                    ));
+                    return true;
+                }
+                Ok(()) => self.log(&format!(
+                    "下载失败（{position}，没有生成文件，耗时 {} ms）",
+                    started.elapsed().as_millis()
+                )),
+                Err(error) => self.log(&format!(
+                    "下载失败（{position}，耗时 {} ms）：{error}",
+                    started.elapsed().as_millis()
+                )),
             }
         }
         false
@@ -1195,7 +1308,7 @@ fn normalize_archive_name(name: &str) -> (String, bool) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     use train_core::DiscoveredTrain;
     use train_core::StationBoardResult;
@@ -1389,7 +1502,11 @@ mod tests {
         let zip = prepared.zip.expect("需要下载数据包");
         assert_eq!(tokio::fs::read(&zip).await.unwrap(), b"zip-bytes");
         let logs = logs.lock().unwrap().clone();
-        assert!(logs.iter().any(|line| line.contains("下载失败（来源 1）")));
+        assert!(logs.iter().any(|line| line.contains("下载失败（来源 1/2")));
+        assert!(
+            logs.iter()
+                .any(|line| line.contains("来源 2/2 下载完成：9 字节"))
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1780,6 +1897,30 @@ mod tests {
         assert!(!outcome.success);
         assert_eq!(outcome.failure, Some(UpdateFailure::Validation));
         assert_eq!(outcome.message, "路路通更新需要通过暂存事务提交");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn download_limit_aborts_and_removes_partial_file() {
+        let root = temp_root("download-limit");
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("an.db.zip");
+        let mut reader = Cursor::new(vec![7u8; 32]);
+        let error = write_download_limited(&mut reader, &target, 16).unwrap_err();
+        assert!(error.contains("超过上限"), "{error}");
+        assert!(!target.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn download_limit_accepts_exact_limit() {
+        let root = temp_root("download-exact");
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("an.db.zip");
+        let mut reader = Cursor::new(vec![7u8; 16]);
+        let bytes = write_download_limited(&mut reader, &target, 16).unwrap();
+        assert_eq!(bytes, 16);
+        assert_eq!(fs::metadata(&target).unwrap().len(), 16);
         let _ = fs::remove_dir_all(root);
     }
 }
