@@ -159,6 +159,7 @@ Windows PowerShell 5.1。
 | --- | --- | --- |
 | [data-format.md](docs/data-format.md) | 数据文件格式与校验 | 改数据契约 |
 | [local-deployment.md](docs/local-deployment.md) | 本机部署与时刻表按需更新 | 改部署方式 |
+| [api-audit.md](docs/api-audit.md) | 上游接口巡检、字段基线与定期任务 | 改接口或巡检策略 |
 | [performance-bench.md](docs/performance-bench.md) | 核心搜索离线基准的用法与边界 | 改基准或性能结论 |
 
 ## 常用命令
@@ -182,7 +183,7 @@ bun run serve             # 启动 Rust 本机服务（需在 nix develop 内）
 bun run typecheck         # 核心、数据清单和 Web 的类型检查
 bun test                  # 核心、数据清单与 Web 单测
 bun run data:check        # 校验数据文件、版本和数据清单
-bun run check:online-contract # 显式联网检查 12306 在线接口契约
+bun run api:check         # 显式联网巡检 12306 与路路通接口
 bun run smoke:web         # 浏览器冒烟：加载 → 示例查询
 bun run smoke:mobile      # 390×844 手机视口冒烟
 bun run accept:web        # 隔离数据 + 自起服务的浏览器验收（含城市出发）
@@ -236,6 +237,9 @@ yizhuan data-check --data-dir data/base
 yizhuan online G531 --date 2026-12-05 \
   --from 北京南 --to 上海虹桥
 
+yizhuan api check --json
+yizhuan api check --date 2026-12-12 --train G531 --json
+
 bun run build:cli   # 构建发布版：target/release/yizhuan
 ```
 
@@ -287,6 +291,12 @@ SQLite，缺少原始原因的记录显示为未归因。
 余票可用时列出席别、成人票价与折扣，并标出支持积分兑换的车次（不查询积分余额）。
 正晚点按发站查询当前预计时刻；官方只承诺覆盖临近 3 小时，远日期可能返回“查询
 失败”，此时按不可用降级。
+
+`api check` 联网巡检站名表、余票初始化与查询、票价、正晚点、车站大屏、开行状态、
+停站、车次身份和路路通版本文件。它把真实响应整理成“字段路径 + 类型”与仓库基线
+比较，只报告缺失、改型、新增字段和解析失败，不输出响应正文、Cookie 或账号数据。
+账号接口默认跳过；加 `--include-account` 也只检查二维码创建，不轮询登录。
+完整说明见 [docs/api-audit.md](docs/api-audit.md)。
 
 加 `--seat-change` 会查同一列车的分段购票（车内换座）：CLI 按停站枚举切分点，
 逐段查余票，两段都有票才返回，并给出换座站与分段价格。

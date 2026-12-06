@@ -28,13 +28,15 @@ use crate::upstream_signal::UpstreamSignal;
 use crate::urlencode::{form as form_encode, uri as encode_uri};
 use helpers::*;
 
-const KYFW_ORIGIN: &str = "https://kyfw.12306.cn";
-const LEFT_TICKET_INIT: &str = "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
-const STATION_NAMES: &str = "https://kyfw.12306.cn/otn/resources/js/framework/station_name.js";
-const TRAIN_STATUS: &str = "https://kyfw.12306.cn/otn/zwdch/query";
-const LEFT_TICKET_REFERER: &str = "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
-const ONLINE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-                                 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub(crate) const KYFW_ORIGIN: &str = "https://kyfw.12306.cn";
+pub(crate) const LEFT_TICKET_INIT: &str = "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
+pub(crate) const STATION_NAMES: &str =
+    "https://kyfw.12306.cn/otn/resources/js/framework/station_name.js";
+pub(crate) const TRAIN_STATUS: &str = "https://kyfw.12306.cn/otn/zwdch/query";
+pub(crate) const LEFT_TICKET_REFERER: &str =
+    "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc";
+pub(crate) const ONLINE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+     (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SESSION_TTL_MS: i64 = 10 * 60 * 1000;
 const STATION_CACHE_TTL_MS: i64 = 12 * 60 * 60 * 1000;
 const SEAT_CHANGE_MAX_CANDIDATES: usize = 3;

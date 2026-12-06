@@ -1,3 +1,4 @@
+mod api;
 mod data_bundle;
 mod data_check;
 mod hubs;
@@ -9,6 +10,7 @@ mod search;
 mod snapshots;
 mod update;
 
+pub(crate) use api::run_api;
 pub(crate) use data_bundle::run_data;
 pub(crate) use data_check::run as run_data_check;
 pub(crate) use hubs::run_hubs;

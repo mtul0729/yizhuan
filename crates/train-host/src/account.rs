@@ -14,16 +14,17 @@ use train_core::{ParsedUpcomingTrips, parse_upcoming_orders};
 
 use crate::online::{HttpMethod, HttpRequest, HttpResponse, OnlineTransport};
 
-const KYFW: &str = "https://kyfw.12306.cn";
-const LOGIN_PAGE: &str = "https://kyfw.12306.cn/otn/resources/login.html";
-const CREATE_QR: &str = "https://kyfw.12306.cn/passport/web/create-qr64";
-const CHECK_QR: &str = "https://kyfw.12306.cn/passport/web/checkqr";
-const UAMTK: &str = "https://kyfw.12306.cn/passport/web/auth/uamtk";
-const UAMAUTHCLIENT: &str = "https://kyfw.12306.cn/otn/uamauthclient";
-const CHECK_USER: &str = "https://kyfw.12306.cn/otn/login/checkUser";
-const QUERY_NO_COMPLETE: &str = "https://kyfw.12306.cn/otn/queryOrder/queryMyOrderNoComplete";
-const QUERY_ORDERS: &str = "https://kyfw.12306.cn/otn/queryOrder/queryMyOrder";
-const ORDER_REFERER: &str = "https://kyfw.12306.cn/otn/queryOrder/initNoComplete";
+pub(crate) const KYFW: &str = "https://kyfw.12306.cn";
+pub(crate) const LOGIN_PAGE: &str = "https://kyfw.12306.cn/otn/resources/login.html";
+pub(crate) const CREATE_QR: &str = "https://kyfw.12306.cn/passport/web/create-qr64";
+pub(crate) const CHECK_QR: &str = "https://kyfw.12306.cn/passport/web/checkqr";
+pub(crate) const UAMTK: &str = "https://kyfw.12306.cn/passport/web/auth/uamtk";
+pub(crate) const UAMAUTHCLIENT: &str = "https://kyfw.12306.cn/otn/uamauthclient";
+pub(crate) const CHECK_USER: &str = "https://kyfw.12306.cn/otn/login/checkUser";
+pub(crate) const QUERY_NO_COMPLETE: &str =
+    "https://kyfw.12306.cn/otn/queryOrder/queryMyOrderNoComplete";
+pub(crate) const QUERY_ORDERS: &str = "https://kyfw.12306.cn/otn/queryOrder/queryMyOrder";
+pub(crate) const ORDER_REFERER: &str = "https://kyfw.12306.cn/otn/queryOrder/initNoComplete";
 
 const ACCOUNT_TIMEOUT_MS: u64 = 10_000;
 const QR_TTL_MS: i64 = 30_000;

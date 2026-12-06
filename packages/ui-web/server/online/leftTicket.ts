@@ -50,7 +50,7 @@ export interface LeftTicketDeps {
 export interface TicketSession {
   cookie: string;
   path: string;
-  /** 初始化页声明的原始路径，用于契约检查；正常请求只用 path。 */
+  /** 初始化页声明的原始路径；正常请求只用 path。 */
   declaredPath?: string;
 }
 

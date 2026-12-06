@@ -1,0 +1,65 @@
+name: API Audit
+
+on:
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run API audit
+        id: audit
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo run --quiet -p train-cli -- api check --json | tee api-audit.json
+
+      - name: Write job summary
+        if: always()
+        run: |
+          if [ -s api-audit.json ]; then
+            jq -r '
+              "## API 巡检",
+              "",
+              "总体：" + (if .ok then "通过" else "失败" end),
+              "",
+              "| 状态 | 数量 |",
+              "| --- | --- |",
+              "| ok | \(.summary.ok) |",
+              "| changed | \(.summary.changed) |",
+              "| drift | \(.summary.drift) |",
+              "| error | \(.summary.error) |",
+              "| skipped | \(.summary.skipped) |"
+            ' api-audit.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-audit-${{ github.run_id }}
+          path: api-audit.json
+          if-no-files-found: warn
+
+      - name: Fail on drift or upstream errors
+        if: steps.audit.outcome == 'failure'
+        run: exit 1

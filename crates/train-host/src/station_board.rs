@@ -15,7 +15,8 @@ use train_core::{
 use crate::http_client;
 use crate::upstream_signal::HttpResponse;
 
-const STATION_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
+pub(crate) const STATION_URL: &str =
+    "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainByStation";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
 const MAX_STATIONS: usize = 160;
@@ -278,7 +279,7 @@ fn retry_step(result: &Result<HttpResponse, String>, attempt: usize) -> RetrySte
     }
 }
 
-fn extract_data_array(text: &str) -> Option<Vec<Value>> {
+pub(crate) fn extract_data_array(text: &str) -> Option<Vec<Value>> {
     let marker = text.find("\"data\"")?;
     let colon = text[marker + 6..].find(':')? + marker + 6;
     let start = text[colon + 1..].find('[')? + colon + 1;

@@ -10,7 +10,7 @@ use clap::{
 
 use args::{Cli, Command};
 use commands::{
-    run_data, run_data_check, run_direct, run_hubs, run_info, run_multi, run_online,
+    run_api, run_data, run_data_check, run_direct, run_hubs, run_info, run_multi, run_online,
     run_provenance, run_search, run_snapshots, run_split, run_stations, run_stats, run_stops,
     run_update,
 };
@@ -64,6 +64,7 @@ fn main() -> ExitCode {
         Command::DataCheck(args) => run_data_check(args),
         Command::Data(args) => run_data(args),
         Command::Provenance(args) => run_provenance(args).map(|_| ExitCode::SUCCESS),
+        Command::Api(args) => run_api(args),
     };
     match result {
         Ok(code) => code,

@@ -10,7 +10,7 @@ use crate::http_client;
 use crate::upstream_signal::HttpResponse;
 use crate::urlencode::component as encode_query;
 
-const DETAIL_URL: &str = "https://kyfw.12306.cn/otn/czxx/queryByTrainNo";
+pub(crate) const DETAIL_URL: &str = "https://kyfw.12306.cn/otn/czxx/queryByTrainNo";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
 

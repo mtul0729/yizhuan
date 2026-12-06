@@ -27,6 +27,8 @@ JSON 由 clap 解析结果和 `YIZHUAN_JSON` 决定。
 - `direct`：方案数组，每个元素就是一条方案，不再包 `plans`；字段用 snake_case
   （如 `duration_minutes`、`transfer_count`、`legs`）。
 - `multi`、`split`：对象，方案在 `plans[]`，方案字段用 snake_case。
+- `api check`：巡检报告对象，`checks[]` 逐接口给出状态、问题与耗时；
+  只有基线读写或参数错误才走下面的错误 JSON。
 - `snapshots render`：输出时刻表正文，不是 JSON。
 
 不要用一个通用解析器假设所有命令同构。字段命名若在后续版本统一，会按早期阶段
@@ -40,6 +42,10 @@ JSON 由 clap 解析结果和 `YIZHUAN_JSON` 决定。
 | `1` | 命令运行失败 |
 | `2` | 参数解析失败 |
 | `130` | 用户中断（`update` 写入过程中） |
+
+`api check` 的退出码同样是 `0` 成功、`1` 发现漂移或运行错误、`2` 参数错误；
+但发现漂移时 stdout 仍是完整巡检报告，不是错误 JSON。调用方应先读退出码，
+再读报告里的 `ok` 与 `summary`。
 
 ## 错误 JSON
 

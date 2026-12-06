@@ -17,7 +17,8 @@ use crate::blocking::{BlockingBridge, run as blocking_run};
 use crate::http_client;
 use crate::search_run::{AsyncPendingVerifier, AsyncVerifierPort, VerificationProgress};
 
-const DIAGRAM_URL: &str = "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainDiagram";
+pub(crate) const DIAGRAM_URL: &str =
+    "https://mobile.12306.cn/wxxcx/wechat/bigScreen/queryTrainDiagram";
 const REQUEST_TIMEOUT_MS: u64 = 3_000;
 const SERVICE_STATUS_TTL_MS: i64 = 10 * 60 * 1000;
 const SERVICE_STATUS_UNKNOWN_TTL_MS: i64 = 2 * 60 * 1000;

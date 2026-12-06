@@ -75,6 +75,15 @@ fn version_and_help_use_the_package_version() {
     let text = String::from_utf8_lossy(&help.stdout);
     assert!(text.contains("--apply"));
     assert!(text.contains("--dry-run"));
+
+    let api_help = Command::new(binary())
+        .args(["api", "check", "--help"])
+        .output()
+        .unwrap();
+    assert!(api_help.status.success());
+    let text = String::from_utf8_lossy(&api_help.stdout);
+    assert!(text.contains("--update-baseline"));
+    assert!(text.contains("--include-account"));
 }
 
 #[test]
@@ -116,6 +125,20 @@ fn argument_conflicts_report_invalid_args() {
     let message = payload["message"].as_str().unwrap();
     assert!(message.contains("只能指定一个"), "{message}");
     assert!(payload["usage"].as_str().unwrap().starts_with("Usage:"));
+}
+
+#[test]
+fn api_baseline_update_requires_an_explicit_path() {
+    let output = Command::new(binary())
+        .env("YIZHUAN_JSON", "1")
+        .args(["api", "check", "--update-baseline"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["code"], "invalid_args");
+    let usage = payload["usage"].as_str().unwrap();
+    assert!(usage.contains("--baseline"), "{usage}");
 }
 
 #[test]

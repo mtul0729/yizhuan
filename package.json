@@ -26,7 +26,7 @@
     "test:watch": "bun test --watch packages/core/test packages/data-manifest/test packages/ui-web/test",
     "check": "bash scripts/check.sh full",
     "check:staged": "bash scripts/check.sh staged",
-    "check:online-contract": "bun packages/ui-web/scripts/check-online-contract.ts"
+    "api:check": "cargo run --quiet -p train-cli -- api check"
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",

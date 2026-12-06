@@ -22,7 +22,7 @@ pub struct HttpRequest {
 }
 
 impl HttpRequest {
-    pub(super) fn get(url: impl Into<String>, timeout: Duration) -> Self {
+    pub(crate) fn get(url: impl Into<String>, timeout: Duration) -> Self {
         Self {
             method: HttpMethod::Get,
             url: url.into(),
@@ -33,7 +33,7 @@ impl HttpRequest {
         }
     }
 
-    pub(super) fn post(url: impl Into<String>, body: String, timeout: Duration) -> Self {
+    pub(crate) fn post(url: impl Into<String>, body: String, timeout: Duration) -> Self {
         Self {
             method: HttpMethod::Post,
             url: url.into(),
@@ -44,7 +44,7 @@ impl HttpRequest {
         }
     }
 
-    pub(super) fn header(mut self, name: &str, value: &str) -> Self {
+    pub(crate) fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_string(), value.to_string()));
         self
     }

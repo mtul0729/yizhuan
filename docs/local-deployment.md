@@ -238,12 +238,13 @@ journalctl --user -u yizhuan-web.service -n 100 --no-pager
 ```bash
 curl -sS 'http://127.0.0.1:8766/api/online/train?train=G531&date=2026-12-05&from=%E5%8C%97%E4%BA%AC%E5%8D%97&to=%E4%B8%8A%E6%B5%B7%E8%99%B9%E6%A1%A5'
 
-bun run check:online-contract
+bun run api:check
 ```
 
-日常更新不跑在线契约检查：它依赖当天有车次和预售期，失败不阻塞时刻表更新。
+日常更新不跑接口巡检：它依赖当天有车次和预售期，失败不阻塞时刻表更新。
 需要巡检时手动运行，或用单独的 cron / systemd timer 调
-`bun run check:online-contract --json`。
+`bun run api:check -- --json`。字段基线、状态含义和定期任务见
+[api-audit.md](api-audit.md)。
 
 ## 访问与验证
 

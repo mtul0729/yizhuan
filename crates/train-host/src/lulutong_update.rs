@@ -30,7 +30,7 @@ use crate::temp_supplement_runner::{
     TempSupplementPort, supplement_temporary_trains, supplement_temporary_trains_async,
 };
 
-const VERSION_URL: &str = "http://down.lltskb.com/android.ver";
+pub(crate) const VERSION_URL: &str = "http://down.lltskb.com/android.ver";
 const DATA_URLS: [&str; 2] = [
     "http://223.107.87.50:8011/an.db",
     "http://down.lltskb.com/an.db",

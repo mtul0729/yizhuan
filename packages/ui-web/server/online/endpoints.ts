@@ -1,6 +1,6 @@
 /**
  * 12306 在线增强接口清单：所有主机、路径和稳定字段集中在这里。
- * 接口改版时先改本文件与 test/fixtures/12306 下的样本，再跑契约检查。
+ * 接口改版时同步本文件、test/fixtures/12306 与 Rust 接口字段基线。
  */
 
 export const KYFW_ORIGIN = 'https://kyfw.12306.cn';

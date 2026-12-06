@@ -11,7 +11,7 @@ use crate::http_client;
 use crate::upstream_signal::HttpResponse;
 use crate::urlencode::component as encode_query;
 
-const SEARCH_URL: &str = "https://search.12306.cn/search/v1/train/search";
+pub(crate) const SEARCH_URL: &str = "https://search.12306.cn/search/v1/train/search";
 const REQUEST_TIMEOUT_MS: u64 = 12_000;
 const REQUEST_ATTEMPTS: usize = 3;
 const PREFIX_LENGTHS: [usize; 3] = [2, 3, 4];

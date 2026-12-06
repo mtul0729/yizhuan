@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "endpoints": {
+    "account_login_qr": {
+      "paths": {
+        "$": "object",
+        "$.image": "string",
+        "$.result_code": "string",
+        "$.result_message": "string",
+        "$.uuid": "string"
+      }
+    },
+    "left_ticket_query": {
+      "paths": {
+        "$": "object",
+        "$.data": "object",
+        "$.data.flag": "string",
+        "$.data.level": "string",
+        "$.data.map": "object",
+        "$.data.map.*": "string",
+        "$.data.result": "array",
+        "$.data.result[]": "string",
+        "$.data.sametlc": "string",
+        "$.httpstatus": "number",
+        "$.messages": "string",
+        "$.status": "boolean"
+      }
+    },
+    "punctuality": {
+      "paths": {
+        "$": "object",
+        "$.data": "object",
+        "$.data.flag": "boolean",
+        "$.data.message": "string",
+        "$.data.result": "string",
+        "$.httpstatus": "number",
+        "$.messages": "array",
+        "$.status": "boolean",
+        "$.validateMessages": "object",
+        "$.validateMessagesShowId": "string"
+      }
+    },
+    "station_board": {
+      "paths": {
+        "$": "object",
+        "$.data": "array",
+        "$.data[]": "object",
+        "$.data[].arrive_day_diff": "string",
+        "$.data[].arrive_time": "string",
+        "$.data[].base_datetime": "string",
+        "$.data[].bureau_code": "string",
+        "$.data[].center_notice_code": "string",
+        "$.data[].city_code": "string",
+        "$.data[].corporation_code": "string",
+        "$.data[].country_code": "string",
+        "$.data[].country_flag": "string",
+        "$.data[].country_name": "string",
+        "$.data[].display_station_no": "string",
+        "$.data[].distance": "string",
+        "$.data[].end_arrive_time": "string",
+        "$.data[].end_station_name": "string",
+        "$.data[].end_station_telecode": "string",
+        "$.data[].isChina": "string",
+        "$.data[].jiaolu_corporation_code": "string",
+        "$.data[].jiaolu_dept_train": "string",
+        "$.data[].jiaolu_train": "string",
+        "$.data[].jiaolu_train_style": "string",
+        "$.data[].local_arrive_time": "string",
+        "$.data[].local_start_time": "string",
+        "$.data[].platform_no": "string",
+        "$.data[].price_info": "string",
+        "$.data[].province_code": "string",
+        "$.data[].running_fig": "string",
+        "$.data[].running_notice_code": "string",
+        "$.data[].running_time": "string",
+        "$.data[].same_city_code": "string",
+        "$.data[].seat_types": "string",
+        "$.data[].service_type": "string",
+        "$.data[].speed": "string",
+        "$.data[].start_date": "number",
+        "$.data[].start_day_diff": "string",
+        "$.data[].start_start_time": "string",
+        "$.data[].start_station_name": "string",
+        "$.data[].start_station_telecode": "string",
+        "$.data[].start_time": "string",
+        "$.data[].start_train_date": "string",
+        "$.data[].station_corporation_code": "string",
+        "$.data[].station_name": "string",
+        "$.data[].station_no": "string",
+        "$.data[].station_telecode": "string",
+        "$.data[].station_train_code": "string",
+        "$.data[].station_train_date": "string",
+        "$.data[].stop_date": "number",
+        "$.data[].stopover_time": "string",
+        "$.data[].time_interval": "string",
+        "$.data[].train_class_code": "string",
+        "$.data[].train_class_name": "string",
+        "$.data[].train_flag": "string",
+        "$.data[].train_limit": "string",
+        "$.data[].train_no": "string",
+        "$.data[].train_style": "string",
+        "$.data[].train_type_code": "string",
+        "$.data[].train_type_name": "string",
+        "$.data[].update_arrive_time": "string",
+        "$.data[].update_start_time": "string",
+        "$.errorCode": "string",
+        "$.errorMsg": "string",
+        "$.noLogin": "string",
+        "$.now": "string",
+        "$.status": "boolean"
+      }
+    },
+    "ticket_price": {
+      "paths": {
+        "$": "object",
+        "$.data": "object",
+        "$.data.*": "string",
+        "$.data.OT": "array",
+        "$.data.train_no": "string",
+        "$.httpstatus": "number",
+        "$.messages": "string",
+        "$.status": "boolean"
+      }
+    },
+    "train_diagram": {
+      "paths": {
+        "$": "object",
+        "$.data": "object",
+        "$.data.bureau_code": "string",
+        "$.data.bureau_code_name": "string",
+        "$.data.running_list": "array",
+        "$.data.running_list[]": "object",
+        "$.data.running_list[].date": "string",
+        "$.data.running_list[].flag": "string",
+        "$.data.startDate": "string",
+        "$.data.subbureau_code": "string",
+        "$.data.subbureau_code_name": "string",
+        "$.errorCode": "string",
+        "$.errorMsg": "string",
+        "$.noLogin": "string",
+        "$.now": "string",
+        "$.status": "boolean"
+      }
+    },
+    "train_identity": {
+      "paths": {
+        "$": "object",
+        "$.data": "array",
+        "$.data[]": "object",
+        "$.data[].date": "string",
+        "$.data[].from_station": "string",
+        "$.data[].station_train_code": "string",
+        "$.data[].to_station": "string",
+        "$.data[].total_num": "string",
+        "$.data[].train_no": "string",
+        "$.errorMsg": "string",
+        "$.status": "boolean"
+      }
+    },
+    "train_stops": {
+      "paths": {
+        "$": "object",
+        "$.data": "object",
+        "$.data.data": "array",
+        "$.data.data[]": "object",
+        "$.data.data[].arrive_time": "string",
+        "$.data.data[].country_code": "string",
+        "$.data.data[].country_name": "string",
+        "$.data.data[].end_station_name": "string",
+        "$.data.data[].isChina": "string",
+        "$.data.data[].isEnabled": "boolean",
+        "$.data.data[].service_type": "string",
+        "$.data.data[].start_station_name": "string",
+        "$.data.data[].start_time": "string",
+        "$.data.data[].station_name": "string",
+        "$.data.data[].station_no": "number|string",
+        "$.data.data[].station_train_code": "string",
+        "$.data.data[].stopover_time": "string",
+        "$.data.data[].train_class_name": "string",
+        "$.httpstatus": "number",
+        "$.messages": "array",
+        "$.status": "boolean",
+        "$.validateMessages": "object",
+        "$.validateMessagesShowId": "string"
+      }
+    }
+  }
+}

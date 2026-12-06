@@ -6,11 +6,14 @@ use train_core::is_iso_date;
 use train_core::search::PRODUCT_ALLOWED_TYPES;
 use train_host::snapshots::ConflictSelector;
 
+#[path = "args_api.rs"]
+mod api_args;
 #[path = "args_query.rs"]
 mod query;
 #[path = "args_search.rs"]
 mod search_args;
 
+pub(crate) use api_args::{ApiArgs, ApiCommand};
 pub(crate) use query::{InfoArgs, StationsArgs, StopsArgs};
 pub(crate) use search_args::{ProfileArg, SearchArgs, SeparatedList};
 
@@ -55,6 +58,8 @@ pub(crate) enum Command {
     Data(DataArgs),
     /// 盘点派生数据来源与优先级
     Provenance(ProvenanceArgs),
+    /// 联网巡检上游 API 契约
+    Api(ApiArgs),
 }
 
 impl Command {
@@ -75,6 +80,7 @@ impl Command {
             Self::DataCheck(args) => args.json,
             Self::Data(args) => args.command.json(),
             Self::Provenance(args) => args.json,
+            Self::Api(args) => args.command.json(),
         }
     }
 }
