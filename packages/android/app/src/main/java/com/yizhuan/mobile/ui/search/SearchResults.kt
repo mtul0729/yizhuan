@@ -1,0 +1,487 @@
+package com.yizhuan.mobile.ui.search
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.yizhuan.mobile.data.HubRecommendationDto
+import com.yizhuan.mobile.data.SearchOutcomeDto
+import com.yizhuan.mobile.data.StationOption
+import com.yizhuan.mobile.data.filterJourneys
+import com.yizhuan.mobile.data.stationFilters
+
+@Composable
+fun SearchResults(
+    outcome: SearchOutcomeDto,
+    queryFrom: String,
+    queryTo: String,
+    canRelaxTransfer: Boolean,
+    onEditDate: () -> Unit,
+    onEditStations: () -> Unit,
+    onRelaxTransfer: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val filters = remember(outcome.views) { stationFilters(outcome.views) }
+    val filterKey = outcome.views.firstOrNull()?.signature.orEmpty()
+    var fromFilter by rememberSaveable(outcome.travelDate, filterKey) {
+        mutableStateOf<String?>(null)
+    }
+    var toFilter by rememberSaveable(outcome.travelDate, filterKey) {
+        mutableStateOf<String?>(null)
+    }
+    var showFromDialog by remember { mutableStateOf(false) }
+    var showToDialog by remember { mutableStateOf(false) }
+    val filtered = remember(outcome.views, fromFilter, toFilter) {
+        filterJourneys(outcome.views, fromFilter, toFilter)
+    }
+
+    LaunchedEffect(filters, fromFilter, toFilter) {
+        if (fromFilter != null && filters.origins.none { it.name == fromFilter }) {
+            fromFilter = null
+        }
+        if (toFilter != null && filters.destinations.none { it.name == toFilter }) {
+            toFilter = null
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ResultHeader(
+            outcome = outcome,
+            queryFrom = queryFrom,
+            queryTo = queryTo,
+        )
+        if (outcome.views.isEmpty()) {
+            EmptyResults(
+                outcome = outcome,
+                canRelaxTransfer = canRelaxTransfer,
+                onEditDate = onEditDate,
+                onEditStations = onEditStations,
+                onRelaxTransfer = onRelaxTransfer,
+            )
+        } else {
+            if (filters.origins.size > 1 || filters.destinations.size > 1) {
+                FilterBar(
+                    total = outcome.views.size,
+                    origins = filters.origins,
+                    destinations = filters.destinations,
+                    fromFilter = fromFilter,
+                    toFilter = toFilter,
+                    onFromSelected = { fromFilter = it },
+                    onToSelected = { toFilter = it },
+                    onShowFromDialog = { showFromDialog = true },
+                    onShowToDialog = { showToDialog = true },
+                )
+            }
+            if (filtered.isEmpty()) {
+                FilterEmptyState(
+                    onClear = {
+                        fromFilter = null
+                        toFilter = null
+                    },
+                )
+            } else {
+                filtered.forEach { journey ->
+                    JourneyCard(journey)
+                }
+            }
+        }
+    }
+
+    if (showFromDialog) {
+        StationFilterDialog(
+            title = "选择出发站",
+            options = filters.origins,
+            total = outcome.views.size,
+            selected = fromFilter,
+            onSelect = {
+                fromFilter = it
+                showFromDialog = false
+            },
+            onDismiss = { showFromDialog = false },
+        )
+    }
+    if (showToDialog) {
+        StationFilterDialog(
+            title = "选择到达站",
+            options = filters.destinations,
+            total = outcome.views.size,
+            selected = toFilter,
+            onSelect = {
+                toFilter = it
+                showToDialog = false
+            },
+            onDismiss = { showToDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun ResultHeader(
+    outcome: SearchOutcomeDto,
+    queryFrom: String,
+    queryTo: String,
+) {
+    val count = if (outcome.journeyCount > 0) outcome.journeyCount else outcome.views.size
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = if (count > 0) "$count 个方案" else "查询完成",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            if (outcome.stats.isNotBlank()) {
+                Text(
+                    text = outcome.stats,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        val modeLine = listOf(outcome.modeTitle, outcome.travelDate)
+            .filter(String::isNotBlank)
+            .joinToString(" · ")
+        if (modeLine.isNotBlank()) {
+            Text(
+                text = modeLine,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (queryFrom.isNotBlank() || queryTo.isNotBlank()) {
+            Text(
+                text = "查询：$queryFrom → $queryTo",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (outcome.dataAsOf.isNotBlank()) {
+            Text(
+                text = "数据截至 ${outcome.dataAsOf}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (outcome.truncated) {
+            NoticeBanner(
+                text = "仅显示前 $count 个方案，筛选只作用于这些方案。",
+                warning = true,
+            )
+        }
+        if (outcome.staleNotice.isNotBlank()) {
+            NoticeBanner(text = outcome.staleNotice, warning = true)
+        }
+        if (outcome.networkNotice.isNotBlank()) {
+            NoticeBanner(text = outcome.networkNotice, warning = false)
+        }
+    }
+}
+
+@Composable
+private fun FilterBar(
+    total: Int,
+    origins: List<StationOption>,
+    destinations: List<StationOption>,
+    fromFilter: String?,
+    toFilter: String?,
+    onFromSelected: (String?) -> Unit,
+    onToSelected: (String?) -> Unit,
+    onShowFromDialog: () -> Unit,
+    onShowToDialog: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "按实际车站筛选",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        StationFilterRow(
+            label = "出发站",
+            total = total,
+            options = origins,
+            selected = fromFilter,
+            onSelected = onFromSelected,
+            onShowMore = onShowFromDialog,
+        )
+        StationFilterRow(
+            label = "到达站",
+            total = total,
+            options = destinations,
+            selected = toFilter,
+            onSelected = onToSelected,
+            onShowMore = onShowToDialog,
+        )
+    }
+}
+
+@Composable
+private fun StationFilterRow(
+    label: String,
+    total: Int,
+    options: List<StationOption>,
+    selected: String?,
+    onSelected: (String?) -> Unit,
+    onShowMore: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selected == null,
+                onClick = { onSelected(null) },
+                label = { Text("全部 ($total)") },
+            )
+            inlineOptions(options, selected).forEach { option ->
+                FilterChip(
+                    selected = selected == option.name,
+                    onClick = { onSelected(option.name) },
+                    label = { Text("${option.name} (${option.count})") },
+                )
+            }
+            if (options.size > INLINE_FILTER_LIMIT) {
+                FilterChip(
+                    selected = false,
+                    onClick = onShowMore,
+                    label = { Text("筛选") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StationFilterDialog(
+    title: String,
+    options: List<StationOption>,
+    total: Int,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = { onSelect(null) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (selected == null) "✓ 全部 ($total)" else "全部 ($total)")
+                }
+                options.forEach { option ->
+                    TextButton(
+                        onClick = { onSelect(option.name) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (selected == option.name) {
+                                "✓ ${option.name} (${option.count})"
+                            } else {
+                                "${option.name} (${option.count})"
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        },
+    )
+}
+
+@Composable
+private fun FilterEmptyState(onClear: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "当前筛选下无方案",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = "本次查询仍有其它方案，清除筛选后可以继续查看。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            TextButton(onClick = onClear) {
+                Text("清除筛选")
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyResults(
+    outcome: SearchOutcomeDto,
+    canRelaxTransfer: Boolean,
+    onEditDate: () -> Unit,
+    onEditStations: () -> Unit,
+    onRelaxTransfer: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "本次查询无方案",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (outcome.text.isNotBlank()) {
+            Text(
+                text = outcome.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (outcome.hubs.isNotEmpty()) {
+            Text(
+                text = "可以中转的城市",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            outcome.hubs.forEach { hub ->
+                HubCard(hub)
+            }
+        }
+        Text(
+            text = "可以尝试：",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = onEditDate) {
+                Text("改日期")
+            }
+            OutlinedButton(onClick = onEditStations) {
+                Text("换站")
+            }
+            if (canRelaxTransfer) {
+                OutlinedButton(onClick = onRelaxTransfer) {
+                    Text("放宽换乘")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubCard(hub: HubRecommendationDto) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = hub.station,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "合计 ${hub.totalMinutes} 分钟",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "前一程 ${hub.prevMinutes} 分钟 · ${hub.prevTrains} 班；" +
+                    "后一程 ${hub.nextMinutes} 分钟 · ${hub.nextTrains} 班",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoticeBanner(
+    text: String,
+    warning: Boolean,
+) {
+    Surface(
+        color = if (warning) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (warning) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+private fun inlineOptions(
+    options: List<StationOption>,
+    selected: String?,
+): List<StationOption> {
+    val inline = options.take(INLINE_FILTER_LIMIT)
+    if (selected == null || inline.any { it.name == selected }) return inline
+    val selectedOption = options.firstOrNull { it.name == selected } ?: return inline
+    return inline.dropLast(1) + selectedOption
+}
+
+private const val INLINE_FILTER_LIMIT = 4

@@ -459,7 +459,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     SearchInput(
                         from = from,
                         to = to,
-                        optionsJson = """{"resultLimit":20,"minTransferMinutes":15}""",
+                        optionsJson = """{"resultLimit":20,"minTransferMinutes":${state.minTransferMinutes}}""",
                         travelDate = state.date.trim(),
                         mode = SearchMode.NORMAL,
                         slack = 0,
@@ -485,6 +485,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 searchOutcome = outcome,
                                 searchRawJson = parsed.rawJson,
                                 searchDiagnostic = null,
+                                lastQueryFrom = from,
+                                lastQueryTo = to,
                                 busy = false,
                                 busyMessage = "",
                             )
@@ -522,6 +524,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun relaxTransfer() {
+        if (mutableUiState.value.busy) return
+        mutableUiState.update {
+            it.copy(minTransferMinutes = (it.minTransferMinutes - 5).coerceAtLeast(5))
+        }
+        runSearch()
     }
 
     private fun loadStatuses() {

@@ -5,6 +5,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 data class SearchOutcomeDto(
+    val journeyCount: Int,
     val views: List<JourneyViewDto>,
     val stats: String,
     val text: String,
@@ -23,6 +24,10 @@ data class SearchOutcomeDto(
             val hubs = body.optJSONArray("hubs").objects().map(::parseHub)
             SearchParseResult.Success(
                 outcome = SearchOutcomeDto(
+                    journeyCount = maxOf(
+                        body.optJSONArray("journeys")?.length() ?: 0,
+                        views.size,
+                    ),
                     views = views,
                     stats = body.optString("stats"),
                     text = body.optString("text"),

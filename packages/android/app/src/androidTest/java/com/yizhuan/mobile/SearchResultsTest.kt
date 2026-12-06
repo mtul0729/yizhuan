@@ -1,0 +1,203 @@
+package com.yizhuan.mobile
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.yizhuan.mobile.data.SearchOutcomeDto
+import com.yizhuan.mobile.data.SearchParseResult
+import com.yizhuan.mobile.ui.search.JourneyCard
+import com.yizhuan.mobile.ui.search.SearchResults
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SearchResultsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun cardShowsActualStationsAndTightTransfer() {
+        val view = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "杭州东"), arrive("杭州东")), tight = true),
+        ).views.single()
+
+        composeRule.setContent {
+            MaterialTheme {
+                JourneyCard(view)
+            }
+        }
+
+        composeRule.onAllNodesWithText("北京南 → 杭州东").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("G1").assertIsDisplayed()
+        composeRule.onNodeWithText("紧接续").assertIsDisplayed()
+        composeRule.onNodeWithText("换乘间隔只有 10 分钟", substring = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun filtersByActualStationWithoutReorderingAndKeepsEmptyStateDistinct() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "天津南", "杭州东"), arrive("杭州东"))),
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                SearchResults(
+                    outcome = outcome,
+                    queryFrom = "北京",
+                    queryTo = "杭州",
+                    canRelaxTransfer = true,
+                    onEditDate = {},
+                    onEditStations = {},
+                    onRelaxTransfer = {},
+                )
+            }
+        }
+
+        assertEquals(
+            2,
+            composeRule.onAllNodesWithText("北京南 → 上海虹桥").fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            2,
+            composeRule.onAllNodesWithText("天津南 → 杭州东").fetchSemanticsNodes().size,
+        )
+        composeRule.onNodeWithText("北京南 (1)").performClick()
+        composeRule.onNodeWithText("杭州东 (1)").performClick()
+
+        composeRule.onNodeWithText("当前筛选下无方案").assertIsDisplayed()
+        composeRule.onNodeWithText("本次查询无方案").assertDoesNotExist()
+
+        composeRule.onNodeWithText("清除筛选").performClick()
+        assertEquals(
+            2,
+            composeRule.onAllNodesWithText("北京南 → 上海虹桥").fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            2,
+            composeRule.onAllNodesWithText("天津南 → 杭州东").fetchSemanticsNodes().size,
+        )
+    }
+
+    @Test
+    fun emptyResultShowsHubSuggestions() {
+        val outcome = parseOutcome()
+
+        composeRule.setContent {
+            MaterialTheme {
+                SearchResults(
+                    outcome = outcome,
+                    queryFrom = "北京",
+                    queryTo = "杭州",
+                    canRelaxTransfer = true,
+                    onEditDate = {},
+                    onEditStations = {},
+                    onRelaxTransfer = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("本次查询无方案").assertIsDisplayed()
+        composeRule.onNodeWithText("可以中转的城市").assertIsDisplayed()
+        composeRule.onNodeWithText("武汉").assertIsDisplayed()
+        composeRule.onNodeWithText("改日期").assertIsDisplayed()
+    }
+
+    private fun parseOutcome(vararg views: String): SearchOutcomeDto {
+        val result = SearchOutcomeDto.parse(outcome(*views))
+        check(result is SearchParseResult.Success)
+        return result.outcome
+    }
+
+    private fun outcome(vararg views: String): String = """
+        {
+          "journeys": [],
+          "views": [${views.joinToString(",")}],
+          "stats": "2 个方案",
+          "text": "没有找到可行方案。",
+          "networkNotice": "",
+          "modeTitle": "高铁优先",
+          "truncated": false,
+          "hubs": [
+            {
+              "stationId": 7,
+              "station": "武汉",
+              "prevMinutes": 120,
+              "prevTrains": 3,
+              "nextMinutes": 150,
+              "nextTrains": 4,
+              "totalMinutes": 270
+            }
+          ],
+          "dataAsOf": "2026-12-06",
+          "travelDate": "2026-12-06",
+          "staleNotice": ""
+        }
+    """.trimIndent()
+
+    private fun view(
+        lines: List<String>,
+        tight: Boolean = false,
+    ): String {
+        val tightJson = if (tight) {
+            """{"gapMinutes":10,"minTransferMinutes":15,"savedMinutes":5}"""
+        } else {
+            "null"
+        }
+        return """
+            {
+              "index": 0,
+              "signature": "T1@2026-12-06:1>2;",
+              "header": {
+                "text": "2小时 · 换乘0次 · 高铁1段",
+                "durationMinutes": 120,
+                "durationText": "2小时",
+                "spanDays": 0,
+                "transferCount": 0,
+                "highSpeedLegs": 1,
+                "cityLegCount": 0,
+                "rideMinutes": 120,
+                "rideText": "2小时"
+              },
+              "lines": [${lines.joinToString(",")}],
+              "firstDep": 480,
+              "arrival": 600,
+              "departText": "08:00",
+              "arriveText": "10:00",
+              "durationMinutes": 120,
+              "transferCount": 0,
+              "highSpeedLegs": 1,
+              "tight": $tightJson
+            }
+        """.trimIndent()
+    }
+
+    private fun leg(trainCode: String, from: String, to: String): String = """
+        {
+          "kind": "leg",
+          "trainCode": "$trainCode",
+          "serviceDate": "2026-12-06",
+          "fromStation": "$from",
+          "toStation": "$to",
+          "departMinutes": 480,
+          "arriveMinutes": 600,
+          "departText": "08:00",
+          "arriveText": "10:00",
+          "durationMinutes": 120,
+          "durationText": "2小时",
+          "fromPlatform": "",
+          "toPlatform": ""
+        }
+    """.trimIndent()
+
+    private fun arrive(station: String): String =
+        """{"kind":"arrive","station":"$station","arriveMinutes":600,"arriveText":"10:00"}"""
+}

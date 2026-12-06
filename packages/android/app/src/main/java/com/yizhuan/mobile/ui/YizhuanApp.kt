@@ -99,6 +99,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     onToChanged = viewModel::onToChanged,
                     onDateChanged = viewModel::onDateChanged,
                     onSearch = viewModel::runSearch,
+                    onRelaxTransfer = viewModel::relaxTransfer,
                 )
                 AppScreen.Settings -> SettingsScreen(
                     state = state,

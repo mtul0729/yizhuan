@@ -24,6 +24,7 @@ class SearchDtoTest {
 
         assertTrue(result is SearchParseResult.Success)
         val parsed = (result as SearchParseResult.Success).outcome
+        assertEquals(1, parsed.journeyCount)
         assertEquals(1, parsed.views.size)
         assertEquals("高铁优先", parsed.modeTitle)
         assertEquals("2026-12-06", parsed.dataAsOf)
@@ -50,6 +51,55 @@ class SearchDtoTest {
         )
 
         assertEquals(ActualRoute("天津", "济南"), actualRoute(journey))
+    }
+
+    @Test
+    fun `filters by actual stations without reordering`() {
+        val views = parseViews(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "北京南", "杭州东"), arrive("杭州东"))),
+            view(lines = listOf(leg("G3", "天津南", "杭州东"), arrive("杭州东"))),
+        )
+
+        val filters = stationFilters(views)
+        assertEquals(
+            listOf(StationOption("北京南", 2), StationOption("天津南", 1)),
+            filters.origins,
+        )
+        assertEquals(
+            listOf(StationOption("上海虹桥", 1), StationOption("杭州东", 2)),
+            filters.destinations,
+        )
+        assertEquals(
+            listOf("G2"),
+            filterJourneys(views, "北京南", "杭州东")
+                .map { (it.lines[0] as JourneyLineDto.Leg).leg.trainCode },
+        )
+        assertEquals(
+            listOf("G2", "G3"),
+            filterJourneys(views, null, "杭州东")
+                .map { (it.lines[0] as JourneyLineDto.Leg).leg.trainCode },
+        )
+    }
+
+    @Test
+    fun `copy text uses actual stations and line details`() {
+        val journey = parseSingle(
+            view(
+                lines = listOf(
+                    leg("G1", "北京南", "上海虹桥"),
+                    wait(20),
+                    arrive("上海虹桥"),
+                ),
+                tight = """{"gapMinutes":10,"minTransferMinutes":15,"savedMinutes":5}""",
+            ),
+        )
+
+        val text = journeyCopyText(journey)
+        assertTrue(text.startsWith("北京南 → 上海虹桥\n"))
+        assertTrue(text.contains("G1 北京南 08:00 → 上海虹桥 10:00（2小时）"))
+        assertTrue(text.contains("等待 20 分钟"))
+        assertTrue(text.contains("紧接续：换乘间隔 10 分钟，最短换乘 15 分钟"))
     }
 
     @Test
@@ -98,6 +148,12 @@ class SearchDtoTest {
         val result = SearchOutcomeDto.parse(outcome(viewJson))
         assertTrue(result is SearchParseResult.Success)
         return (result as SearchParseResult.Success).outcome.views.single()
+    }
+
+    private fun parseViews(vararg views: String): List<JourneyViewDto> {
+        val result = SearchOutcomeDto.parse(outcome(*views))
+        assertTrue(result is SearchParseResult.Success)
+        return (result as SearchParseResult.Success).outcome.views
     }
 
     private fun outcome(vararg views: String): String = """

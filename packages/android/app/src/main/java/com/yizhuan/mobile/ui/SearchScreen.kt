@@ -15,13 +15,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.selection.SelectionContainer
 import com.yizhuan.mobile.state.AppUiState
+import com.yizhuan.mobile.ui.search.SearchResults
 
 @Composable
 fun SearchScreen(
@@ -30,7 +34,12 @@ fun SearchScreen(
     onToChanged: (String) -> Unit,
     onDateChanged: (String) -> Unit,
     onSearch: () -> Unit,
+    onRelaxTransfer: () -> Unit,
 ) {
+    val fromFocus = remember { FocusRequester() }
+    val dateFocus = remember { FocusRequester() }
+    val outcome = state.searchOutcome
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -53,7 +62,9 @@ fun SearchScreen(
             enabled = !state.busy,
             placeholder = { Text("例如：北京南") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(fromFocus),
         )
         FieldLabel("目的站")
         OutlinedTextField(
@@ -77,7 +88,9 @@ fun SearchScreen(
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { onSearch() }),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(dateFocus),
         )
         Button(
             onClick = onSearch,
@@ -90,22 +103,34 @@ fun SearchScreen(
         BusyMessage(state.busyMessage, Modifier.fillMaxWidth())
         StatusMessage(state.searchMessage, Modifier.fillMaxWidth())
 
-        if (state.resultText.isBlank()) {
-            Text(
+        when {
+            outcome != null -> SearchResults(
+                outcome = outcome,
+                queryFrom = state.lastQueryFrom.ifBlank { state.from },
+                queryTo = state.lastQueryTo.ifBlank { state.to },
+                canRelaxTransfer = state.minTransferMinutes > 5,
+                onEditDate = { dateFocus.requestFocus() },
+                onEditStations = { fromFocus.requestFocus() },
+                onRelaxTransfer = onRelaxTransfer,
+            )
+
+            state.resultText.isNotBlank() -> {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SelectionContainer {
+                        Text(
+                            text = state.resultText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(18.dp),
+                        )
+                    }
+                }
+            }
+
+            else -> Text(
                 text = "查询结果会显示在这里。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                SelectionContainer {
-                    Text(
-                        text = state.resultText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(18.dp),
-                    )
-                }
-            }
         }
     }
 }
