@@ -212,7 +212,7 @@ fn data_source_status_reads_saved_source_and_clears() {
     fs::create_dir_all(&data_dir).unwrap();
     fs::write(
         Path::new(&root).join(train_host::data_source::DATA_SOURCE_FILE),
-        r#"{"schema":1,"url":"https://example.com/source.json","kind":"yizhuan-package"}"#,
+        r#"{"schema":2,"url":"https://example.com/source.json"}"#,
     )
     .unwrap();
     let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
@@ -220,8 +220,6 @@ fn data_source_status_reads_saved_source_and_clears() {
     let status = parse(&ffi.data_source_status().unwrap());
     assert_eq!(status["configured"], true);
     assert_eq!(status["url"], "https://example.com/…");
-    assert_eq!(status["kind"], "yizhuan-package");
-
     ffi.clear_data_source().unwrap();
     assert_eq!(
         parse(&ffi.data_source_status().unwrap())["configured"],
