@@ -3,12 +3,13 @@
 //! 生成、写入与校验都在宿主层完成；`train-core` 不接触文件系统。
 
 use std::collections::HashMap;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::data::TIMETABLE_FILE;
 
@@ -63,26 +64,56 @@ pub struct TimetableHeader {
 }
 
 /// 从时刻表头部读取数据版本与开行日期。
+///
+/// 时刻表可能有数兆字节，这里只流式读取前 20 行，避免为了表头加载整个文件。
 pub async fn read_timetable_header(data_dir: &Path) -> Result<TimetableHeader> {
     let path = data_dir.join(TIMETABLE_FILE);
-    let text = tokio::fs::read_to_string(&path)
+    let file = tokio::fs::File::open(&path)
         .await
         .with_context(|| format!("读取时刻表失败：{}", path.display()))?;
-    Ok(parse_timetable_header(&text))
+    let mut lines = tokio::io::BufReader::new(file).lines();
+    let mut header = TimetableHeader::default();
+    for _ in 0..20 {
+        let Some(line) = lines
+            .next_line()
+            .await
+            .with_context(|| format!("读取时刻表失败：{}", path.display()))?
+        else {
+            break;
+        };
+        apply_timetable_header_line(&mut header, line.trim());
+    }
+    Ok(header)
+}
+
+/// `read_timetable_header` 的同步版本，供不持有异步运行时的调用方使用。
+pub fn read_timetable_header_blocking(data_dir: &Path) -> Result<TimetableHeader> {
+    let path = data_dir.join(TIMETABLE_FILE);
+    let file = std::fs::File::open(&path)
+        .with_context(|| format!("读取时刻表失败：{}", path.display()))?;
+    let mut header = TimetableHeader::default();
+    for line in std::io::BufReader::new(file).lines().take(20) {
+        let line = line.with_context(|| format!("读取时刻表失败：{}", path.display()))?;
+        apply_timetable_header_line(&mut header, line.trim());
+    }
+    Ok(header)
 }
 
 pub fn parse_timetable_header(text: &str) -> TimetableHeader {
     let mut header = TimetableHeader::default();
     for line in train_core::text::split_lines(text).iter().take(20) {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("离线数据版本：") {
-            header.data_version = value.trim().to_string();
-        } else if let Some(value) = line.strip_prefix("开行日期：") {
-            // 时刻表用 `YYYY/MM/DD`，清单与状态包统一用 `YYYY-MM-DD`。
-            header.service_date = value.trim().replace('/', "-");
-        }
+        apply_timetable_header_line(&mut header, line.trim());
     }
     header
+}
+
+fn apply_timetable_header_line(header: &mut TimetableHeader, line: &str) {
+    if let Some(value) = line.strip_prefix("离线数据版本：") {
+        header.data_version = value.trim().to_string();
+    } else if let Some(value) = line.strip_prefix("开行日期：") {
+        // 时刻表用 `YYYY/MM/DD`，清单与状态包统一用 `YYYY-MM-DD`。
+        header.service_date = value.trim().replace('/', "-");
+    }
 }
 
 async fn sha256_file(path: &Path) -> Result<String> {

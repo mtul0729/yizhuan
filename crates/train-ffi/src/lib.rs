@@ -5,14 +5,17 @@
 
 mod snapshots;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use train_core::{
     DESKTOP_PROFILE, MOBILE_PROFILE, SearchExtras, SearchMode as CoreSearchMode, SearchRequest,
     is_iso_date, search_product,
 };
+use train_host::data::TIMETABLE_FILE;
+use train_host::manifest::read_timetable_header_blocking;
 use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
+use train_host::snapshots::{ImportOptions, import_package as import_data_package};
 
 uniffi::setup_scaffolding!("train_ffi");
 
@@ -98,9 +101,53 @@ impl TrainFfi {
     pub fn nearest_snapshot(&self, date: String) -> Result<String, FfiError> {
         snapshots::nearest(&self.data_dir, &date)
     }
+
+    /// 返回本机数据目录是否已有可搜索的时刻表，以及数据版本信息。
+    pub fn data_status(&self) -> Result<String, FfiError> {
+        data_status(&self.data_dir)
+    }
+
+    /// 导入朋友分享的完整数据包目录；成功后整体替换本机数据目录。
+    pub fn import_package(&self, source: String) -> Result<String, FfiError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(failure)?;
+        let summary = runtime
+            .block_on(import_data_package(
+                Path::new(&source),
+                &self.data_dir,
+                ImportOptions { force: true },
+            ))
+            .map_err(failure)?;
+        Ok(serde_json::json!({
+            "bundleId": summary.manifest.bundle_id,
+            "serviceDate": summary.manifest.service_date,
+            "dataVersion": summary.manifest.data_version,
+            "baseFiles": summary.base_files,
+        })
+        .to_string())
+    }
 }
 
-fn search(data_dir: &std::path::Path, input: SearchInput) -> Result<String, FfiError> {
+fn data_status(data_dir: &Path) -> Result<String, FfiError> {
+    let timetable = data_dir.join(TIMETABLE_FILE);
+    let ready = timetable.is_file();
+    let header = if ready {
+        read_timetable_header_blocking(data_dir).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    Ok(serde_json::json!({
+        "ready": ready,
+        "path": data_dir.display().to_string(),
+        "serviceDate": header.service_date,
+        "dataVersion": header.data_version,
+    })
+    .to_string())
+}
+
+fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
     let from = input.from.trim();
     let to = input.to.trim();
     if from.is_empty() || to.is_empty() {

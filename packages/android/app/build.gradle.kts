@@ -19,23 +19,25 @@ val requiredDataFiles = listOf(
 )
 val optionalDataFiles = listOf("数据清单.json")
 val dataDirProvider = providers.gradleProperty("dataDir")
-    .map { file(it) }
-    .orElse(providers.provider { rootProject.file("../../data") })
+val configuredDataDir = dataDirProvider.orNull
 val includeRuntimeDb = providers.gradleProperty("includeRuntimeDb")
     .map { it.toBoolean() }
     .orElse(false)
 
 val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
-    from(dataDirProvider.map { File(it, "base") }) {
-        requiredDataFiles.forEach { include(it) }
-        optionalDataFiles.forEach { include(it) }
-        if (includeRuntimeDb.get()) {
-            include("snapshots.db")
+    if (configuredDataDir != null) {
+        from(File(configuredDataDir, "base")) {
+            requiredDataFiles.forEach { include(it) }
+            optionalDataFiles.forEach { include(it) }
+            if (includeRuntimeDb.get()) {
+                include("snapshots.db")
+            }
         }
     }
     into(layout.buildDirectory.dir("generated/dataAssets/base"))
     doFirst {
-        val base = File(dataDirProvider.get(), "base")
+        val dataRoot = configuredDataDir ?: return@doFirst
+        val base = File(dataRoot, "base")
         val missing = requiredDataFiles.filterNot { File(base, it).isFile }
         if (missing.isNotEmpty()) {
             throw GradleException(

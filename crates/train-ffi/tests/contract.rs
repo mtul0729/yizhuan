@@ -172,3 +172,35 @@ fn snapshot_window_and_nearest_keep_http_field_names() {
     let error = ffi.nearest_snapshot("2026-12-05x".to_string()).unwrap_err();
     assert_eq!(error.to_string(), "date 需要 YYYY-MM-DD");
 }
+
+#[test]
+fn data_status_reports_missing_data_and_import_errors() {
+    let (data_dir, _temp) = seed_dir("data-status");
+    let ffi = TrainFfi::new(data_dir.clone());
+
+    let status = parse(&ffi.data_status().unwrap());
+    assert_eq!(status["ready"], false);
+    assert_eq!(status["path"], data_dir);
+
+    let missing = Path::new(&data_dir).join("missing-package");
+    let error = ffi
+        .import_package(missing.to_string_lossy().into_owned())
+        .unwrap_err();
+    assert!(!error.to_string().is_empty());
+    assert_eq!(parse(&ffi.data_status().unwrap())["ready"], false);
+}
+
+#[test]
+fn data_status_reads_timetable_header() {
+    let (data_dir, _temp) = seed_dir("data-status-ready");
+    fs::write(
+        Path::new(&data_dir).join(train_host::data::TIMETABLE_FILE),
+        "离线数据版本：2026-12-05\n开行日期：2026/12/05\n",
+    )
+    .unwrap();
+
+    let status = parse(&TrainFfi::new(data_dir).data_status().unwrap());
+    assert_eq!(status["ready"], true);
+    assert_eq!(status["dataVersion"], "2026-12-05");
+    assert_eq!(status["serviceDate"], "2026-12-05");
+}
