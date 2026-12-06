@@ -1,0 +1,1 @@
+First test release: complete package import, offline transfer search, and user-configured data sources.

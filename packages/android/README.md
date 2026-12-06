@@ -50,6 +50,9 @@ packages/android/scripts/build-release.sh
 PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名失败时改用 JKS，
 或重新生成 PKCS12 时把两个密码设为相同。
 
+商店元数据位于 `fastlane/metadata/android/`，包含中英文标题、简介、完整说明
+和 versionCode 对应的更新日志。应用图标是仓库内的矢量资源，不依赖外部图片。
+
 ## 数据
 
 公开构建不打包 `data/base`，也不生成或打包 `snapshots.db`。安装后点击

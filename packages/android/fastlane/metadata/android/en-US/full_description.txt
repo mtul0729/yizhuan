@@ -1,0 +1,19 @@
+yizhuan is a local-first rail transfer planner.
+
+The app ships without timetable data and without any built-in upstream source address. On first use, import a complete data package shared by a trusted contact, or enter your own data source URL and update explicitly.
+
+Features:
+
+· Direct and transfer journeys by origin and destination
+· Optional travel date filtering over local data
+· Complete package import for offline search
+· User-configured data source with explicit updates
+
+Privacy:
+
+· No accounts, ads, telemetry, or query history upload
+· No background data fetching
+· Network access only when saving a source or tapping update
+· Data stays in the app's local directory; no cloud sync
+
+The project is in an early stage and its interfaces may change. Code is licensed AGPL-3.0-only; data licensing is the responsibility of the data provider and user.
