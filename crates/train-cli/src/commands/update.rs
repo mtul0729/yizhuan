@@ -107,19 +107,15 @@ fn run_update(args: &UpdateArgs, options: &UpdateOptions<'_>) -> Result<ExitCode
     let include_temp = options.include_temp;
     let log = options.log;
     let before = summarize(data_dir);
-    let package_source = matches!(options.source, DataSourceConfig::YizhuanPackage { .. });
-    if before.is_none() && !package_source {
-        bail!(
-            "数据目录没有列车时刻表.txt，拒绝在空目录上更新：{}",
-            data_dir.display()
-        );
-    }
-    if package_source && !data_dir.exists() {
+    if apply && !data_dir.exists() {
         fs::create_dir_all(data_dir)
             .with_context(|| format!("创建数据目录失败：{}", data_dir.display()))?;
     }
 
     log(&format!("目标数据目录：{}", data_dir.display()));
+    if before.is_none() {
+        log("数据目录还没有列车时刻表.txt，将按数据源初始化");
+    }
     log(&format!(
         "开行日期：{service_date}，临客补录：{}，模式：{}",
         if include_temp { "开" } else { "关" },
@@ -450,6 +446,9 @@ fn verify(
 
 fn copy_dir(src: &Path, dest: &Path) -> Result<()> {
     fs::create_dir_all(dest).with_context(|| format!("创建目录失败：{}", dest.display()))?;
+    if !src.exists() {
+        return Ok(());
+    }
     for entry in fs::read_dir(src).with_context(|| format!("读取目录失败：{}", src.display()))?
     {
         let entry = entry?;

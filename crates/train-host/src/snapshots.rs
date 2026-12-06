@@ -29,8 +29,8 @@ pub use schema::{SNAPSHOTS_SCHEMA_VERSION, open_snapshots_db, open_snapshots_db_
 pub use source::SqliteSnapshotSource;
 pub use state_bundle::{
     BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, ConflictSelector, DiffCounts,
-    DiffEntry, DiffStatus, DiffSummary, DiffTable, ExportOptions, ExportSummary, ImportSummary,
-    ImportOptions, MergeOptions, MergeSummary, PackageImportSummary, diff_bundle, export_bundle,
+    DiffEntry, DiffStatus, DiffSummary, DiffTable, ExportOptions, ExportSummary, ImportOptions,
+    ImportSummary, MergeOptions, MergeSummary, PackageImportSummary, diff_bundle, export_bundle,
     import_bundle, import_package, merge_bundle,
 };
 

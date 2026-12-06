@@ -131,7 +131,8 @@ async fn export_seed(db_path: &Path, options: ExportOptions) -> Result<ExportSum
     };
     if options.with_base {
         let base = crate::manifest::read_timetable_header(&options.data_dir).await?;
-        if base.data_version != manifest.data_version || base.service_date != manifest.service_date {
+        if base.data_version != manifest.data_version || base.service_date != manifest.service_date
+        {
             bail!(
                 "--with-base 的静态数据与快照不一致：base {}/{}，快照 {}/{}。先更新数据目录再导出。",
                 base.data_version,
@@ -602,7 +603,11 @@ pub(super) fn temp_dir(out: &Path) -> PathBuf {
 async fn validate_base_source(data_dir: &Path) -> Result<()> {
     for name in crate::manifest::BASE_DATA_FILES {
         let path = data_dir.join(name);
-        if !tokio::fs::metadata(&path).await.map(|m| m.is_file()).unwrap_or(false) {
+        if !tokio::fs::metadata(&path)
+            .await
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+        {
             bail!("--with-base 需要 {name}：{}", path.display());
         }
     }

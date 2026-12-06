@@ -242,9 +242,9 @@ async fn replace_target(temp: &Path, target: &Path, force: bool) -> Result<()> {
         }
         if non_empty {
             let backup = backup_dir(target);
-            tokio::fs::rename(target, &backup).await.with_context(|| {
-                format!("备份原数据目录失败：{}", target.display())
-            })?;
+            tokio::fs::rename(target, &backup)
+                .await
+                .with_context(|| format!("备份原数据目录失败：{}", target.display()))?;
             if let Err(error) = tokio::fs::rename(temp, target).await {
                 let _ = tokio::fs::rename(&backup, target).await;
                 return Err(error)

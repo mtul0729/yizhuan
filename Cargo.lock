@@ -2191,6 +2191,7 @@ dependencies = [
  "train-core",
  "train-host",
  "train-testkit",
+ "zip",
 ]
 
 [[package]]

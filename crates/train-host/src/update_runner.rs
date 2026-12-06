@@ -12,8 +12,7 @@ use crate::lulutong_update::{
 use crate::package_update::install_package_source_async;
 use crate::snapshots::{
     SqliteIdentityStore, SqliteSnapshotLedger, import_station_codes_from_runtime,
-    open_snapshots_db,
-    resolve_snapshot_db,
+    open_snapshots_db, resolve_snapshot_db,
 };
 use async_trait::async_trait;
 use train_core::lulutong::count_timetable_file_trains;
@@ -306,6 +305,12 @@ mod tests {
         cancellation.extend_from_slice(&encode_u32_base128(20261201));
         cancellation.extend_from_slice(&encode_u32_base128(20261231));
 
+        let mut platform = 1i32.to_be_bytes().to_vec();
+        platform.extend_from_slice(&0i32.to_be_bytes());
+        platform.extend_from_slice(&0i32.to_be_bytes());
+        platform.push(1);
+        platform.push(b'3');
+
         let mut bytes = Vec::new();
         {
             let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
@@ -317,6 +322,7 @@ mod tests {
                 ("T.RULE", Vec::new()),
                 ("T0.DAT", bucket),
                 ("sch.dat", cancellation),
+                ("plat.dat", platform),
                 ("ver.txt", b"20261205".to_vec()),
             ] {
                 writer.start_file(name, options).unwrap();
@@ -376,6 +382,19 @@ mod tests {
             .await
             .unwrap();
         assert!(timetable.contains("G1"));
+        for name in [
+            "车次双编号.txt",
+            "站台信息.txt",
+            "全国火车站列表.txt",
+            "火车站经纬度.txt",
+        ] {
+            let path = data_dir.join(name);
+            assert!(path.is_file(), "首次更新应生成 {name}");
+            assert!(
+                tokio::fs::metadata(&path).await.unwrap().len() > 0,
+                "首次更新生成的 {name} 不应为空"
+            );
+        }
         assert!(
             report
                 .logs

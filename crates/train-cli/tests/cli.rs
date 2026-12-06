@@ -1,8 +1,11 @@
 //! CLI 集成测试：直接运行构建出的 `yizhuan` 二进制，覆盖参数与 JSON 契约。
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
 
 use train_testkit::require_data;
 
@@ -317,4 +320,186 @@ fn provenance_records_all_source_kinds() {
     assert!(second.status.success());
     let again: serde_json::Value = serde_json::from_slice(&second.stdout).unwrap();
     assert_eq!(again["total"], payload["total"]);
+}
+
+fn encode_u16_255(value: u16) -> [u8; 2] {
+    [(value / 255) as u8, (value % 255) as u8]
+}
+
+fn encode_u32_base128(mut value: u32) -> [u8; 4] {
+    let mut bytes = [0u8; 4];
+    for byte in &mut bytes {
+        *byte = (value % 128) as u8;
+        value /= 128;
+    }
+    bytes
+}
+
+fn index_bytes(items: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(items.len() as u16).to_be_bytes());
+    for item in items {
+        bytes.extend_from_slice(&(item.len() as u16).to_be_bytes());
+        bytes.extend_from_slice(item.as_bytes());
+    }
+    bytes
+}
+
+fn cold_start_zip(train_count: usize) -> Vec<u8> {
+    let train_names: Vec<String> = (1..=train_count).map(|index| format!("G{index}")).collect();
+    let mut bucket = Vec::new();
+    for index in 0..train_count {
+        bucket.extend_from_slice(&encode_u16_255(index as u16));
+        let mut payload = vec![0u8; 15];
+        payload[13..15].copy_from_slice(&encode_u16_255(2));
+        payload[3..7].copy_from_slice(&encode_u32_base128(20261201));
+        payload[7..11].copy_from_slice(&encode_u32_base128(20261231));
+        payload[11..13].copy_from_slice(&encode_u16_255(9));
+        bucket.extend_from_slice(&payload);
+        for station_index in [0u16, 1u16] {
+            bucket.extend_from_slice(&encode_u16_255(station_index));
+            bucket.extend_from_slice(&[8, 0, 5, 0, 0]);
+        }
+    }
+
+    let mut platform = 1i32.to_be_bytes().to_vec();
+    platform.extend_from_slice(&0i32.to_be_bytes());
+    platform.extend_from_slice(&0i32.to_be_bytes());
+    platform.push(1);
+    platform.push(b'3');
+
+    let mut bytes = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in [
+            ("T.I", index_bytes(&train_names)),
+            (
+                "S.I",
+                index_bytes(&["甲站".to_string(), "乙站".to_string()]),
+            ),
+            ("T.RULE", Vec::new()),
+            ("T0.DAT", bucket),
+            ("plat.dat", platform),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&content).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    bytes
+}
+
+fn serve_routes(listener: TcpListener, routes: std::collections::BTreeMap<String, Vec<u8>>) {
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                break;
+            };
+            let mut request = [0u8; 4096];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let text = String::from_utf8_lossy(&request[..read]);
+            let path = text
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("/");
+            let (status, body) = match routes.get(path) {
+                Some(body) => ("200 OK", body.as_slice()),
+                None => ("404 Not Found", &[][..]),
+            };
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\
+                 Content-Type: application/octet-stream\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body);
+        }
+    });
+}
+
+#[test]
+fn empty_data_dir_initializes_from_lulutong_source() {
+    let temp = TempDir::new("cold-start");
+    let data_dir = temp.0.join("data");
+    let cache_dir = temp.0.join("cache");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let source = format!(
+        r#"{{"schema":1,"kind":"lulutong","versionUrl":"{base}/android.ver","dataUrls":["{base}/an.db.zip"]}}"#
+    );
+    let version = format!(r#"{{"version":{{"data":"20261205"}},"dataUrl":["{base}/an.db.zip"]}}"#);
+    let mut routes = std::collections::BTreeMap::new();
+    routes.insert("/source.json".to_string(), source.into_bytes());
+    routes.insert("/android.ver".to_string(), version.into_bytes());
+    routes.insert("/an.db.zip".to_string(), cold_start_zip(1001));
+    serve_routes(listener, routes);
+
+    let output = Command::new(binary())
+        .args([
+            "data",
+            "source",
+            "set",
+            &format!("{base}/source.json"),
+            "--json",
+            "--data-dir",
+        ])
+        .arg(&data_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let output = Command::new(binary())
+        .args([
+            "update",
+            "--apply",
+            "--no-temp",
+            "--date",
+            "2026-12-02",
+            "--json",
+            "--data-dir",
+        ])
+        .arg(&data_dir)
+        .arg("--cache-dir")
+        .arg(&cache_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["applied"], true);
+    assert_eq!(payload["before"], serde_json::Value::Null);
+    assert_eq!(payload["after"]["trainCount"], 1001);
+
+    for name in [
+        "列车时刻表.txt",
+        "车次双编号.txt",
+        "站台信息.txt",
+        "全国火车站列表.txt",
+        "火车站经纬度.txt",
+        "数据清单.json",
+    ] {
+        assert!(data_dir.join(name).is_file(), "首次更新应生成 {name}");
+    }
+
+    let output = Command::new(binary())
+        .args(["info", "--json", "--data-dir"])
+        .arg(&data_dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

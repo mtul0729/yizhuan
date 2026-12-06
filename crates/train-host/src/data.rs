@@ -287,7 +287,8 @@ pub fn read_optional(dir: &Path, name: &str) -> Result<String> {
 }
 
 fn read_required(dir: &Path, name: &str) -> Result<String> {
-    Ok(fs::read_to_string(dir.join(name))?)
+    let path = dir.join(name);
+    fs::read_to_string(&path).with_context(|| missing_data_hint(&path))
 }
 
 async fn read_optional_async(dir: &Path, name: &str) -> Result<String> {
@@ -300,7 +301,17 @@ async fn read_optional_async(dir: &Path, name: &str) -> Result<String> {
 }
 
 async fn read_required_async(dir: &Path, name: &str) -> Result<String> {
-    Ok(tokio::fs::read_to_string(dir.join(name)).await?)
+    let path = dir.join(name);
+    tokio::fs::read_to_string(&path)
+        .await
+        .with_context(|| missing_data_hint(&path))
+}
+
+fn missing_data_hint(path: &Path) -> String {
+    format!(
+        "找不到 {}。请先配置数据源并初始化：\n  yizhuan data source set <source.json 地址>\n  yizhuan update --apply",
+        path.display()
+    )
 }
 
 /// 读取离线数据目录中的第一个可用文件。
@@ -369,7 +380,7 @@ pub fn resolve_read_data_dir_with_source(
     }
 
     bail!(
-        "找不到时刻表数据。请先导入数据包：\n  yizhuan data import --from <数据包目录>\n或用 --data-dir / TRAIN_DATA_DIR 指定目录。"
+        "找不到时刻表数据。请先配置数据源并初始化：\n  yizhuan data source set <source.json 地址>\n  yizhuan update --apply\n也可以导入朋友分享的数据包：\n  yizhuan data import --from <数据包目录>\n或用 --data-dir / TRAIN_DATA_DIR 指定目录。"
     )
 }
 
@@ -387,13 +398,10 @@ pub fn absolute_path(path: &Path) -> PathBuf {
 /// 可写数据目录：显式参数 → 环境变量 → 本机 state；不回退到仓库种子。
 pub fn resolve_writable_data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
     if let Some(dir) = explicit {
-        let dir = dir.to_path_buf();
-        if data_dir_usable(&dir) {
-            return Ok(dir);
+        if dir.exists() && !dir.is_dir() {
+            bail!("数据目录不是文件夹：{}", dir.display());
         }
-        if dir != state_data_dir() {
-            bail!("数据目录 {} 缺少 {}", dir.display(), TIMETABLE_FILE);
-        }
+        return Ok(dir.to_path_buf());
     }
 
     if let Some(env) = std::env::var_os("TRAIN_DATA_DIR") {
@@ -401,22 +409,14 @@ pub fn resolve_writable_data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
         let text = text.trim();
         if !text.is_empty() {
             let dir = PathBuf::from(text);
-            if !data_dir_usable(&dir) {
-                bail!("TRAIN_DATA_DIR={} 缺少 {}", dir.display(), TIMETABLE_FILE);
+            if dir.exists() && !dir.is_dir() {
+                bail!("TRAIN_DATA_DIR 不是文件夹：{}", dir.display());
             }
             return Ok(dir);
         }
     }
 
-    let state_dir = state_data_dir();
-    if data_dir_usable(&state_dir) {
-        return Ok(state_dir);
-    }
-
-    bail!(
-        "本机数据目录还没有时刻表：{}\n请先导入可信来源的数据包：\n  yizhuan data import --from <数据包目录>",
-        state_dir.display()
-    )
+    Ok(state_data_dir())
 }
 
 /// 本机状态根目录：`TRAIN_STATE_HOME` → `XDG_STATE_HOME` → Windows
@@ -587,6 +587,24 @@ mod tests {
     #[test]
     fn missing_city_index_file_returns_empty_map() {
         assert!(load_city_index(&temp_data_dir()).is_empty());
+    }
+
+    #[test]
+    fn writable_data_dir_can_start_empty() {
+        let dir = temp_data_dir().join("empty");
+        assert!(!dir.exists());
+        assert_eq!(resolve_writable_data_dir(Some(&dir)).unwrap(), dir);
+    }
+
+    #[test]
+    fn missing_timetable_explains_first_update() {
+        let dir = temp_data_dir().join("empty");
+        let error = match load_data(&dir) {
+            Ok(_) => panic!("空数据目录不应加载成功"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("yizhuan data source set"), "{error}");
+        assert!(error.contains("yizhuan update --apply"), "{error}");
     }
 
     #[test]

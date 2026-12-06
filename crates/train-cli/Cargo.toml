@@ -20,3 +20,4 @@ train-host = { path = "../train-host" }
 
 [dev-dependencies]
 train-testkit = { path = "../train-testkit" }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
