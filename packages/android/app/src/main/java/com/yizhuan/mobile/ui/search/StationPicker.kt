@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -256,7 +257,9 @@ private fun SuggestionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag("suggestion-${suggestion.name}")
                 .clickable(onClick = if (suggestion.isCity) onToggleCity else onClick)
+                .heightIn(min = 48.dp)
                 .padding(vertical = 12.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -275,14 +278,9 @@ private fun SuggestionRow(
             }
             when {
                 suggestion.isCity -> {
-                    Text(
-                        text = "加入候选",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable(onClick = onCitySelect)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
+                    TextButton(onClick = onCitySelect) {
+                        Text("加入候选")
+                    }
                     Text(
                         text = if (expanded) "收起" else "展开",
                         style = MaterialTheme.typography.labelLarge,
@@ -303,6 +301,7 @@ private fun SuggestionRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onStationSelect(station) }
+                        .heightIn(min = 48.dp)
                         .padding(start = 20.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

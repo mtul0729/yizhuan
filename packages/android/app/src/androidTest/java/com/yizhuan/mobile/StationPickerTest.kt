@@ -6,11 +6,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.data.StationSuggestion
 import com.yizhuan.mobile.state.StationPickerUi
@@ -61,6 +64,7 @@ class StationPickerTest {
         }
 
         composeRule.onNodeWithText("含 3 站").assertIsDisplayed()
+        composeRule.onNodeWithTag("suggestion-北京").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("展开").performClick()
         composeRule.onNodeWithText("北京南").assertIsDisplayed().performClick()
         assertEquals("北京南", picked)

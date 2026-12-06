@@ -1,16 +1,24 @@
 package com.yizhuan.mobile
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.yizhuan.mobile.state.ActionMessage
 import com.yizhuan.mobile.state.AppUiState
 import com.yizhuan.mobile.state.RecentQuery
 import com.yizhuan.mobile.state.StationTarget
+import com.yizhuan.mobile.state.StatusTone
 import com.yizhuan.mobile.ui.SearchScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -89,7 +97,7 @@ class SearchScreenTest {
             onSwap = { swapped = true },
         )
 
-        composeRule.onNodeWithText("⇅ 交换出发与到达").performClick()
+        composeRule.onNodeWithText("交换出发与到达").performClick()
         assertTrue(swapped)
     }
 
@@ -117,5 +125,46 @@ class SearchScreenTest {
         composeRule.onNodeWithText("修改").performClick()
         composeRule.onNodeWithText("确定").assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
+    }
+
+    @Test
+    fun statusMessageUsesPoliteLiveRegion() {
+        screen(
+            state = AppUiState(
+                searchMessage = ActionMessage("正在查询…", StatusTone.Neutral),
+            ),
+        )
+
+        composeRule.onNodeWithText("正在查询…").assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.LiveRegion,
+                LiveRegionMode.Polite,
+            ),
+        )
+    }
+
+    @Test
+    fun errorMessageUsesAssertiveLiveRegion() {
+        screen(
+            state = AppUiState(
+                searchMessage = ActionMessage("查询失败", StatusTone.Error),
+            ),
+        )
+
+        composeRule.onNodeWithText("查询失败").assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.LiveRegion,
+                LiveRegionMode.Assertive,
+            ),
+        )
+    }
+
+    @Test
+    fun dateCardExposesButtonRole() {
+        screen(state = AppUiState())
+
+        composeRule.onNodeWithTag("travel-date-card").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button),
+        )
     }
 }

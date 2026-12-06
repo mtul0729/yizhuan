@@ -11,6 +11,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yizhuan.mobile.state.ActionMessage
 import com.yizhuan.mobile.state.StatusTone
@@ -27,7 +30,13 @@ fun StatusMessage(message: ActionMessage?, modifier: Modifier = Modifier) {
         text = message.text,
         style = MaterialTheme.typography.bodyMedium,
         color = color,
-        modifier = modifier,
+        modifier = modifier.semantics {
+            liveRegion = if (message.tone == StatusTone.Error) {
+                LiveRegionMode.Assertive
+            } else {
+                LiveRegionMode.Polite
+            }
+        },
     )
 }
 
@@ -47,6 +56,9 @@ fun BusyMessage(text: String, modifier: Modifier = Modifier) {
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
         )
     }
 }

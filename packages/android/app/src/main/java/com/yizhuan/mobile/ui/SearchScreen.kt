@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,8 +80,6 @@ fun SearchScreen(
             text = dataSummary(state),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
         CandidateSection(
             label = "出发站",
@@ -95,7 +99,9 @@ fun SearchScreen(
                     (state.originCandidates.isNotEmpty() ||
                         state.destinationCandidates.isNotEmpty()),
             ) {
-                Text("⇅ 交换出发与到达")
+                Text("⇅", modifier = Modifier.clearAndSetSemantics {})
+                Spacer(Modifier.width(4.dp))
+                Text("交换出发与到达")
             }
         }
         CandidateSection(
@@ -213,8 +219,9 @@ private fun CandidateSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clickable(enabled = enabled, onClick = onAdd)
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 12.dp),
                 )
             } else {
                 FlowRow(
@@ -243,6 +250,7 @@ private fun CandidateChip(
     onRemove: () -> Unit,
 ) {
     Surface(
+        modifier = Modifier.widthIn(max = 280.dp),
         shape = MaterialTheme.shapes.small,
         color = if (primary) {
             MaterialTheme.colorScheme.primaryContainer
@@ -264,7 +272,13 @@ private fun CandidateChip(
                 )
             }
             Spacer(Modifier.width(if (primary) 6.dp else 12.dp))
-            Text(text = name, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             IconButton(
                 onClick = onRemove,
                 enabled = enabled,
@@ -288,33 +302,40 @@ private fun TravelDateField(
     OutlinedCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onPick),
+            .clickable(enabled = enabled, onClick = onPick)
+            .semantics { role = Role.Button }
+            .testTag("travel-date-card"),
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "乘车日期",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = date.ifBlank { "不填则按今天" },
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-            if (date.isNotBlank() && enabled) {
-                TextButton(onClick = onClear) {
-                    Text("清除")
-                }
-            }
             Text(
-                text = if (date.isBlank()) "选择" else "修改",
+                text = "乘车日期",
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = date.ifBlank { "不填则按今天" },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (date.isNotBlank() && enabled) {
+                    TextButton(onClick = onClear) {
+                        Text("清除")
+                    }
+                }
+                Text(
+                    text = if (date.isBlank()) "选择" else "修改",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
         }
     }
 }
