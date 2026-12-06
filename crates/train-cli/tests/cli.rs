@@ -203,7 +203,7 @@ fn data_source_show_uses_state_root_and_redacts_url() {
 
     fs::write(
         temp.0.join("数据源.json"),
-        r#"{"schema":1,"url":"https://example.test/path/source.json","kind":"lulutong"}"#,
+        r#"{"schema":2,"url":"https://example.test/path/source.json","config":{"schema":2,"lulutong":{"versionUrl":"https://example.test/android.ver","dataUrls":[]}}}"#,
     )
     .unwrap();
     let output = Command::new(binary())
@@ -216,7 +216,8 @@ fn data_source_show_uses_state_root_and_redacts_url() {
     assert!(output.status.success());
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(payload["configured"], true);
-    assert_eq!(payload["kind"], "lulutong");
+    assert_eq!(payload["capabilities"]["incrementalUpdate"], true);
+    assert_eq!(payload["capabilities"]["packageImport"], false);
     assert_eq!(payload["url"], "https://example.test/…");
 }
 
@@ -428,7 +429,7 @@ fn empty_data_dir_initializes_from_lulutong_source() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let source = format!(
-        r#"{{"schema":1,"kind":"lulutong","versionUrl":"{base}/android.ver","dataUrls":["{base}/an.db.zip"]}}"#
+        r#"{{"schema":2,"lulutong":{{"versionUrl":"{base}/android.ver","dataUrls":["{base}/an.db.zip"]}}}}"#
     );
     let version = format!(r#"{{"version":{{"data":"20261205"}},"dataUrl":["{base}/an.db.zip"]}}"#);
     let mut routes = std::collections::BTreeMap::new();

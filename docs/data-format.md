@@ -294,49 +294,59 @@ yizhuan provenance --kind manual-stop --all
 ## 数据源描述文件（`source.json`）
 
 公开构建不内置上游地址。用户保存一个 `source.json` 地址后，更新入口先读取
-它，再按 `kind` 分派。设置文件是状态根的 `数据源.json`，与 `data/` 同级：
+它并缓存完整配置。设置文件是状态根的 `数据源.json`，与 `data/` 同级：
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "url": "https://example.com/source.json",
-  "kind": "lulutong"
+  "config": {
+    "schema": 2,
+    "origins": { "kyfw": "https://example.com" },
+    "lulutong": {
+      "versionUrl": "https://example.com/version.json",
+      "dataUrls": ["https://example.com/an.db.zip"]
+    }
+  }
 }
 ```
 
-`source.json` 支持两种类型。增量来源：
+`source.json` 用 `origins`、`lulutong`、`package` 三段描述能力，至少存在一段：
 
 ```json
 {
-  "schema": 1,
-  "kind": "lulutong",
-  "versionUrl": "https://example.com/version.json",
-  "dataUrls": ["https://example.com/an.db.zip"]
+  "schema": 2,
+  "origins": {
+    "kyfw": "https://example.com",
+    "mobile": "https://mobile.example.com",
+    "search": "https://search.example.com",
+    "web": "https://www.example.com"
+  },
+  "lulutong": {
+    "versionUrl": "https://example.com/version.json",
+    "dataUrls": ["https://example.com/an.db.zip"]
+  },
+  "package": {
+    "url": "https://example.com/data.zip",
+    "sha256": "64 位十六进制",
+    "mirrors": ["https://mirror.example.com/data.zip"]
+  }
 }
 ```
 
-完整数据包来源：
-
-```json
-{
-  "schema": 1,
-  "kind": "yizhuan-package",
-  "package": "https://example.com/data.zip",
-  "sha256": "64 位十六进制",
-  "mirrors": ["https://mirror.example.com/data.zip"]
-}
-```
-
-`schema` 当前只接受 `1`；地址只接受 `http/https`。`lulutong` 下载增量包后走
-原有物化流程；`yizhuan-package` 下载整包、校验 SHA-256、解包后调用
-`data import --force` 的同一实现。日志只输出协议与主机，不输出可能带令牌的
-完整路径。两种来源都允许数据目录为空：首次更新会把空目录当作初始化，而不是
-要求用户先准备一份整理好的完整数据包。
+`schema` 当前只接受 `2`，读到 schema 1 会直接报错。地址只接受 `http/https`；
+`origins` 的每个值只能是 scheme + host + port，不能带路径、query 或 fragment。
+`web` 可省略，需要 Referer 时从 `kyfw` 推导。`lulutong` 下载增量包后走原有
+物化流程；`package` 下载整包、校验 SHA-256、解包后调用 `data import --force`
+的同一实现。两者同时存在时默认走增量更新，完整包只作为唯一来源或显式导入。
+在线能力按已配置的 origin 分别启用，缺少某项时只降级对应功能，不影响离线搜索。
+日志只输出协议与主机，不输出可能带令牌的完整路径。所有来源都允许数据目录为
+空：首次更新会把空目录当作初始化，而不是要求用户先准备一份整理好的完整数据包。
 
 ## 完整数据包（本地导出，私下分享）
 
 公开仓库不附带时刻表、站台、经纬度和完整同城表等上游派生数据，也不提供数据
-下载。首次使用不需要完整数据包：配置 `lulutong` 类型的数据源后，
+下载。首次使用不需要完整数据包：配置带 `lulutong` 段的数据源后，
 `yizhuan update --apply` 可以从空数据目录生成时刻表、站台、双编号和站点清单。
 完整数据包是可选的离线加速和私下分享方式；已有数据的人可以用
 `data export --with-base` 导出。公开仓库只保留公开知识、人工维护文件、

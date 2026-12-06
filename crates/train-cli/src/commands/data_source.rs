@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use serde::Serialize;
 use train_host::data::absolute_path;
-use train_host::data_source::{self, DataSourceStatus};
+use train_host::data_source::{self, DataSourceCapabilities, DataSourceStatus};
 use train_host::lulutong_update::AsyncNetworkBridge;
 
 use crate::args::{
@@ -20,7 +20,7 @@ struct SourceStatusJson {
     configured: bool,
     origin: String,
     url: Option<String>,
-    kind: Option<String>,
+    capabilities: DataSourceCapabilities,
     summary: String,
     path: String,
 }
@@ -48,7 +48,7 @@ fn run_set(args: DataSourceSetArgs) -> Result<ExitCode> {
     ))
     .map_err(anyhow::Error::msg)?;
     let path = data_source::path_for_data_dir(&data_dir);
-    block_on(data_source::save_url_async(&path, &args.url, config.kind()))
+    block_on(data_source::save_config_async(&path, &args.url, &config))
         .map_err(anyhow::Error::msg)?;
     let status = block_on(data_source::status(&data_dir)).map_err(anyhow::Error::msg)?;
     print_status(&status, args.json)?;
@@ -91,7 +91,7 @@ fn print_status(status: &DataSourceStatus, json: bool) -> Result<()> {
             configured: status.configured,
             origin: status.origin.clone(),
             url: status.url.as_deref().map(data_source::redact_url),
-            kind: status.kind.map(|kind| kind.as_str().to_string()),
+            capabilities: status.capabilities.clone(),
             summary: status.summary.clone(),
             path: status.path.clone(),
         });
@@ -104,9 +104,7 @@ fn print_status(status: &DataSourceStatus, json: bool) -> Result<()> {
             "未配置"
         }
     );
-    if let Some(kind) = status.kind {
-        println!("类型：{}", kind.summary());
-    }
+    println!("能力：{}", capability_summary(&status.capabilities));
     if let Some(url) = status.url.as_deref() {
         println!("地址：{}", data_source::redact_url(url));
     }
@@ -117,4 +115,25 @@ fn print_status(status: &DataSourceStatus, json: bool) -> Result<()> {
         println!("可以填写数据源地址，或直接运行 `yizhuan data import --from <数据包>`。");
     }
     Ok(())
+}
+
+fn capability_summary(capabilities: &DataSourceCapabilities) -> String {
+    let mut parts = Vec::new();
+    if capabilities.incremental_update {
+        parts.push("增量更新".to_string());
+    }
+    if capabilities.package_import {
+        parts.push("完整包导入".to_string());
+    }
+    if !capabilities.online_origins.is_empty() {
+        parts.push(format!(
+            "在线入口 {}",
+            capabilities.online_origins.join("、")
+        ));
+    }
+    if parts.is_empty() {
+        "暂不可用（保存后更新时校验）".to_string()
+    } else {
+        parts.join("；")
+    }
 }

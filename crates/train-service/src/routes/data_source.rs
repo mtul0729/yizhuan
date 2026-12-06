@@ -41,7 +41,7 @@ pub(crate) async fn save(ctx: &Ctx<'_>, body: Body) -> Response {
         Err(error) => return api_error(HttpError::bad_request(error)),
     };
     let path = data_source::path_for_data_dir(&ctx.state.options.data_dir);
-    if let Err(error) = data_source::save_url_async(&path, url, config.kind()).await {
+    if let Err(error) = data_source::save_config_async(&path, url, &config).await {
         return error_response(anyhow::Error::msg(error), "data-source");
     }
     match data_source::status(&ctx.state.options.data_dir).await {

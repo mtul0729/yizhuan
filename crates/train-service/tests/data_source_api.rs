@@ -120,7 +120,7 @@ async fn data_source_config_roundtrip_and_origin_guard() {
     assert!(body["error"].as_str().unwrap().contains("http/https"));
 
     let url = serve_source_json(
-        r#"{"schema":1,"kind":"yizhuan-package","package":"https://example.test/data.zip","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
+        r#"{"schema":2,"package":{"url":"https://example.test/data.zip","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}"#,
     );
     let payload = serde_json::json!({ "url": url }).to_string();
     let (status, _, body) = send(
@@ -133,7 +133,8 @@ async fn data_source_config_roundtrip_and_origin_guard() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["configured"], true);
-    assert_eq!(body["kind"], "yizhuan-package");
+    assert_eq!(body["capabilities"]["packageImport"], true);
+    assert_eq!(body["capabilities"]["incrementalUpdate"], false);
     assert_eq!(body["url"], url);
 
     let (status, _, body) = send(state.clone(), "GET", "/api/data-source", None, &[]).await;

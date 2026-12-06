@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::data_source::{DataSourceConfig, validate_sha256};
+use crate::data_source::{PackageSource, validate_sha256};
 use crate::lulutong_update::AsyncUpdateBridge;
 use crate::snapshots::{ImportOptions, PackageImportSummary, import_package};
 
@@ -19,17 +19,14 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
     bridge: &B,
     cache_root: &Path,
     data_dir: &Path,
-    source: &DataSourceConfig,
+    source: &PackageSource,
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PackageImportSummary, String> {
-    let DataSourceConfig::YizhuanPackage {
-        package,
+    let PackageSource {
+        url: package,
         sha256,
         mirrors,
-    } = source
-    else {
-        return Err("当前数据源不是完整数据包".to_string());
-    };
+    } = source;
     validate_sha256(sha256)?;
     tokio::fs::create_dir_all(cache_root)
         .await

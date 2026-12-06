@@ -13,7 +13,7 @@ use train_core::{
     is_iso_date, search_product,
 };
 use train_host::data::TIMETABLE_FILE;
-use train_host::data_source::{self, DataSourceConfig};
+use train_host::data_source::{self, PreferredUpdate};
 use train_host::lulutong_update::AsyncNetworkBridge;
 use train_host::manifest::read_timetable_header_blocking;
 use train_host::package_update::install_package_source_async;
@@ -144,7 +144,7 @@ impl TrainFfi {
             .map_err(FfiError::new)?;
         let path = data_source::path_for_data_dir(&self.data_dir);
         runtime
-            .block_on(data_source::save_url_async(&path, url, config.kind()))
+            .block_on(data_source::save_config_async(&path, url, &config))
             .map_err(FfiError::new)?;
         data_source_status(&self.data_dir)
     }
@@ -173,8 +173,8 @@ impl TrainFfi {
             .parent()
             .unwrap_or(&self.data_dir)
             .join("cache");
-        match &loaded.config {
-            DataSourceConfig::Lulutong { .. } => {
+        match loaded.config.preferred_update() {
+            Some(PreferredUpdate::Lulutong(_)) => {
                 std::fs::create_dir_all(&self.data_dir).map_err(failure)?;
                 let runner = LocalUpdateRunner::with_tokio_pool(self.data_dir.clone(), cache_root);
                 let report = runtime
@@ -196,13 +196,13 @@ impl TrainFfi {
                 })
                 .to_string())
             }
-            DataSourceConfig::YizhuanPackage { .. } => {
+            Some(PreferredUpdate::Package(package)) => {
                 let summary = runtime
                     .block_on(install_package_source_async(
                         &AsyncNetworkBridge,
                         &cache_root,
                         &self.data_dir,
-                        &loaded.config,
+                        package,
                         &|_line| {},
                     ))
                     .map_err(FfiError::new)?;
@@ -215,6 +215,7 @@ impl TrainFfi {
                 })
                 .to_string())
             }
+            None => Err(FfiError::new("数据源没有可用的更新来源")),
         }
     }
 }
@@ -235,7 +236,7 @@ fn data_source_status(data_dir: &Path) -> Result<String, FfiError> {
         "configured": status.configured,
         "origin": status.origin,
         "url": status.url.as_deref().map(data_source::redact_url),
-        "kind": status.kind.map(|kind| kind.as_str()),
+        "capabilities": status.capabilities,
         "summary": status.summary,
         "path": status.path,
     })

@@ -138,11 +138,12 @@ yizhuan data source set https://example.com/source.json
 yizhuan update --apply
 ```
 
-数据源地址返回一个 `source.json`，里面再列出增量来源或完整数据包。设置保存在
+数据源地址返回一个 `source.json`，用 `origins`、`lulutong`、`package` 三段
+分别描述在线入口、增量来源和可选完整包。设置保存在
 `~/.local/state/yizhuan/数据源.json`，删除或替换 `data/` 不会丢。配置后，页面
 按钮或 `yizhuan update --apply` 会按需拉取；没有配置时只提示配置数据源，不会
-静默联网。`lulutong` 类型的数据源会生成时刻表、站台和站点清单等主数据；
-`yizhuan-package` 类型则导入完整数据包，两者都能从空目录开始。私有部署仍可用 `YIZHUAN_DATA_SOURCE_URL`、
+静默联网。`lulutong` 段会生成时刻表、站台和站点清单等主数据；`package` 段
+则导入完整数据包，两者都能从空目录开始。两份都存在时默认走增量更新。私有部署仍可用 `YIZHUAN_DATA_SOURCE_URL`、
 `YIZHUAN_LULUTONG_VERSION_URL` 和 `YIZHUAN_LULUTONG_DATA_URLS` 预置来源。
 
 ## 结构

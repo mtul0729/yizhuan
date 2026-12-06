@@ -55,33 +55,36 @@ yizhuan data source clear
 服务会先联网读取并校验 `source.json`，失败不会覆盖旧设置。设置保存在状态根的
 `数据源.json`，不在 `data/` 内；整包导入替换数据目录时不会丢失。
 
-增量来源：
+数据源文件按能力分组：
 
 ```json
 {
-  "schema": 1,
-  "kind": "lulutong",
-  "versionUrl": "https://example.com/version.json",
-  "dataUrls": ["https://example.com/an.db.zip"]
+  "schema": 2,
+  "origins": {
+    "kyfw": "https://example.com",
+    "mobile": "https://mobile.example.com",
+    "search": "https://search.example.com",
+    "web": "https://www.example.com"
+  },
+  "lulutong": {
+    "versionUrl": "https://example.com/version.json",
+    "dataUrls": ["https://example.com/an.db.zip"]
+  },
+  "package": {
+    "url": "https://example.com/data.zip",
+    "sha256": "64 位十六进制",
+    "mirrors": []
+  }
 }
 ```
 
-完整数据包来源：
-
-```json
-{
-  "schema": 1,
-  "kind": "yizhuan-package",
-  "package": "https://example.com/data.zip",
-  "sha256": "64 位十六进制",
-  "mirrors": ["https://mirror.example.com/data.zip"]
-}
-```
-
-`lulutong` 复用现有的版本比对、增量包下载、解包和物化流程；
-`yizhuan-package` 下载整包、校验 SHA-256、解包后按 `data import --force`
-导入。两者都只在用户显式保存数据源或触发更新时联网，不做后台自动拉取。
-URL 可以包含访问令牌，日志只打印协议与主机，不打印完整路径。
+`origins`、`lulutong`、`package` 至少存在一段。`origins` 的值只能是
+scheme + host + port，不能带接口路径；接口路径由程序维护。`lulutong` 复用现有
+的版本比对、增量包下载、解包和物化流程；`package` 下载整包、校验 SHA-256、
+解包后按 `data import --force` 导入。两者同时存在时默认走增量更新，完整包
+只作为唯一来源或显式导入。所有动作都只在用户显式保存数据源或触发更新时联网，
+不做后台自动拉取。URL 可以包含访问令牌，日志只打印协议与主机，不打印完整路径。
+schema 1 已不再支持，保存或更新前需要按 schema 2 重新生成来源文件。
 
 私有部署可以继续用环境变量预置来源：
 `YIZHUAN_DATA_SOURCE_URL` 指向 `source.json`；

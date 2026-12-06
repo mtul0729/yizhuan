@@ -105,7 +105,11 @@ export interface DataSourceStatus {
   configured: boolean;
   origin: 'file' | 'env' | 'none' | string;
   url: string | null;
-  kind: 'lulutong' | 'yizhuan-package' | null;
+  capabilities: {
+    incrementalUpdate: boolean;
+    packageImport: boolean;
+    onlineOrigins: string[];
+  };
   summary: string;
   path: string;
 }

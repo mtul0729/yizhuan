@@ -22,7 +22,7 @@ use train_core::{
 };
 
 use crate::blocking::{BlockingBridge, run as blocking_run};
-use crate::data_source::{self, DataSourceConfig};
+use crate::data_source::{self, PreferredUpdate};
 use crate::http_client;
 
 use crate::lulutong_main_data::{MainDataUpdate, write_main_data};
@@ -189,17 +189,21 @@ pub async fn prepare_update_async<B: AsyncUpdateBridge>(
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PreparedUpdate, String> {
     let source = data_source::resolve_async(bridge, data_dir).await?;
-    match source.config {
-        DataSourceConfig::Lulutong {
-            version_url,
-            data_urls,
-        } => {
-            prepare_update_with_source_async(bridge, cache_root, &version_url, &data_urls, log)
-                .await
+    match source.config.preferred_update() {
+        Some(PreferredUpdate::Lulutong(lulutong)) => {
+            prepare_update_with_source_async(
+                bridge,
+                cache_root,
+                &lulutong.version_url,
+                &lulutong.data_urls,
+                log,
+            )
+            .await
         }
-        DataSourceConfig::YizhuanPackage { .. } => {
+        Some(PreferredUpdate::Package(_)) => {
             Err("当前数据源是完整数据包，请使用一键更新或导入数据包。".to_string())
         }
+        None => Err("数据源没有可用的更新来源".to_string()),
     }
 }
 

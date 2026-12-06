@@ -12,7 +12,7 @@ use train_core::lulutong::count_timetable_file_trains;
 use train_core::snapshot_commit::StagedSnapshotCommit;
 use train_host::blocking::TokioBlockingBridge;
 use train_host::data::{absolute_path, resolve_writable_data_dir, update_cache_dir};
-use train_host::data_source::{self, DataSourceConfig};
+use train_host::data_source::{self, DataSourceConfig, PackageSource, PreferredUpdate};
 use train_host::lulutong_update::{
     AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_with_source_async,
 };
@@ -152,13 +152,18 @@ fn run_update(args: &UpdateArgs, options: &UpdateOptions<'_>) -> Result<ExitCode
         install_signal_rollback(data_dir, path, done.clone(), log.as_ref());
     }
 
-    let result = match options.source {
-        DataSourceConfig::Lulutong { .. } => {
+    let result = match options.source.preferred_update() {
+        Some(PreferredUpdate::Lulutong(_)) => {
             update_work_dir(options, &work_dir, before.clone(), snapshot.as_deref())
         }
-        DataSourceConfig::YizhuanPackage { .. } => {
-            update_package_work_dir(options, &work_dir, before.clone(), snapshot.as_deref())
-        }
+        Some(PreferredUpdate::Package(package)) => update_package_work_dir(
+            options,
+            package,
+            &work_dir,
+            before.clone(),
+            snapshot.as_deref(),
+        ),
+        None => bail!("数据源没有可用的更新来源"),
     };
     done.store(true, Ordering::SeqCst);
 
@@ -230,18 +235,14 @@ fn update_work_dir(
         .with_context(|| format!("打开快照数据库失败：{}", db_path.display()))?;
 
     let mut staged = StagedSnapshotCommit::new(service_date).map_err(anyhow::Error::msg)?;
-    let DataSourceConfig::Lulutong {
-        version_url,
-        data_urls,
-    } = options.source
-    else {
+    let Some(PreferredUpdate::Lulutong(lulutong)) = options.source.preferred_update() else {
         bail!("内部错误：增量更新收到非路路通数据源");
     };
     let prepared = block_on(prepare_update_with_source_async(
         &AsyncNetworkBridge,
         cache_dir,
-        version_url,
-        data_urls,
+        &lulutong.version_url,
+        &lulutong.data_urls,
         &|line| log(line),
     ))
     .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;
@@ -329,6 +330,7 @@ fn update_work_dir(
 
 fn update_package_work_dir(
     options: &UpdateOptions<'_>,
+    package: &PackageSource,
     work_dir: &Path,
     before: Option<TimetableSummary>,
     snapshot: Option<&Path>,
@@ -339,7 +341,7 @@ fn update_package_work_dir(
         &AsyncNetworkBridge,
         options.cache_dir,
         work_dir,
-        options.source,
+        package,
         log.as_ref(),
     ))
     .map_err(|error| anyhow::anyhow!("导入完整数据包失败：{error}"))?;

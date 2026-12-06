@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::blocking::{BlockingBridge, TokioBlockingBridge, run as blocking_run};
 use crate::data::TIMETABLE_FILE;
-use crate::data_source::{self, DataSourceConfig};
+use crate::data_source::{self, PreferredUpdate};
 use crate::lulutong_update::{
     AsyncNetworkBridge, AsyncUpdateBridge, LuLuTongMaterializer, prepare_update_with_source_async,
 };
@@ -80,31 +80,30 @@ impl UpdateRunner for LocalUpdateRunner {
         };
         logs.lock()
             .unwrap()
-            .push(format!("数据源：{}", source.config.kind().summary()));
-        let prepared = match &source.config {
-            DataSourceConfig::Lulutong {
-                version_url,
-                data_urls,
-            } => match prepare_update_with_source_async(
-                self.network.as_ref(),
-                &self.cache_dir,
-                version_url,
-                data_urls,
-                &log,
-            )
-            .await
-            {
-                Ok(prepared) => prepared,
-                Err(message) => {
-                    return Ok(failed_report(&request.service_date, &logs, &message));
+            .push(format!("数据源：{}", source.config.summary()));
+        let prepared = match source.config.preferred_update() {
+            Some(PreferredUpdate::Lulutong(lulutong)) => {
+                match prepare_update_with_source_async(
+                    self.network.as_ref(),
+                    &self.cache_dir,
+                    &lulutong.version_url,
+                    &lulutong.data_urls,
+                    &log,
+                )
+                .await
+                {
+                    Ok(prepared) => prepared,
+                    Err(message) => {
+                        return Ok(failed_report(&request.service_date, &logs, &message));
+                    }
                 }
-            },
-            DataSourceConfig::YizhuanPackage { .. } => {
+            }
+            Some(PreferredUpdate::Package(package)) => {
                 let summary = match install_package_source_async(
                     self.network.as_ref(),
                     &self.cache_dir,
                     &self.data_dir,
-                    &source.config,
+                    package,
                     &log,
                 )
                 .await
@@ -131,6 +130,13 @@ impl UpdateRunner for LocalUpdateRunner {
                     outcome,
                     logs: logs.lock().unwrap().clone(),
                 });
+            }
+            None => {
+                return Ok(failed_report(
+                    &request.service_date,
+                    &logs,
+                    "数据源没有可用的更新来源",
+                ));
             }
         };
         let mut staged =
@@ -219,8 +225,6 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::data_source::SourceKind;
-
     const NOW: i64 = 1_798_761_600_000; // 2026-12-01T00:00:00Z
 
     struct ScriptedNetwork {
@@ -339,20 +343,17 @@ mod tests {
         let data_dir = root.join("data");
         let cache_dir = root.join("cache");
         let source_url = "http://example.test/source.json";
-        data_source::save_url_async(
-            &data_source::path_for_data_dir(&data_dir),
-            source_url,
-            SourceKind::Lulutong,
-        )
-        .await
-        .unwrap();
+        data_source::save_url_async(&data_source::path_for_data_dir(&data_dir), source_url)
+            .await
+            .unwrap();
 
         let network = Arc::new(ScriptedNetwork {
             source: r#"{
-              "schema": 1,
-              "kind": "lulutong",
-              "versionUrl": "http://example.test/android.ver",
-              "dataUrls": ["http://example.test/an.db.zip"]
+              "schema": 2,
+              "lulutong": {
+                "versionUrl": "http://example.test/android.ver",
+                "dataUrls": ["http://example.test/an.db.zip"]
+              }
             }"#
             .to_string(),
             version: r#""version":{"data":"20261205"},"dataUrl":["http://example.test/an.db.zip"]"#
