@@ -12,6 +12,7 @@ packages/ui-web/.dev-data/
 
 data/base/snapshots.db*
 data/base/设置.ini
+data/base/state/
 
 # Build output
 result

@@ -12,6 +12,11 @@
 git clone https://github.com/mtul0729/yizhuan.git
 cd yizhuan
 cargo build -p train-cli
+curl -L -o /tmp/yizhuan-state.tar.gz \
+  https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
+mkdir -p /tmp/yizhuan-state
+tar -xzf /tmp/yizhuan-state.tar.gz -C /tmp/yizhuan-state
+target/debug/yizhuan data import --from /tmp/yizhuan-state/state
 ```
 
 然后在这个目录里对 agent 说“帮我规划下周末北京去杭州，别太折腾”。agent 会自动读取
@@ -137,8 +142,10 @@ Windows PowerShell 5.1。
 - `packages/ui-web/scripts/build.ts`：Bun.build 生产构建，产出 `dist/`。
 - `.agents/skills/yizhuan-travel/`：面向 agent 的出行规划与数据运维 skill，
   覆盖全部 CLI 命令；在仓库根目录启动 Codex 即自动发现。
-- `data/base/`：冻结的演示 / 测试种子；日期快照统一存 `<数据目录>/snapshots.db`，
-  用种子目录读数据时改存本机 state。
+- `data/base/`：冻结的演示 / 测试种子。完整状态种子体积较大，不随 Git 仓库
+  分发，而是作为 GitHub Release asset 单独打包；下载解压后用
+  `yizhuan data import --from <解压目录>/state` 导入本机
+  `<数据目录>/snapshots.db`。
 
 核心数据加载顺序：站名 → 经纬度 → 时刻表 → 补站 → 双编号分组 →
 同城关系。浏览器首屏只下载页面壳和基础数据，搜索与快照读取都在服务端完成。

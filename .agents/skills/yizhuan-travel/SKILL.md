@@ -61,6 +61,7 @@ yizhuan snapshots list --json
 | 查某站在日期区间内的发车 | `snapshots station <站名> --from ... --to ...` |
 | 核验某站某日开行状态 | `snapshots status --date ... --station ...` |
 | 更新时刻表 | `update`（默认 dry-run） |
+| 导出 / 导入完整状态种子 | `data export`、`data import` |
 | 校验数据、查来源 | `data-check`、`provenance` |
 
 `search` 本身也接受 `--mode multi` 和 `--mode split`，搜索算法与独立命令等价；独立
@@ -263,6 +264,33 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 `snapshots sync`、`status`、`train`、`discover`、`identity` 默认写本机 state，不接受
 仓库种子目录作为写入目标。快照窗口默认带回看 2 天，`--days` 控制最晚到达日。
 
+### 种子导出与导入
+
+- 完整状态种子不随仓库分发，而是 GitHub Release asset。当前包
+  `state-2026-12-06` 约 1.8 MB：
+  `https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz`
+- 本机没有快照、需要初始化时，先告诉用户要下载约 1.8 MB 并写入本机 state，
+  然后执行：
+
+  ```bash
+  curl -L -o /tmp/yizhuan-state.tar.gz https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
+  mkdir -p /tmp/yizhuan-state
+  tar -xzf /tmp/yizhuan-state.tar.gz -C /tmp/yizhuan-state
+  yizhuan data import --from /tmp/yizhuan-state/state
+  ```
+
+- `yizhuan data import --from <目录>/state`：把完整状态种子导入本机 state 的空库，
+  适合新克隆后初始化日期快照；目标库非空会拒绝。
+- `yizhuan data export --profile seed --date YYYY-MM-DD --out artifacts/state --force`：
+  仅维护者使用；从本机 state 导出某个基线日，输出目录已被 Git 忽略。会覆盖非空
+  输出目录，执行前先确认。
+- 维护者打包发布：`bash scripts/package-state.sh YYYY-MM-DD`，生成
+  `artifacts/yizhuan-state-YYYY-MM-DD.tar.gz` 和同名 `.sha256`。
+- 种子包含站点身份、基线快照元数据、结构化车次 / 停站和车次身份，不含
+  `train_override.text`、逐车状态、查询历史、Cookie 或账号。
+- 导出只读源库并要求 schema 已是当前 v12；导入校验 manifest、SHA-256、行数、
+  `bundleId`、主键和内容哈希，失败时整体回滚。
+
 ### 更新时刻表
 
 `yizhuan update` 默认 dry-run：下载、解析并报告差异，不写数据。只有用户明确要求
@@ -279,8 +307,9 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 ## 写入与错误处理
 
 规划阶段默认只读；`search --sync`、`snapshots sync/enqueue/prune/train/discover/identity/status`、
-`update --apply`、`data-check --write-manifest` 会写本地数据，执行前先在回复里说明
-将要改变什么。删除类命令（`snapshots prune`）尤其要先确认。
+`update --apply`、`data-check --write-manifest`、`data export`、`data import` 会写本地
+数据或输出目录，执行前先在回复里说明将要改变什么。删除类命令（`snapshots prune`）
+尤其要先确认。
 
 所有查询和盘点命令加 `--json`；需要参数错误也返回 JSON 时设 `YIZHUAN_JSON=1`。
 退出码 `2` 表示参数错误，读 `code=invalid_args`，按 `usage` 修正后重试，不要原样重试；

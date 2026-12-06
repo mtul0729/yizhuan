@@ -1,3 +1,4 @@
+mod data_bundle;
 mod data_check;
 mod hubs;
 mod online;
@@ -8,6 +9,7 @@ mod search;
 mod snapshots;
 mod update;
 
+pub(crate) use data_bundle::run_data;
 pub(crate) use data_check::run as run_data_check;
 pub(crate) use hubs::run_hubs;
 pub(crate) use online::run_online;

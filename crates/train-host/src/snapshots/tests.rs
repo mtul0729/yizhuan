@@ -8,3 +8,4 @@ mod paths_tests;
 mod read_tests;
 mod schema_tests;
 mod source_tests;
+mod state_bundle_tests;

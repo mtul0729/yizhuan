@@ -10,6 +10,7 @@ mod read;
 mod schema;
 mod shared;
 mod source;
+mod state_bundle;
 
 pub use departures::{SqliteStationDepartureStore, StationDepartureQuery, StationDepartureRow};
 pub use discovery::{
@@ -24,8 +25,12 @@ pub use read::{
     SnapshotNearestView, SnapshotReadError, SnapshotRecordView, SnapshotWindowView, WindowQuery,
     read_nearest, read_window,
 };
-pub use schema::{SNAPSHOTS_SCHEMA_VERSION, open_snapshots_db};
+pub use schema::{SNAPSHOTS_SCHEMA_VERSION, open_snapshots_db, open_snapshots_db_read_only};
 pub use source::SqliteSnapshotSource;
+pub use state_bundle::{
+    BUNDLE_SCHEMA_VERSION, BundleKind, BundleManifest, BundleTable, ExportOptions, ExportSummary,
+    ImportSummary, export_bundle, import_bundle,
+};
 
 #[cfg(test)]
 mod tests;

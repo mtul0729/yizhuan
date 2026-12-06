@@ -287,6 +287,89 @@ yizhuan provenance --kind manual-stop --all
 `snapshots sync --force` 只绕过 TTL 和失败退避，不绕过 `--budget`，也不会抢占正在
 执行的任务。整日时刻表主源仍是路路通；12306 用于单趟停站、开行状态和在线增强。
 
+## 状态种子包（独立发布包）
+
+完整状态种子不放进 Git 仓库：29 MB 的 JSONL 会放大每次克隆。维护者从本机状态库
+导出后压成 `tar.gz`，作为 GitHub Release asset 单独发布；仓库只保留导出 / 导入
+代码和打包脚本。
+
+包内是一个 `state/` 目录，把 `snapshots.db` 的结构化事实投影成可 diff、可审计
+的文本：
+
+```text
+state/
+├── manifest.json
+├── station_identity.jsonl
+├── dated_snapshot.jsonl
+├── train_schedule.jsonl
+├── train_stop.jsonl
+└── train_identity.jsonl
+```
+
+`manifest.json` 是唯一入口，字段使用 camelCase：
+
+- `bundleSchemaVersion`：种子包布局版本（当前 1），与数据库 schema 分开演进。
+- `stateSchemaVersion`：对应的 `snapshots.db` schema（当前 12）。
+- `kind`：`seed` 是维护者审核后的完整基线；`candidate` 留给后续增量批次。
+- `bundleId`：`sha256:` 前缀，覆盖布局版本、schema 版本和按表名排序后的
+  `name + sha256`，不覆盖 `generatedAt`。
+- `baseBundleId`：候选批次指向基线；完整种子为空。
+- `generatedAt`、`dataVersion`、`serviceDate`：导出时间、时刻表版本和唯一基线服务日。
+- `tables[]`：每张表的 `name`、`file`、`rows`、`size`、`sha256`。
+
+每个 `.jsonl` 一行一个 JSON 对象，字段名与 SQLite 列名一致；读取器拒绝 BOM、
+CRLF、空行、缺字段、多字段和非法 JSON。完整种子固定包含 5 张表：
+
+| 表 | 内容 |
+| --- | --- |
+| `station_identity` | 站名到三位电报码，及来源、更新时间、来源优先级 |
+| `dated_snapshot` | 唯一基线服务日的元数据；`text` 不入种子，导入时由结构化表行物化 |
+| `train_schedule` | 每个车次的 `train_no`、停运标记、来源和 revision |
+| `train_stop` | 逐站停靠，`stop_sequence` 从 0 连续递增 |
+| `train_identity` | 已核验车次的 12306 `train_no`；`snapshot_revision` 导入时绑定基线 revision |
+
+完整种子不包含 `train_override.text`、`derived_provenance`、逐车开行状态、
+查询历史、`run_id`、Cookie、账号或 `station_departure`。`station_departure`
+导入后从 `train_stop` 重建；结构化表行是事实源，覆盖块只作为审核证据。
+
+导出只读打开本机状态库，要求 schema 已经是当前 v12，不会顺手迁移源库；先写
+临时目录，再整体替换输出目录，非空目录需要 `--force`。导入只接受空库，校验
+manifest、文件大小、SHA-256、行数、`bundleId`、基线日、主键、停站序号、电报码
+和正文内容哈希后，在单个事务里写入并重建按站索引。
+
+当前发布包是 `state-2026-12-06`，压缩后约 1.8 MB：
+
+```text
+https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
+```
+
+```bash
+# 用户：下载、解压并导入本机 state（默认 <数据目录>/snapshots.db）
+curl -L -o /tmp/yizhuan-state.tar.gz \
+  https://github.com/mtul0729/yizhuan/releases/download/state-2026-12-06/yizhuan-state-2026-12-06.tar.gz
+mkdir -p /tmp/yizhuan-state
+tar -xzf /tmp/yizhuan-state.tar.gz -C /tmp/yizhuan-state
+yizhuan data import --from /tmp/yizhuan-state/state
+
+# 维护者：从本机 state 导出并打包，默认写入 ignored 的 artifacts/
+bash scripts/package-state.sh 2026-12-06
+
+# 发布新包
+gh release create state-2026-12-06 \
+  artifacts/yizhuan-state-2026-12-06.tar.gz \
+  artifacts/yizhuan-state-2026-12-06.tar.gz.sha256 \
+  --title "状态种子 2026-12-06" \
+  --notes "完整状态种子，不含查询历史、Cookie 或账号信息。"
+
+# 导入到显式数据库或临时目录
+yizhuan data import --from /tmp/yizhuan-state/state --db /tmp/yizhuan/snapshots.db
+```
+
+`data export` 的默认输出目录是 `artifacts/state`，该目录已被 Git 忽略。新克隆
+的仓库不再自带状态种子；首次使用先下载发布包。`data import` 是可重复的本地
+初始化步骤，不是每次查询都要跑。导入后的库可以直接用于 `search --date`、
+`snapshots list` 和按站查询，不需要先联网。
+
 ## 数据来源与可信度层级
 
 数据分三类来源，冲突按固定顺序合并；短时缓存不是来源，不能当时刻表事实。

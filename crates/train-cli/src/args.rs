@@ -50,6 +50,8 @@ pub(crate) enum Command {
     Update(UpdateArgs),
     /// 生成或校验数据清单
     DataCheck(DataCheckArgs),
+    /// 导出或导入完整状态种子包
+    Data(DataArgs),
     /// 盘点派生数据来源与优先级
     Provenance(ProvenanceArgs),
 }
@@ -70,6 +72,7 @@ impl Command {
             Self::Snapshots(args) => args.command.json(),
             Self::Update(args) => args.json,
             Self::DataCheck(args) => args.json,
+            Self::Data(args) => args.command.json(),
             Self::Provenance(args) => args.json,
         }
     }
@@ -264,6 +267,77 @@ pub(crate) struct DataCheckArgs {
     /// 把警告也视为失败
     #[arg(long)]
     pub(crate) strict: bool,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DataArgs {
+    #[command(subcommand)]
+    pub(crate) command: DataCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum DataCommand {
+    /// 从本机状态库导出完整种子包
+    Export(DataExportArgs),
+    /// 把完整种子包导入空状态库
+    Import(DataImportArgs),
+}
+
+impl DataCommand {
+    pub(crate) fn json(&self) -> bool {
+        match self {
+            Self::Export(args) => args.json,
+            Self::Import(args) => args.json,
+        }
+    }
+}
+
+/// 种子包类型；候选批次的导出与导入留给后续 RFC。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum DataProfile {
+    Seed,
+    Candidate,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DataExportArgs {
+    /// 种子包类型；当前只支持 seed
+    #[arg(long, value_enum, default_value_t = DataProfile::Seed)]
+    pub(crate) profile: DataProfile,
+    /// 基线服务日 YYYY-MM-DD
+    #[arg(long)]
+    pub(crate) date: String,
+    /// 输出目录
+    #[arg(long, default_value = "artifacts/state")]
+    pub(crate) out: PathBuf,
+    /// 数据目录；用于解析默认快照库
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 快照数据库；默认按数据目录解析
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
+    /// 覆盖非空输出目录
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// 输出 JSON
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DataImportArgs {
+    /// 种子包目录
+    #[arg(long = "from", default_value = "artifacts/state")]
+    pub(crate) source: PathBuf,
+    /// 数据目录；用于解析默认快照库
+    #[arg(long, default_value = "data/base")]
+    pub(crate) data_dir: PathBuf,
+    /// 目标快照数据库；默认按数据目录解析
+    #[arg(long)]
+    pub(crate) db: Option<PathBuf>,
     /// 输出 JSON
     #[arg(long)]
     pub(crate) json: bool,

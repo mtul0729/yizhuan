@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use train_core::{enrich_snapshot_identity, snapshot_content_hash};
 
 use super::shared::{load_station_codes_on, load_train_nos_on, rebuild_schedules_on};
@@ -514,6 +514,26 @@ pub fn open_snapshots_db(path: &Path) -> Result<Connection> {
         SNAPSHOT_MIGRATIONS[version as usize](&transaction)?;
         transaction.execute_batch(&format!("PRAGMA user_version = {}", version + 1))?;
         transaction.commit()?;
+    }
+    Ok(conn)
+}
+
+/// 只读打开已存在的 `snapshots.db`，并拒绝跨 schema 版本导出。
+///
+/// 导出种子不允许触发迁移：源库必须已经是当前 schema，避免只读操作
+/// 悄悄改变维护者本机状态。
+pub fn open_snapshots_db_read_only(path: &Path) -> Result<Connection> {
+    if !path.is_file() {
+        bail!("找不到快照数据库：{}", path.display());
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("打开快照数据库失败：{}", path.display()))?;
+    conn.execute_batch("PRAGMA busy_timeout = 3000;")?;
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if current != SNAPSHOTS_SCHEMA_VERSION {
+        bail!(
+            "快照库 schema 版本为 {current}，导出需要 {SNAPSHOTS_SCHEMA_VERSION}；请先运行一次普通命令完成迁移"
+        );
     }
     Ok(conn)
 }
