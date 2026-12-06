@@ -66,12 +66,13 @@ data class AppUiState(
     val dataStatus: DataStatusUi = DataStatusUi(),
     val sourceStatus: SourceStatusUi = SourceStatusUi(),
     val sourceUrl: String = "",
-    val from: String = "",
-    val to: String = "",
+    val originCandidates: List<String> = emptyList(),
+    val destinationCandidates: List<String> = emptyList(),
     val date: String = "",
     val minTransferMinutes: Int = 15,
     val lastQueryFrom: String = "",
     val lastQueryTo: String = "",
+    val recentQueries: List<RecentQuery> = emptyList(),
     val resultText: String = "",
     val searchOutcome: SearchOutcomeDto? = null,
     val searchRawJson: String = "",
@@ -83,4 +84,7 @@ data class AppUiState(
     val searchMessage: ActionMessage? = null,
     val pendingZip: PendingZip? = null,
     val stationPicker: StationPickerUi = StationPickerUi(),
-)
+) {
+    val from: String get() = originCandidates.firstOrNull().orEmpty()
+    val to: String get() = destinationCandidates.firstOrNull().orEmpty()
+}

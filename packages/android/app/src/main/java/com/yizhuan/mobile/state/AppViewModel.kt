@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import com.yizhuan.mobile.data.PackageDirectoryCopier
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
@@ -21,21 +22,45 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-class AppViewModel(application: Application) : AndroidViewModel(application) {
+class AppViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle,
+) : AndroidViewModel(application) {
     private val ffi by lazy {
         TrainFfi(File(application.filesDir, "data").absolutePath)
     }
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val suggestVersion = AtomicInteger(0)
-    private val recentPrefs by lazy {
-        getApplication<Application>().getSharedPreferences(
+    private val formStore by lazy {
+        SearchFormStore(
+            getApplication<Application>().getSharedPreferences(
             "station-picker",
             Application.MODE_PRIVATE,
+            ),
         )
     }
-    private var progressPoller: Runnable? = null
-    private val mutableUiState = MutableStateFlow(AppUiState())
+    private val formState = SearchFormSavedState(savedStateHandle)
+    private val initialForm = formState.restore()
+    private val mutableUiState = MutableStateFlow(
+        AppUiState(
+            originCandidates = initialForm.originCandidates,
+            destinationCandidates = initialForm.destinationCandidates,
+            date = initialForm.date,
+            minTransferMinutes = initialForm.minTransferMinutes,
+            recentQueries = formStore.recentQueries(),
+        ),
+    )
+    private val progressPoller = ProgressPoller(
+        handler = mainHandler,
+        readProgress = { ffi.lastProgress() },
+        isBusy = { mutableUiState.value.busy },
+        onProgress = { message ->
+            mutableUiState.update {
+                if (it.busy) it.copy(busyMessage = message) else it
+            }
+        },
+    )
     val uiState = mutableUiState.asStateFlow()
 
     init {
@@ -43,15 +68,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onFromChanged(value: String) {
-        mutableUiState.update { it.copy(from = value) }
+        updateForm { it.copy(originCandidates = replacePrimary(it.originCandidates, value)) }
     }
 
     fun onToChanged(value: String) {
-        mutableUiState.update { it.copy(to = value) }
+        updateForm {
+            it.copy(destinationCandidates = replacePrimary(it.destinationCandidates, value))
+        }
     }
 
     fun onDateChanged(value: String) {
-        mutableUiState.update { it.copy(date = value) }
+        updateForm { it.copy(date = value) }
     }
 
     fun openStationPicker(target: StationTarget) {
@@ -61,7 +88,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 stationPicker = StationPickerUi(
                     target = target,
-                    recent = readRecentStations(),
+                    recent = formStore.recentStations(),
                 ),
             )
         }
@@ -124,7 +151,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (suggestion.isCity) {
             toggleCity(suggestion.name)
         } else {
-            selectStation(suggestion.name)
+            addStationCandidate(suggestion.name)
         }
     }
 
@@ -143,17 +170,76 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectStation(name: String) {
+    fun addStationCandidate(name: String) {
         val station = name.trim()
         if (station.isEmpty()) return
         val target = mutableUiState.value.stationPicker.target ?: return
+        val state = mutableUiState.value
+        val current = when (target) {
+            StationTarget.From -> state.originCandidates
+            StationTarget.To -> state.destinationCandidates
+        }
+        val mutation = addCandidate(current, station)
+        if (mutation.error != null) {
+            mutableUiState.update {
+                it.copy(stationPicker = it.stationPicker.copy(error = mutation.error))
+            }
+            return
+        }
         suggestVersion.incrementAndGet()
-        val recent = rememberRecentStation(station)
-        mutableUiState.update {
+        val recent = formStore.rememberStation(station)
+        val next = when (target) {
+            StationTarget.From -> state.copy(originCandidates = mutation.candidates)
+            StationTarget.To -> state.copy(destinationCandidates = mutation.candidates)
+        }.copy(
+            stationPicker = state.stationPicker.copy(
+                query = "",
+                suggestions = emptyList(),
+                suggesting = false,
+                expandedCities = emptySet(),
+                error = null,
+                recent = recent,
+            ),
+            searchMessage = null,
+        )
+        mutableUiState.value = next
+        persistForm(next)
+    }
+
+    fun removeCandidate(target: StationTarget, name: String) {
+        updateForm { state ->
+            when (target) {
+                StationTarget.From ->
+                    state.copy(originCandidates = dropCandidate(state.originCandidates, name))
+                StationTarget.To ->
+                    state.copy(
+                        destinationCandidates = dropCandidate(
+                            state.destinationCandidates,
+                            name,
+                        ),
+                    )
+            }.copy(searchMessage = null)
+        }
+    }
+
+    fun swapStations() {
+        updateForm { state ->
+            val (origin, destination) =
+                swapCandidates(state.originCandidates, state.destinationCandidates)
+            state.copy(
+                originCandidates = origin,
+                destinationCandidates = destination,
+                searchMessage = null,
+            )
+        }
+    }
+
+    fun applyRecentQuery(query: RecentQuery) {
+        updateForm {
             it.copy(
-                from = if (target == StationTarget.From) station else it.from,
-                to = if (target == StationTarget.To) station else it.to,
-                stationPicker = StationPickerUi(recent = recent),
+                originCandidates = query.originCandidates,
+                destinationCandidates = query.destinationCandidates,
+                date = query.date,
                 searchMessage = null,
             )
         }
@@ -208,7 +294,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 importMessage = null,
             )
         }
-        startProgressPolling()
+        progressPoller.start()
         executor.execute {
             val application = getApplication<Application>()
             val staging = File(
@@ -328,7 +414,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 importMessage = null,
             )
         }
-        startProgressPolling()
+        progressPoller.start()
         executor.execute {
             try {
                 val summary = JSONObject(ffi.importPackageZip(pending.path))
@@ -402,7 +488,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 sourceMessage = null,
             )
         }
-        startProgressPolling()
+        progressPoller.start()
         executor.execute {
             try {
                 val summary = JSONObject(ffi.connectDataSource(url, true))
@@ -497,7 +583,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 sourceMessage = null,
             )
         }
-        startProgressPolling()
+        progressPoller.start()
         executor.execute {
             try {
                 val summary = JSONObject(ffi.updateFromSource())
@@ -532,19 +618,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun runSearch() {
         val state = mutableUiState.value
         if (state.busy) return
-        val from = state.from.trim()
-        val to = state.to.trim()
-        if (from.isEmpty() || to.isEmpty()) {
+        val originCandidates = state.originCandidates
+        val destinationCandidates = state.destinationCandidates
+        val candidateError =
+            validateCandidates(originCandidates, "出发站")
+                ?: validateCandidates(destinationCandidates, "目的站")
+        if (candidateError != null) {
             mutableUiState.update {
                 it.copy(
-                    searchMessage = ActionMessage(
-                        "请填写出发站和目的站。",
-                        StatusTone.Error,
-                    ),
+                    searchMessage = ActionMessage(candidateError, StatusTone.Error),
                 )
             }
             return
         }
+        val from = originCandidates.first()
+        val to = destinationCandidates.first()
         if (!state.dataStatus.ready) {
             mutableUiState.update {
                 it.copy(
@@ -578,8 +666,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         mode = SearchMode.NORMAL,
                         slack = 0,
                         mobile = true,
-                        originCandidates = null,
-                        destinationCandidates = null,
+                        originCandidates = originCandidates.takeIf { it.size > 1 },
+                        destinationCandidates = destinationCandidates.takeIf { it.size > 1 },
                     ),
                 )
                 when (val parsed = SearchOutcomeDto.parse(rawJson)) {
@@ -595,6 +683,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             text + "\n\n" + notices.joinToString("\n")
                         }
+                        val recent = rememberRecentQuery(
+                            formStore.recentQueries(),
+                            RecentQuery(
+                                originCandidates = originCandidates,
+                                destinationCandidates = destinationCandidates,
+                                date = state.date.trim(),
+                            ),
+                        )
+                        formStore.saveRecentQueries(recent)
                         mutableUiState.update {
                             it.copy(
                                 resultText = output,
@@ -603,6 +700,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 searchDiagnostic = null,
                                 lastQueryFrom = from,
                                 lastQueryTo = to,
+                                recentQueries = recent,
                                 busy = false,
                                 busyMessage = "",
                             )
@@ -644,7 +742,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun relaxTransfer() {
         if (mutableUiState.value.busy) return
-        mutableUiState.update {
+        updateForm {
             it.copy(minTransferMinutes = (it.minTransferMinutes - 5).coerceAtLeast(5))
         }
         runSearch()
@@ -666,60 +764,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun readRecentStations(): List<String> =
-        recentPrefs.getString(KEY_RECENT_STATIONS, "")
-            .orEmpty()
-            .split('\n')
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinct()
-            .take(MAX_RECENT_STATIONS)
-
-    private fun rememberRecentStation(station: String): List<String> {
-        val recent = (listOf(station) + readRecentStations())
-            .distinct()
-            .take(MAX_RECENT_STATIONS)
-        recentPrefs.edit()
-            .putString(KEY_RECENT_STATIONS, recent.joinToString("\n"))
-            .apply()
-        return recent
+    private fun persistForm(state: AppUiState) {
+        formState.persist(state)
     }
 
-    private fun startProgressPolling() {
-        stopProgressPolling()
-        val baseline = runCatching { ffi.lastProgress() }.getOrDefault("")
-        val poller = object : Runnable {
-            override fun run() {
-                if (!mutableUiState.value.busy) {
-                    progressPoller = null
-                    return
-                }
-                val progress = runCatching { ffi.lastProgress() }.getOrDefault("")
-                if (progress.isNotBlank() && progress != baseline) {
-                    mutableUiState.update {
-                        if (it.busy) it.copy(busyMessage = progress) else it
-                    }
-                }
-                mainHandler.postDelayed(this, 500)
-            }
-        }
-        progressPoller = poller
-        mainHandler.postDelayed(poller, 400)
+    private fun updateForm(transform: (AppUiState) -> AppUiState) {
+        val next = transform(mutableUiState.value)
+        mutableUiState.value = next
+        persistForm(next)
     }
 
-    private fun stopProgressPolling() {
-        progressPoller?.let(mainHandler::removeCallbacks)
-        progressPoller = null
+    private fun replacePrimary(candidates: List<String>, value: String): List<String> {
+        val name = value.trim()
+        if (name.isEmpty()) return emptyList()
+        return listOf(name) + candidates.drop(1).filterNot { it == name }
     }
 
     override fun onCleared() {
-        stopProgressPolling()
+        progressPoller.stop()
         executor.shutdownNow()
         super.onCleared()
     }
 
-    private companion object {
-        const val KEY_RECENT_STATIONS = "recent-stations"
-        const val MAX_RECENT_STATIONS = 6
-    }
 }

@@ -127,7 +127,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
             onDismiss = viewModel::closeStationPicker,
             onQueryChanged = viewModel::onStationQueryChanged,
             onSuggestionClick = viewModel::onStationSuggestionClick,
-            onStationSelect = viewModel::selectStation,
+            onStationSelect = viewModel::addStationCandidate,
             onToggleCity = viewModel::toggleCity,
         )
     }
