@@ -15,8 +15,9 @@ nix develop .#android --command bash -lc '
 ```
 
 `build-ffi.sh` 交叉编译 `train-ffi`、生成 Kotlin 绑定，并把 `.so` 放到
-`app/src/main/jniLibs/<abi>/`。`data/base` 通过 Gradle assets 只读引用仓库
-根目录的数据，APK 首次启动时复制到应用私有目录。
+`app/src/main/jniLibs/<abi>/`。Gradle 只把 `dataFiles.ts` 中 `bundled` 角色的
+文件暂存到 `generated/dataAssets`，APK 首次启动时复制到应用私有目录。
+`snapshots.db` 与运行态文件默认不会进入 APK。
 
 需要非空快照冒烟时，可以把临时数据目录传给 Gradle：
 
@@ -24,7 +25,8 @@ nix develop .#android --command bash -lc '
 gradle :app:assembleDebug -PdataDir=/tmp/android-smoke-data
 ```
 
-该目录下同样要有 `base/`；里面的 `snapshots.db` 可以是测试库。
+该目录下同样要有 `base/`。默认只打包基础数据；需要非空快照冒烟时显式加
+`-PincludeRuntimeDb=true`，该选项仅供内部测试，不得用于可分发 APK。
 
 ## 安装与冒烟
 

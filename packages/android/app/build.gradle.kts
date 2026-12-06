@@ -3,6 +3,48 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// 与 packages/data-manifest/src/dataFiles.ts 的 bundled 角色保持一致。
+// Android 不直接引用整个 data 目录，避免 snapshots.db 或运行态文件进 APK。
+val requiredDataFiles = listOf(
+    "列车时刻表.txt",
+    "车次双编号.txt",
+    "站台信息.txt",
+    "全国火车站列表.txt",
+    "火车站经纬度.txt",
+    "同城车站.txt",
+    "同城换乘时间.txt",
+    "假同城车站.txt",
+    "普速卧铺规则.txt",
+    "手动停靠站.txt",
+)
+val optionalDataFiles = listOf("数据清单.json")
+val dataDirProvider = providers.gradleProperty("dataDir")
+    .map { file(it) }
+    .orElse(providers.provider { rootProject.file("../../data") })
+val includeRuntimeDb = providers.gradleProperty("includeRuntimeDb")
+    .map { it.toBoolean() }
+    .orElse(false)
+
+val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
+    from(dataDirProvider.map { File(it, "base") }) {
+        requiredDataFiles.forEach { include(it) }
+        optionalDataFiles.forEach { include(it) }
+        if (includeRuntimeDb.get()) {
+            include("snapshots.db")
+        }
+    }
+    into(layout.buildDirectory.dir("generated/dataAssets/base"))
+    doFirst {
+        val base = File(dataDirProvider.get(), "base")
+        val missing = requiredDataFiles.filterNot { File(base, it).isFile }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Android assets 缺少数据文件：${missing.joinToString()}（base=$base）",
+            )
+        }
+    }
+}
+
 android {
     namespace = "com.yizhuan.mobile"
     compileSdk = 35
@@ -33,11 +75,14 @@ android {
 
     sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/uniffi"))
     sourceSets["main"].assets.srcDir(
-        providers.gradleProperty("dataDir").map { file(it) }
-            .getOrElse(rootProject.file("../../data")),
+        layout.buildDirectory.dir("generated/dataAssets").get().asFile,
     )
 }
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.14.0@aar")
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(stageDataAssets)
 }
