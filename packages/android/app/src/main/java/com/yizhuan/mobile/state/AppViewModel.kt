@@ -4,7 +4,6 @@ import android.app.Application
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import com.yizhuan.mobile.data.PackageDirectoryCopier
 import com.yizhuan.mobile.data.SearchOutcomeDto
@@ -223,8 +222,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     staging,
                 )
                 val summary = JSONObject(ffi.importPackage(staging.absolutePath))
-                val dataStatus = readDataStatus()
-                val sourceStatus = readSourceStatus()
+                val dataStatus = readDataStatus(ffi)
+                val sourceStatus = readSourceStatus(ffi)
                 val text = summaryText("数据导入完成。", summary).let {
                     if (summary.optInt("baseFiles") == 0) {
                         "$it\n提示：该数据包不含静态参考数据，请改用带 base/ 的完整数据包。"
@@ -251,7 +250,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 mutableUiState.update {
                     it.copy(
-                        dataStatus = readDataStatus(),
+                        dataStatus = readDataStatus(ffi),
                         busy = false,
                         busyMessage = "",
                         importMessage = ActionMessage(
@@ -333,7 +332,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         executor.execute {
             try {
                 val summary = JSONObject(ffi.importPackageZip(pending.path))
-                val dataStatus = readDataStatus()
+                val dataStatus = readDataStatus(ffi)
                 val text = summaryText("数据导入完成。", summary).let {
                     if (summary.optInt("baseFiles") == 0) {
                         "$it\n提示：该数据包不含静态参考数据，请改用带 base/ 的完整数据包。"
@@ -344,7 +343,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 mutableUiState.update {
                     it.copy(
                         dataStatus = dataStatus,
-                        sourceStatus = readSourceStatus(),
+                        sourceStatus = readSourceStatus(ffi),
                         busy = false,
                         busyMessage = "",
                         importMessage = ActionMessage(text, StatusTone.Success),
@@ -360,7 +359,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 mutableUiState.update {
                     it.copy(
-                        dataStatus = readDataStatus(),
+                        dataStatus = readDataStatus(ffi),
                         busy = false,
                         busyMessage = "",
                         importMessage = ActionMessage(
@@ -407,11 +406,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         executor.execute {
             try {
                 val summary = JSONObject(ffi.connectDataSource(url, true))
-                val dataStatus = readDataStatus()
+                val dataStatus = readDataStatus(ffi)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = dataStatus,
-                        sourceStatus = readSourceStatus(),
+                        sourceStatus = readSourceStatus(ffi),
                         sourceUrl = "",
                         busy = false,
                         busyMessage = "",
@@ -425,8 +424,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 mutableUiState.update {
                     it.copy(
-                        dataStatus = readDataStatus(),
-                        sourceStatus = readSourceStatus(),
+                        dataStatus = readDataStatus(ffi),
+                        sourceStatus = readSourceStatus(ffi),
                         busy = false,
                         busyMessage = "",
                         sourceMessage = ActionMessage(
@@ -453,7 +452,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ffi.clearDataSource()
                 mutableUiState.update {
                     it.copy(
-                        sourceStatus = readSourceStatus(),
+                        sourceStatus = readSourceStatus(ffi),
                         busy = false,
                         busyMessage = "",
                         sourceMessage = ActionMessage(
@@ -502,7 +501,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         executor.execute {
             try {
                 val summary = JSONObject(ffi.updateFromSource())
-                val dataStatus = readDataStatus()
+                val dataStatus = readDataStatus(ffi)
                 mutableUiState.update {
                     it.copy(
                         dataStatus = dataStatus,
@@ -517,7 +516,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) {
                 mutableUiState.update {
                     it.copy(
-                        dataStatus = readDataStatus(),
+                        dataStatus = readDataStatus(ffi),
                         busy = false,
                         busyMessage = "",
                         sourceMessage = ActionMessage(
@@ -579,6 +578,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         mode = SearchMode.NORMAL,
                         slack = 0,
                         mobile = true,
+                        originCandidates = null,
+                        destinationCandidates = null,
                     ),
                 )
                 when (val parsed = SearchOutcomeDto.parse(rawJson)) {
@@ -650,8 +651,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadStatuses() {
-        val dataStatus = readDataStatus()
-        val sourceStatus = readSourceStatus()
+        val dataStatus = readDataStatus(ffi)
+        val sourceStatus = readSourceStatus(ffi)
         mutableUiState.update {
             val screen = when (it.screen) {
                 AppScreen.Loading -> if (dataStatus.ready) AppScreen.Search else AppScreen.Guide
@@ -663,56 +664,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 screen = screen,
             )
         }
-    }
-
-    private fun readDataStatus(): DataStatusUi = try {
-        val status = JSONObject(ffi.dataStatus())
-        DataStatusUi(
-            ready = status.optBoolean("ready"),
-            serviceDate = status.optString("serviceDate"),
-            dataVersion = status.optString("dataVersion"),
-            bundleId = status.optString("bundleId"),
-            fileCount = status.optInt("fileCount"),
-            importedAt = status.optString("importedAt"),
-            lastCheckedAt = status.optString("lastCheckedAt"),
-        )
-    } catch (error: Exception) {
-        DataStatusUi(error = "无法读取数据状态：${errorText(error)}")
-    }
-
-    private fun readSourceStatus(): SourceStatusUi = try {
-        val status = JSONObject(ffi.dataSourceStatus())
-        SourceStatusUi(
-            configured = status.optBoolean("configured"),
-            summary = status.optString("summary"),
-            url = status.optString("url"),
-        )
-    } catch (error: Exception) {
-        SourceStatusUi(error = "无法读取数据源设置：${errorText(error)}")
-    }
-
-    private fun summaryText(prefix: String, summary: JSONObject): String = buildString {
-        append(prefix)
-        summary.optString("serviceDate").takeIf { it.isNotEmpty() }?.let {
-            append("\n服务日：").append(it)
-        }
-        summary.optString("dataVersion").takeIf { it.isNotEmpty() }?.let {
-            append("\n数据版本：").append(it)
-        }
-    }
-
-    private fun displayName(application: Application, uri: Uri): String = try {
-        application.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        } ?: uri.lastPathSegment ?: "数据包.zip"
-    } catch (_: Exception) {
-        uri.lastPathSegment ?: "数据包.zip"
     }
 
     private fun readRecentStations(): List<String> =
@@ -733,9 +684,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
         return recent
     }
-
-    private fun errorText(error: Throwable): String =
-        error.message ?: error.javaClass.simpleName
 
     private fun startProgressPolling() {
         stopProgressPolling()
