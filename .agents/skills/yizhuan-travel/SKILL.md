@@ -12,7 +12,8 @@ Codex 会自动发现，不需要另外安装。
 用户不需要先学命令，也不需要启动 Web 服务。把仓库克隆到本机、构建一次 CLI，在仓库
 根目录打开 agent，直接说“下周末去杭州，别太折腾”即可。你负责把需求翻译成下面的
 命令，并在写入数据前征得同意。公开仓库不附带真实时刻表数据，首次使用要先导入
-用户信任的数据包；没有数据时先处理数据，再开始规划。
+用户信任的数据包，或保存用户自己提供的 `source.json` 地址；没有数据时先处理
+数据，再开始规划。
 
 ## 找到 CLI
 
@@ -22,7 +23,8 @@ Codex 会自动发现，不需要另外安装。
    `cargo build -p train-cli`，再运行 `target/debug/yizhuan --version`
 2. `yizhuan --version`
 
-仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun，也不要改用其他数据源。
+仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun。数据只用用户提供的
+数据包或数据源 URL，不要自行编造下载地址。
 下文用 `yizhuan` 代指实际入口。凡是要引用给用户的时刻、车次、票价，都用
 `--json` 调用。都找不到时先问用户仓库或数据目录的位置。
 
@@ -274,6 +276,16 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 ### 数据包导出与导入
 
 - 公开仓库不分发真实数据，也不提供下载地址；不要向用户给出任何数据下载链接。
+- 用户如果有自己的数据源，先运行 `yizhuan data source show --json` 看是否已配置。
+  没有配置时请用户给出一个返回 `source.json` 的 URL，确认后再保存：
+
+  ```bash
+  yizhuan data source set https://example.com/source.json
+  ```
+
+  保存前 CLI 会联网读取并校验 `source.json`；失败不会覆盖旧设置。设置的常用命令是
+  `yizhuan data source show` 和 `yizhuan data source clear`。不要猜测或拼接上游
+  地址；用户没给地址时，就回到数据包导入。
 - 没有数据时先问用户是否有可信来源的数据包。导入会写入本机 state，先说明再执行：
 
   ```bash
@@ -309,10 +321,11 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 - `--no-new-stations`：不自动新建车站。
 - `--cache-dir`：路路通离线包缓存目录。
 
-更新和同步都可能访问外网。公开构建不内置路路通来源地址，需要部署者设置
-`YIZHUAN_LULUTONG_VERSION_URL` / `YIZHUAN_LULUTONG_DATA_URLS`；未配置时会直接
-提示先导入数据包。不要把具体来源地址写进回复或提交到仓库。失败时先说明是网络、
-上游还是本地数据问题，不要反复重试同一个写入命令。
+更新和同步都可能访问外网。公开构建不内置任何上游地址；先运行
+`yizhuan data source show --json`。未配置时请用户提供 `source.json` 地址并用
+`yizhuan data source set` 保存，或改为导入数据包。不要把具体来源地址写进回复或
+提交到仓库。失败时先说明是网络、上游还是本地数据问题，不要反复重试同一个写入
+命令。
 
 ## 写入与错误处理
 

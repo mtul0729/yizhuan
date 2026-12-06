@@ -180,6 +180,70 @@ fn json_env_switch_works_without_the_flag() {
 }
 
 #[test]
+fn data_source_show_uses_state_root_and_redacts_url() {
+    let temp = TempDir::new("data-source");
+    let data_dir = temp.0.join("data");
+    let output = Command::new(binary())
+        .env_remove("YIZHUAN_DATA_SOURCE_URL")
+        .env_remove("YIZHUAN_LULUTONG_VERSION_URL")
+        .args(["data", "source", "show", "--json", "--data-dir"])
+        .arg(&data_dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["configured"], false);
+    assert_eq!(
+        payload["path"],
+        temp.0.join("数据源.json").to_string_lossy().as_ref()
+    );
+
+    fs::write(
+        temp.0.join("数据源.json"),
+        r#"{"schema":1,"url":"https://example.test/path/source.json","kind":"lulutong"}"#,
+    )
+    .unwrap();
+    let output = Command::new(binary())
+        .env_remove("YIZHUAN_DATA_SOURCE_URL")
+        .env_remove("YIZHUAN_LULUTONG_VERSION_URL")
+        .args(["data", "source", "show", "--json", "--data-dir"])
+        .arg(&data_dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["configured"], true);
+    assert_eq!(payload["kind"], "lulutong");
+    assert_eq!(payload["url"], "https://example.test/…");
+}
+
+#[test]
+fn data_source_set_rejects_non_http_urls() {
+    let temp = TempDir::new("data-source-invalid");
+    let output = Command::new(binary())
+        .env_remove("YIZHUAN_DATA_SOURCE_URL")
+        .env_remove("YIZHUAN_LULUTONG_VERSION_URL")
+        .args([
+            "data",
+            "source",
+            "set",
+            "ftp://example.test/source.json",
+            "--json",
+            "--data-dir",
+        ])
+        .arg(temp.0.join("data"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["code"], "command_failed");
+    assert!(
+        payload["message"].as_str().unwrap().contains("http/https"),
+        "{payload}"
+    );
+}
+
+#[test]
 fn json_as_a_value_does_not_switch_output_mode() {
     let output = Command::new(binary())
         .env_remove("YIZHUAN_JSON")

@@ -287,6 +287,47 @@ yizhuan provenance --kind manual-stop --all
 `snapshots sync --force` 只绕过 TTL 和失败退避，不绕过 `--budget`，也不会抢占正在
 执行的任务。整日时刻表主源仍是路路通；12306 用于单趟停站、开行状态和在线增强。
 
+## 数据源描述文件（`source.json`）
+
+公开构建不内置上游地址。用户保存一个 `source.json` 地址后，更新入口先读取
+它，再按 `kind` 分派。设置文件是状态根的 `数据源.json`，与 `data/` 同级：
+
+```json
+{
+  "schema": 1,
+  "url": "https://example.com/source.json",
+  "kind": "lulutong"
+}
+```
+
+`source.json` 支持两种类型。增量来源：
+
+```json
+{
+  "schema": 1,
+  "kind": "lulutong",
+  "versionUrl": "https://example.com/version.json",
+  "dataUrls": ["https://example.com/an.db.zip"]
+}
+```
+
+完整数据包来源：
+
+```json
+{
+  "schema": 1,
+  "kind": "yizhuan-package",
+  "package": "https://example.com/data.zip",
+  "sha256": "64 位十六进制",
+  "mirrors": ["https://mirror.example.com/data.zip"]
+}
+```
+
+`schema` 当前只接受 `1`；地址只接受 `http/https`。`lulutong` 下载增量包后走
+原有物化流程；`yizhuan-package` 下载整包、校验 SHA-256、解包后调用
+`data import --force` 的同一实现。日志只输出协议与主机，不输出可能带令牌的
+完整路径。
+
 ## 完整数据包（本地导出，私下分享）
 
 公开仓库不附带真实时刻表数据，也不提供数据下载。需要查询时，从你信任的来源取得

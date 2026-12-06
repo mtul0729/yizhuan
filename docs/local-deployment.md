@@ -23,10 +23,9 @@
 1. `yizhuan-web.service`：用户级 Rust 服务进程，启动前先构建 release
    二进制；静态文件读 `state/www`，时刻表与快照直接读 `state/data`；同时提供
    搜索、按需同步、在线增强和 `/api/snapshots/*` 接口。
-2. `POST /api/update` 或页面上的更新按钮：从路路通离线包和 12306 更新时刻表，
-   只写本机 state；写入前备份主数据文件，失败自动回滚。公开构建不内置路路通
-   来源，需由部署者设置 `YIZHUAN_LULUTONG_VERSION_URL` 与
-   `YIZHUAN_LULUTONG_DATA_URLS`；未配置时更新会明确失败并提示先导入数据包。
+2. `POST /api/update` 或页面上的更新按钮：按用户配置的数据源更新时刻表，只写
+   本机 state；写入前备份主数据文件，失败自动回滚。公开构建不内置任何上游
+   地址；未配置数据源时更新会明确失败并提示先填写数据源或导入数据包。
 3. `POST /api/snapshots/sync` 或手动 `snapshots sync`：
    按预算补未来日期的快照；需要时再手动跑 `snapshots prune`。
 4. 前端发布：改 UI 后手动 `bun run build` 并 `rsync` 到 `state/www`。
@@ -36,6 +35,54 @@
 
 公开仓库不附带真实数据。首次使用时用 `yizhuan data import --from <数据包>`
 把可信数据写入状态目录；之后由更新接口和服务维护，不接收 Git 仓库内的写操作。
+
+## 数据源设置
+
+公开构建只接受用户提供的一个 `source.json` 地址，不内置 12306 或路路通的
+具体地址。设置入口：
+
+```bash
+yizhuan data source set https://example.com/source.json
+yizhuan data source show
+yizhuan data source clear
+```
+
+页面的“数据源”面板调用同一组 `GET/PUT/DELETE /api/data-source` 接口。保存前
+服务会先联网读取并校验 `source.json`，失败不会覆盖旧设置。设置保存在状态根的
+`数据源.json`，不在 `data/` 内；整包导入替换数据目录时不会丢失。
+
+增量来源：
+
+```json
+{
+  "schema": 1,
+  "kind": "lulutong",
+  "versionUrl": "https://example.com/version.json",
+  "dataUrls": ["https://example.com/an.db.zip"]
+}
+```
+
+完整数据包来源：
+
+```json
+{
+  "schema": 1,
+  "kind": "yizhuan-package",
+  "package": "https://example.com/data.zip",
+  "sha256": "64 位十六进制",
+  "mirrors": ["https://mirror.example.com/data.zip"]
+}
+```
+
+`lulutong` 复用现有的版本比对、增量包下载、解包和物化流程；
+`yizhuan-package` 下载整包、校验 SHA-256、解包后按 `data import --force`
+导入。两者都只在用户显式保存数据源或触发更新时联网，不做后台自动拉取。
+URL 可以包含访问令牌，日志只打印协议与主机，不打印完整路径。
+
+私有部署可以继续用环境变量预置来源：
+`YIZHUAN_DATA_SOURCE_URL` 指向 `source.json`；
+`YIZHUAN_LULUTONG_VERSION_URL` 与 `YIZHUAN_LULUTONG_DATA_URLS` 直接给出
+路路通版本和增量包地址。环境变量优先于本机设置文件。
 
 ## 目录布局
 
@@ -47,6 +94,7 @@ Linux 默认状态目录是 `~/.local/state/yizhuan`；Windows 是
 
 | 路径 | 内容 |
 | --- | --- |
+| `数据源.json` | 用户自己的 `source.json` 地址；与 `data/` 同级，整包导入替换数据目录时不会丢 |
 | `data/` | 可写数据。首次部署时由 `yizhuan data import` 导入，之后只由更新接口和服务写入 |
 | `data/snapshots.db` | 按服务日存放的时刻表快照、按站按日索引、逐车状态、稳定身份与刷新账本 |
 | `snapshots/<时间戳>/` | 每次 `--apply` 前的数据快照，保留 10 份 |
@@ -149,8 +197,7 @@ systemctl --user enable --now yizhuan-web.service
 4. 运行 `target/release/yizhuan-server`。
 
 时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。没有配置
-路路通来源时，请先用 `yizhuan data import --from <数据包>` 导入，或由部署者
-注入来源环境变量。
+数据源时，请先填写数据源地址，或用 `yizhuan data import --from <数据包>` 导入。
 生成物（时刻表、站台、站名列表）由更新器重建；`普速卧铺规则.txt` 和
 `手动停靠站.txt` 属于用户可编辑文件，同步时不会覆盖本机版本。
 

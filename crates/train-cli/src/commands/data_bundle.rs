@@ -6,14 +6,15 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use train_core::is_iso_date;
 use train_host::snapshots::{
-    BundleKind, DiffSummary, ExportOptions, ImportOptions, MergeOptions, MergeSummary,
-    diff_bundle, export_bundle, import_bundle, import_package, merge_bundle, resolve_snapshot_db,
+    BundleKind, DiffSummary, ExportOptions, ImportOptions, MergeOptions, MergeSummary, diff_bundle,
+    export_bundle, import_bundle, import_package, merge_bundle, resolve_snapshot_db,
     state_data_dir,
 };
 
 use crate::args::{
     DataArgs, DataCommand, DataDiffArgs, DataExportArgs, DataImportArgs, DataMergeArgs, DataProfile,
 };
+use crate::commands::run_data_source;
 use crate::output::print_json;
 use crate::runtime::block_on;
 
@@ -67,6 +68,7 @@ pub(crate) fn run_data(args: DataArgs) -> Result<ExitCode> {
         DataCommand::Import(args) => run_import(args),
         DataCommand::Diff(args) => run_diff(args),
         DataCommand::Merge(args) => run_merge(args),
+        DataCommand::Source(args) => run_data_source(args),
     }
 }
 

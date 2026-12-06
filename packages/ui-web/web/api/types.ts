@@ -99,6 +99,15 @@ export interface UpdateResult extends UpdateOutcome {
   logs: string[];
 }
 
+export interface DataSourceStatus {
+  configured: boolean;
+  origin: 'file' | 'env' | 'none' | string;
+  url: string | null;
+  kind: 'lulutong' | 'yizhuan-package' | null;
+  summary: string;
+  path: string;
+}
+
 export interface AccountStatusPayload {
   loggedIn: boolean;
   username: string;

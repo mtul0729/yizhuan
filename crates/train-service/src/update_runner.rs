@@ -4,9 +4,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use train_core::lulutong::count_timetable_file_trains;
 use train_core::{StagedSnapshotCommit, UpdateFailure, UpdateOutcome};
 use train_host::blocking::{BlockingBridge, run as blocking_run};
-use train_host::lulutong_update::{AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_async};
+use train_host::data::TIMETABLE_FILE;
+use train_host::data_source::{self, DataSourceConfig};
+use train_host::lulutong_update::{
+    AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_with_source_async,
+};
+use train_host::package_update::install_package_source_async;
 use train_host::snapshots::{SqliteSnapshotLedger, resolve_snapshot_db};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,17 +58,61 @@ impl UpdateRunner for LocalUpdateRunner {
         let logs = Arc::new(Mutex::new(Vec::new()));
         let sink = logs.clone();
         let log = move |line: &str| sink.lock().unwrap().push(line.to_string());
-        let prepared = match prepare_update_async(&AsyncNetworkBridge, &self.cache_dir, &log).await
-        {
-            Ok(prepared) => prepared,
-            Err(message) => {
-                logs.lock().unwrap().push(format!("更新失败：{message}"));
+        let source = match data_source::resolve_async(&AsyncNetworkBridge, &self.data_dir).await {
+            Ok(source) => source,
+            Err(message) => return Ok(failed_report(&request.service_date, &logs, &message)),
+        };
+        logs.lock()
+            .unwrap()
+            .push(format!("数据源：{}", source.config.kind().summary()));
+        let prepared = match &source.config {
+            DataSourceConfig::Lulutong {
+                version_url,
+                data_urls,
+            } => match prepare_update_with_source_async(
+                &AsyncNetworkBridge,
+                &self.cache_dir,
+                version_url,
+                data_urls,
+                &log,
+            )
+            .await
+            {
+                Ok(prepared) => prepared,
+                Err(message) => {
+                    return Ok(failed_report(&request.service_date, &logs, &message));
+                }
+            },
+            DataSourceConfig::YizhuanPackage { .. } => {
+                let summary = match install_package_source_async(
+                    &AsyncNetworkBridge,
+                    &self.cache_dir,
+                    &self.data_dir,
+                    &source.config,
+                    &log,
+                )
+                .await
+                {
+                    Ok(summary) => summary,
+                    Err(message) => {
+                        return Ok(failed_report(&request.service_date, &logs, &message));
+                    }
+                };
+                let train_count = tokio::fs::read_to_string(self.data_dir.join(TIMETABLE_FILE))
+                    .await
+                    .map(|text| count_timetable_file_trains(&text))
+                    .unwrap_or(0);
+                let mut outcome = UpdateOutcome::ok(
+                    &summary.manifest.service_date,
+                    train_count,
+                    &summary.manifest.data_version,
+                );
+                outcome.message = format!(
+                    "已导入完整数据包（服务日 {}）",
+                    summary.manifest.service_date
+                );
                 return Ok(UpdateReport {
-                    outcome: UpdateOutcome::failed(
-                        &request.service_date,
-                        UpdateFailure::Network,
-                        &message,
-                    ),
+                    outcome,
                     logs: logs.lock().unwrap().clone(),
                 });
             }
@@ -113,5 +163,17 @@ impl UpdateRunner for LocalUpdateRunner {
         .await??;
         let logs = logs.lock().unwrap().clone();
         Ok(UpdateReport { outcome, logs })
+    }
+}
+
+fn failed_report(
+    service_date: &str,
+    logs: &Arc<Mutex<Vec<String>>>,
+    message: &str,
+) -> UpdateReport {
+    logs.lock().unwrap().push(format!("更新失败：{message}"));
+    UpdateReport {
+        outcome: UpdateOutcome::failed(service_date, UpdateFailure::Network, message),
+        logs: logs.lock().unwrap().clone(),
     }
 }

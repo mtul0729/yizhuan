@@ -22,6 +22,7 @@ use train_core::{
 };
 
 use crate::blocking::{BlockingBridge, run as blocking_run};
+use crate::data_source::{self, DataSourceConfig};
 use crate::http_client;
 
 use crate::lulutong_main_data::{MainDataUpdate, write_main_data};
@@ -31,9 +32,9 @@ use crate::temp_supplement_runner::{
 };
 
 /// 上游来源由维护者通过环境变量提供；公开仓库不分发具体地址。
-pub const VERSION_URL_ENV: &str = "YIZHUAN_LULUTONG_VERSION_URL";
-pub const DATA_URLS_ENV: &str = "YIZHUAN_LULUTONG_DATA_URLS";
-pub const SOURCE_HINT: &str = "未配置路路通数据源。请先用 data import 导入数据包；维护者可通过 YIZHUAN_LULUTONG_VERSION_URL / YIZHUAN_LULUTONG_DATA_URLS 指定来源。";
+pub const VERSION_URL_ENV: &str = crate::data_source::LULUTONG_VERSION_URL_ENV;
+pub const DATA_URLS_ENV: &str = crate::data_source::LULUTONG_DATA_URLS_ENV;
+pub use crate::data_source::SOURCE_HINT;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn configured_version_url() -> Option<String> {
@@ -97,11 +98,11 @@ impl UpdateBridge for NetworkBridge {
             .get(url)
             .timeout(REQUEST_TIMEOUT)
             .send()
-            .map_err(|error| format!("请求失败：{error}"))?;
+            .map_err(|error| format!("请求失败：{}", error.without_url()))?;
         response
             .text()
             .map(|text| text.trim_start_matches('\u{feff}').to_string())
-            .map_err(|error| format!("读取响应失败：{error}"))
+            .map_err(|error| format!("读取响应失败：{}", error.without_url()))
     }
 
     fn download(&mut self, url: &str, target: &Path) -> Result<(), String> {
@@ -109,7 +110,7 @@ impl UpdateBridge for NetworkBridge {
             .get(url)
             .timeout(REQUEST_TIMEOUT)
             .send()
-            .map_err(|error| format!("下载失败：{error}"))?;
+            .map_err(|error| format!("下载失败：{}", error.without_url()))?;
         if !response.status().is_success() {
             return Err(format!("下载失败：HTTP {}", response.status()));
         }
@@ -133,12 +134,12 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
-            .map_err(|error| format!("请求失败：{error}"))?;
+            .map_err(|error| format!("请求失败：{}", error.without_url()))?;
         response
             .text()
             .await
             .map(|text| text.trim_start_matches('\u{feff}').to_string())
-            .map_err(|error| format!("读取响应失败：{error}"))
+            .map_err(|error| format!("读取响应失败：{}", error.without_url()))
     }
 
     async fn download(&self, url: &str, target: &Path) -> Result<(), String> {
@@ -147,7 +148,7 @@ impl AsyncUpdateBridge for AsyncNetworkBridge {
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
-            .map_err(|error| format!("下载失败：{error}"))?;
+            .map_err(|error| format!("下载失败：{}", error.without_url()))?;
         if !response.status().is_success() {
             return Err(format!("下载失败：HTTP {}", response.status()));
         }
@@ -184,17 +185,22 @@ pub struct PreparedUpdate {
 pub async fn prepare_update_async<B: AsyncUpdateBridge>(
     bridge: &B,
     cache_root: &Path,
+    data_dir: &Path,
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PreparedUpdate, String> {
-    let version_url = configured_version_url().ok_or_else(|| SOURCE_HINT.to_string())?;
-    prepare_update_with_source_async(
-        bridge,
-        cache_root,
-        &version_url,
-        &configured_data_urls(),
-        log,
-    )
-    .await
+    let source = data_source::resolve_async(bridge, data_dir).await?;
+    match source.config {
+        DataSourceConfig::Lulutong {
+            version_url,
+            data_urls,
+        } => {
+            prepare_update_with_source_async(bridge, cache_root, &version_url, &data_urls, log)
+                .await
+        }
+        DataSourceConfig::YizhuanPackage { .. } => {
+            Err("当前数据源是完整数据包，请使用一键更新或导入数据包。".to_string())
+        }
+    }
 }
 
 pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge>(
@@ -253,7 +259,7 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge>(
     };
     log("开始下载离线数据包 ...");
     let zip = cache_root.join("an.db.zip");
-    for url in &data_urls {
+    for (index, url) in data_urls.iter().enumerate() {
         match bridge.download(url, &zip).await {
             Ok(()) if tokio::fs::try_exists(&zip).await.unwrap_or(false) => {
                 return Ok(PreparedUpdate {
@@ -262,8 +268,8 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge>(
                     zip: Some(zip),
                 });
             }
-            Ok(()) => log(&format!("下载失败（{url}）：没有生成文件")),
-            Err(error) => log(&format!("下载失败（{url}）：{error}")),
+            Ok(()) => log(&format!("下载失败（来源 {}）：没有生成文件", index + 1)),
+            Err(error) => log(&format!("下载失败（来源 {}）：{error}", index + 1)),
         }
     }
     Err("离线数据包下载失败，请检查网络后重试".to_string())
@@ -654,11 +660,11 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
     }
 
     fn download_first(&mut self, urls: &[String], target: &Path) -> bool {
-        for url in urls {
+        for (index, url) in urls.iter().enumerate() {
             match self.bridge.download(url, target) {
                 Ok(()) if target.is_file() => return true,
-                Ok(()) => self.log(&format!("下载失败（{url}）：没有生成文件")),
-                Err(error) => self.log(&format!("下载失败（{url}）：{error}")),
+                Ok(()) => self.log(&format!("下载失败（来源 {}）：没有生成文件", index + 1)),
+                Err(error) => self.log(&format!("下载失败（来源 {}）：{error}", index + 1)),
             }
         }
         false
@@ -1371,10 +1377,7 @@ mod tests {
         let zip = prepared.zip.expect("需要下载数据包");
         assert_eq!(tokio::fs::read(&zip).await.unwrap(), b"zip-bytes");
         let logs = logs.lock().unwrap().clone();
-        assert!(
-            logs.iter()
-                .any(|line| line.contains("下载失败（http://first.test/an.db）"))
-        );
+        assert!(logs.iter().any(|line| line.contains("下载失败（来源 1）")));
         let _ = fs::remove_dir_all(root);
     }
 

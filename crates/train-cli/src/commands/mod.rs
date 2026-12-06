@@ -1,6 +1,7 @@
 mod api;
 mod data_bundle;
 mod data_check;
+mod data_source;
 mod hubs;
 mod online;
 mod product;
@@ -13,6 +14,7 @@ mod update;
 pub(crate) use api::run_api;
 pub(crate) use data_bundle::run_data;
 pub(crate) use data_check::run as run_data_check;
+pub(crate) use data_source::run_data_source;
 pub(crate) use hubs::run_hubs;
 pub(crate) use online::run_online;
 pub(crate) use product::run_search;

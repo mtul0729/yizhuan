@@ -7,6 +7,7 @@ import type {
   AccountTripsPayload,
   AppBootstrap,
   DataInfo,
+  DataSourceStatus,
   ManualStopsLoadResult,
   ManualStopsSaveResult,
   SearchPayload,
@@ -78,6 +79,18 @@ export const api = {
 
   update(payload: UpdatePayload): Promise<UpdateResult> {
     return post<UpdateResult>('/update', payload);
+  },
+
+  loadDataSource(): Promise<DataSourceStatus> {
+    return json<DataSourceStatus>('/data-source');
+  },
+
+  saveDataSource(url: string): Promise<DataSourceStatus> {
+    return put<DataSourceStatus>('/data-source', { url });
+  },
+
+  clearDataSource(): Promise<{ saved: boolean }> {
+    return json<{ saved: boolean }>('/data-source', { method: 'DELETE' });
   },
 
   async loadSettings(): Promise<string> {

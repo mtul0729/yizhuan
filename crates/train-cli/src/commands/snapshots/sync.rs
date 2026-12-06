@@ -48,8 +48,13 @@ pub(super) fn run_snapshot_sync(args: SnapshotSyncArgs) -> Result<ExitCode> {
             }
         };
         Some(
-            block_on(prepare_update_async(&AsyncNetworkBridge, &cache_dir, &log))
-                .map_err(anyhow::Error::msg)?,
+            block_on(prepare_update_async(
+                &AsyncNetworkBridge,
+                &cache_dir,
+                &data_dir,
+                &log,
+            ))
+            .map_err(anyhow::Error::msg)?,
         )
     } else {
         None

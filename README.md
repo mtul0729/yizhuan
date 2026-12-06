@@ -122,10 +122,19 @@ Windows PowerShell 5.1。
 
 公开仓库不附带真实数据。导入后的可写数据在
 `~/.local/state/yizhuan/data`（Windows 为
-`%LOCALAPPDATA%\yizhuan\data`）。公开构建不内置路路通来源地址；部署者要使用
-页面按钮或 `POST /api/update` 拉取离线包时，需自行设置
-`YIZHUAN_LULUTONG_VERSION_URL` 和 `YIZHUAN_LULUTONG_DATA_URLS`。没有配置来源
-时会提示先导入数据包，而不是静默联网。
+`%LOCALAPPDATA%\yizhuan\data`）。公开构建不内置任何上游数据地址。首次使用时，
+可以导入朋友分享的数据包，也可以填写自己的数据源地址：
+
+```bash
+yizhuan data source set https://example.com/source.json
+yizhuan data source show
+```
+
+数据源地址返回一个 `source.json`，里面再列出增量来源或完整数据包。设置保存在
+`~/.local/state/yizhuan/数据源.json`，删除或替换 `data/` 不会丢。配置后，页面
+按钮或 `yizhuan update --apply` 会按需拉取；没有配置时只提示导入数据包，不会
+静默联网。私有部署仍可用 `YIZHUAN_DATA_SOURCE_URL`、
+`YIZHUAN_LULUTONG_VERSION_URL` 和 `YIZHUAN_LULUTONG_DATA_URLS` 预置来源。
 
 ## 结构
 

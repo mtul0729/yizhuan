@@ -12,12 +12,17 @@ fn default_data_dir() -> PathBuf {
 
 #[path = "args_api.rs"]
 mod api_args;
+#[path = "args_data_source.rs"]
+mod data_source_args;
 #[path = "args_query.rs"]
 mod query;
 #[path = "args_search.rs"]
 mod search_args;
 
 pub(crate) use api_args::{ApiArgs, ApiCommand};
+pub(crate) use data_source_args::{
+    DataSourceArgs, DataSourceClearArgs, DataSourceCommand, DataSourceSetArgs, DataSourceShowArgs,
+};
 pub(crate) use query::{InfoArgs, StationsArgs, StopsArgs};
 pub(crate) use search_args::{ProfileArg, SearchArgs, SeparatedList};
 
@@ -299,6 +304,8 @@ pub(crate) enum DataCommand {
     Diff(DataDiffArgs),
     /// 人工确认后把候选合并成新种子
     Merge(DataMergeArgs),
+    /// 配置用户自己的数据源地址
+    Source(DataSourceArgs),
 }
 
 impl DataCommand {
@@ -308,6 +315,7 @@ impl DataCommand {
             Self::Import(args) => args.json,
             Self::Diff(args) => args.json,
             Self::Merge(args) => args.json,
+            Self::Source(args) => args.command.json(),
         }
     }
 }

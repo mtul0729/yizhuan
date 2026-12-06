@@ -74,7 +74,7 @@ impl AsyncSnapshotSyncRunner for LocalSnapshotSyncRunner {
         let prepared = if needs_prepare {
             let log = |line: &str| eprintln!("[snapshots] {line}");
             Some(
-                prepare_update_async(&AsyncNetworkBridge, &self.cache_dir, &log)
+                prepare_update_async(&AsyncNetworkBridge, &self.cache_dir, &self.data_dir, &log)
                     .await
                     .map_err(|error| format!("预取离线数据失败：{error}"))?,
             )

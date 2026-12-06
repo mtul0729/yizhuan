@@ -2,6 +2,7 @@
 
 mod account;
 mod data_import;
+mod data_source;
 mod manual_stops;
 mod meta;
 mod online;
@@ -186,6 +187,12 @@ async fn dispatch(
             }
             data_import::handle(&ctx, body).await
         }
+        "/api/data-source" => match method {
+            Method::GET => data_source::load(&ctx).await,
+            Method::PUT => data_source::save(&ctx, body).await,
+            Method::DELETE => data_source::clear(&ctx).await,
+            _ => http::method_not_allowed(),
+        },
         "/api/snapshots/window" => {
             if let Some(response) = reject_method(&method, &[Method::GET]) {
                 return response;

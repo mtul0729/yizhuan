@@ -2,6 +2,7 @@
 import { todayLocalIso } from '../../shared/text';
 import { reloadCoreData, runUpdate } from '../actions';
 import { api } from '../api/client';
+import type { DataSourceStatus } from '../api/types';
 import { button, checkbox, el, setChecked, setDisabled, setValue } from '../dom';
 import { addLog, patch, state } from '../state';
 
@@ -20,6 +21,8 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   const serviceDate = todayLocalIso();
   let busy = false;
   let importMessage = '';
+  let sourceStatus: DataSourceStatus | null = null;
+  let sourceMessage = '正在读取数据源…';
 
   const statusPanel = el('section', 'panel');
   statusPanel.append(el('h2', 'panel-title', '本地数据状态'));
@@ -77,7 +80,24 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   const logArea = el('div', 'log-area');
   updatePanel.append(settingRow, actionRow, capabilityNotice, importNotice, logArea);
 
-  root.append(statusPanel, updatePanel);
+  const sourcePanel = el('section', 'panel');
+  sourcePanel.append(el('h2', 'panel-title', '数据源'));
+  const sourceInput = el('input', 'field field-lg');
+  sourceInput.type = 'url';
+  sourceInput.placeholder = 'https://example.com/source.json';
+  const saveSourceBtn = button('保存数据源', 'btn');
+  const clearSourceBtn = button('清除数据源', 'btn');
+  const sourceRow = el('div', 'field-row');
+  sourceRow.append(
+    el('span', 'field-label', '数据源地址'),
+    sourceInput,
+    saveSourceBtn,
+    clearSourceBtn,
+  );
+  const sourceNotice = el('div', 'notice-bar');
+  sourcePanel.append(sourceRow, sourceNotice);
+
+  root.append(statusPanel, updatePanel, sourcePanel);
 
   function setBusy(next: boolean): void {
     busy = next;
@@ -120,6 +140,55 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
     setImportMessage('请在服务器上打开：' + (state.dataInfo?.paths.dataDir || ''));
   }
 
+  async function loadSourceStatus(): Promise<void> {
+    try {
+      sourceStatus = await api.loadDataSource();
+      sourceInput.value = sourceStatus.url || '';
+      sourceMessage = '';
+    } catch (error) {
+      sourceMessage = '读取数据源失败：' + (error instanceof Error ? error.message : String(error));
+    }
+    render();
+  }
+
+  async function saveSource(): Promise<void> {
+    const url = sourceInput.value.trim();
+    if (!url) {
+      sourceMessage = '请填写数据源地址。';
+      render();
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    try {
+      sourceStatus = await api.saveDataSource(url);
+      sourceMessage = '已保存并校验数据源：' + sourceStatus.summary;
+      addLog('数据源已保存：' + sourceStatus.summary);
+    } catch (error) {
+      sourceMessage = '保存数据源失败：' + (error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearSource(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.clearDataSource();
+      sourceStatus = await api.loadDataSource();
+      sourceInput.value = sourceStatus.url || '';
+      sourceMessage = sourceStatus.configured
+        ? '已清除本机设置，但数据源仍由环境变量提供。'
+        : '已清除数据源设置。';
+      addLog('已清除数据源设置。');
+    } catch (error) {
+      sourceMessage = '清除数据源失败：' + (error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importFile(file: File | undefined): Promise<void> {
     const info = state.dataInfo;
     if (!file || !info) return;
@@ -157,6 +226,8 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
     setDisabled(seatBtn, busy);
     setDisabled(manualBtn, busy);
     folderBtn.hidden = !canOpenFolder;
+    setDisabled(saveSourceBtn, busy || !canNetwork || !sourceInput.value.trim());
+    setDisabled(clearSourceBtn, busy || !sourceStatus || sourceStatus.origin === 'env');
 
     capabilityNotice.hidden = canUpdate;
     if (!canUpdate) {
@@ -166,6 +237,10 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
     }
     importNotice.hidden = !importMessage;
     importNotice.textContent = importMessage;
+    sourceNotice.textContent = sourceMessage
+      || (sourceStatus
+        ? sourceStatus.summary + '（设置文件：' + sourceStatus.path + '）'
+        : '正在读取数据源…');
     logArea.textContent =
       state.logs.join('\n') || '日志区：更新步骤与失败原因会显示在这里。';
   }
@@ -185,10 +260,14 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   manualBtn.addEventListener('click', actions.openManualStops);
   importBtn.addEventListener('click', () => fileInput.click());
   folderBtn.addEventListener('click', () => void openFolder());
+  sourceInput.addEventListener('input', () => render());
+  saveSourceBtn.addEventListener('click', () => void saveSource());
+  clearSourceBtn.addEventListener('click', () => void clearSource());
   fileInput.addEventListener('change', () => {
     void importFile(fileInput.files?.[0]);
     fileInput.value = '';
   });
 
+  void loadSourceStatus();
   return { root, render };
 }

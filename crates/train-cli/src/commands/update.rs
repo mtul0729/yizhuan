@@ -12,8 +12,12 @@ use train_core::lulutong::count_timetable_file_trains;
 use train_core::snapshot_commit::StagedSnapshotCommit;
 use train_host::blocking::TokioBlockingBridge;
 use train_host::data::{absolute_path, resolve_writable_data_dir, update_cache_dir};
-use train_host::lulutong_update::{AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_async};
+use train_host::data_source::{self, DataSourceConfig};
+use train_host::lulutong_update::{
+    AsyncNetworkBridge, LuLuTongMaterializer, prepare_update_with_source_async,
+};
 use train_host::manifest;
+use train_host::package_update::install_package_source_async;
 use train_host::snapshots::{
     SqliteIdentityStore, SqliteSnapshotLedger, import_station_codes_from_runtime,
     open_snapshots_db, resolve_snapshot_db,
@@ -66,6 +70,8 @@ pub(crate) fn run(args: UpdateArgs) -> Result<ExitCode> {
             println!("[update] {line}");
         }
     });
+    let source = block_on(data_source::resolve_async(&AsyncNetworkBridge, &data_dir))
+        .map_err(anyhow::Error::msg)?;
     run_update(
         &args,
         &UpdateOptions {
@@ -76,6 +82,7 @@ pub(crate) fn run(args: UpdateArgs) -> Result<ExitCode> {
             include_temp,
             add_stations,
             db: args.db.as_deref(),
+            source: &source.config,
             log: &log,
         },
     )
@@ -89,6 +96,7 @@ struct UpdateOptions<'a> {
     include_temp: bool,
     add_stations: bool,
     db: Option<&'a Path>,
+    source: &'a DataSourceConfig,
     log: &'a Arc<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -99,11 +107,16 @@ fn run_update(args: &UpdateArgs, options: &UpdateOptions<'_>) -> Result<ExitCode
     let include_temp = options.include_temp;
     let log = options.log;
     let before = summarize(data_dir);
-    if before.is_none() {
+    let package_source = matches!(options.source, DataSourceConfig::YizhuanPackage { .. });
+    if before.is_none() && !package_source {
         bail!(
             "数据目录没有列车时刻表.txt，拒绝在空目录上更新：{}",
             data_dir.display()
         );
+    }
+    if package_source && !data_dir.exists() {
+        fs::create_dir_all(data_dir)
+            .with_context(|| format!("创建数据目录失败：{}", data_dir.display()))?;
     }
 
     log(&format!("目标数据目录：{}", data_dir.display()));
@@ -143,7 +156,14 @@ fn run_update(args: &UpdateArgs, options: &UpdateOptions<'_>) -> Result<ExitCode
         install_signal_rollback(data_dir, path, done.clone(), log.as_ref());
     }
 
-    let result = update_work_dir(options, &work_dir, before.clone(), snapshot.as_deref());
+    let result = match options.source {
+        DataSourceConfig::Lulutong { .. } => {
+            update_work_dir(options, &work_dir, before.clone(), snapshot.as_deref())
+        }
+        DataSourceConfig::YizhuanPackage { .. } => {
+            update_package_work_dir(options, &work_dir, before.clone(), snapshot.as_deref())
+        }
+    };
     done.store(true, Ordering::SeqCst);
 
     if result.is_err()
@@ -203,6 +223,7 @@ fn update_work_dir(
         add_stations,
         db,
         log,
+        ..
     } = *options;
     let db_path = if apply {
         resolve_snapshot_db(work_dir, db)
@@ -213,9 +234,18 @@ fn update_work_dir(
         .with_context(|| format!("打开快照数据库失败：{}", db_path.display()))?;
 
     let mut staged = StagedSnapshotCommit::new(service_date).map_err(anyhow::Error::msg)?;
-    let prepared = block_on(prepare_update_async(
+    let DataSourceConfig::Lulutong {
+        version_url,
+        data_urls,
+    } = options.source
+    else {
+        bail!("内部错误：增量更新收到非路路通数据源");
+    };
+    let prepared = block_on(prepare_update_with_source_async(
         &AsyncNetworkBridge,
         cache_dir,
+        version_url,
+        data_urls,
         &|line| log(line),
     ))
     .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;
@@ -292,6 +322,55 @@ fn update_work_dir(
     Ok(UpdateResult {
         applied: apply,
         data_dir: data_dir.to_path_buf(),
+        snapshot: snapshot
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
+        before,
+        after,
+        outcome,
+    })
+}
+
+fn update_package_work_dir(
+    options: &UpdateOptions<'_>,
+    work_dir: &Path,
+    before: Option<TimetableSummary>,
+    snapshot: Option<&Path>,
+) -> Result<UpdateResult> {
+    let log = options.log;
+    log("正在导入完整数据包 ...");
+    let summary = block_on(install_package_source_async(
+        &AsyncNetworkBridge,
+        options.cache_dir,
+        work_dir,
+        options.source,
+        log.as_ref(),
+    ))
+    .map_err(|error| anyhow::anyhow!("导入完整数据包失败：{error}"))?;
+    let Some(after) = summarize(work_dir) else {
+        bail!("导入完整数据包后没有生成列车时刻表.txt");
+    };
+    let mut outcome = train_core::UpdateOutcome::ok(
+        &summary.manifest.service_date,
+        after.train_count,
+        &summary.manifest.data_version,
+    );
+    outcome.message = format!(
+        "已导入完整数据包（服务日 {}）",
+        summary.manifest.service_date
+    );
+    log(&format!(
+        "{} {}",
+        if options.apply {
+            "已写入"
+        } else {
+            "dry-run 完成，未写入"
+        },
+        options.data_dir.display()
+    ));
+    Ok(UpdateResult {
+        applied: options.apply,
+        data_dir: options.data_dir.to_path_buf(),
         snapshot: snapshot
             .map(|path| path.display().to_string())
             .unwrap_or_default(),
