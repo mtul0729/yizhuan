@@ -567,7 +567,10 @@ impl TrainFfi {
         {
             return Ok(index.clone());
         }
-        let index = Arc::new(load_station_index(&self.data_dir, &self.cache_root())?);
+        let index = Arc::new(load_station_index(
+            &self.data_dir,
+            &station_cache_root(&self.data_dir),
+        )?);
         if let Ok(mut cache) = self.station_index.lock() {
             *cache = Some(index.clone());
         }
@@ -763,6 +766,20 @@ fn load_station_index(
     Ok(StationSuggestionIndex { stations, cities })
 }
 
+/// 城市索引来自路路通运行态缓存。新目录与 `data/` 同级，旧数据目录则把
+/// `数据缓存/` 放在 `data/` 内；读取时兼容两种布局，写盘仍使用标准缓存。
+fn station_cache_root(data_dir: &Path) -> PathBuf {
+    let standard = data_dir.parent().unwrap_or(data_dir).join("cache");
+    if standard.join("runtime").join("station_name.js").is_file() {
+        return standard;
+    }
+    let legacy = data_dir.join("数据缓存");
+    if legacy.join("runtime").join("station_name.js").is_file() {
+        return legacy;
+    }
+    standard
+}
+
 fn match_rank(name: &str, query: &str) -> Option<u8> {
     let name = name.to_lowercase();
     if name == query {
@@ -879,7 +896,7 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
         input.mode,
         input.mobile
     );
-    let cache_root = data_dir.parent().unwrap_or(data_dir).join("cache");
+    let cache_root = station_cache_root(data_dir);
     let origin_candidates_for_run = origin_candidates.clone();
     let destination_candidates_for_run = destination_candidates.clone();
     let origins_for_run = origins.clone();

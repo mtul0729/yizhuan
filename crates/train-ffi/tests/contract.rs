@@ -150,6 +150,27 @@ fn suggest_stations_exposes_city_groups() {
     assert!(stations.iter().any(|station| station == "北京南"));
 }
 
+#[test]
+fn suggest_stations_accepts_legacy_cache_inside_the_data_dir() {
+    let (root, _temp) = seed_dir("suggest-city-legacy");
+    let root = PathBuf::from(root);
+    seed_stations(&root, &["北京", "北京南", "北京北"]);
+    let runtime = root.join("data").join("数据缓存").join("runtime");
+    fs::create_dir_all(&runtime).unwrap();
+    let entries = [("北京", "北京"), ("北京南", "北京"), ("北京北", "北京")]
+        .iter()
+        .map(|(station, city)| format!("@pinyin|{station}|ABC|pinyin|{station}|1|0|{city}"))
+        .collect::<String>();
+    fs::write(runtime.join("station_name.js"), entries).unwrap();
+
+    let ffi = TrainFfi::new(root.join("data").to_string_lossy().into_owned());
+    let body = parse(&ffi.suggest_stations("北京".to_string(), 8).unwrap());
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows[0]["kind"], "city");
+    assert_eq!(rows[0]["name"], "北京");
+    assert_eq!(rows[0]["stationCount"], 3);
+}
+
 fn search_input(
     from: &str,
     to: &str,
