@@ -1,0 +1,1 @@
+Blank dates now query today, with 12306 stopped-train verification enabled by default.

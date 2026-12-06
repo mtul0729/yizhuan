@@ -20,6 +20,9 @@ import uniffi.train_ffi.SearchInput
 import uniffi.train_ffi.SearchMode
 import uniffi.train_ffi.TrainFfi
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -673,6 +676,9 @@ class AppViewModel(
                 searchDiagnostic = null,
             )
         }
+        val travelDate = state.date.trim().ifEmpty {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        }
         executor.execute {
             try {
                 val rawJson = ffi.search(
@@ -680,7 +686,7 @@ class AppViewModel(
                         from = from,
                         to = to,
                         optionsJson = """{"resultLimit":20,"minTransferMinutes":${state.minTransferMinutes}}""",
-                        travelDate = state.date.trim(),
+                        travelDate = travelDate,
                         mode = SearchMode.NORMAL,
                         slack = 0,
                         mobile = true,
