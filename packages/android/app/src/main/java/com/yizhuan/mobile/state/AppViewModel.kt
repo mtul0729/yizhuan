@@ -2,6 +2,7 @@ package com.yizhuan.mobile.state
 
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import com.yizhuan.mobile.data.PackageDirectoryCopier
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -141,6 +142,120 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 staging.deleteRecursively()
             }
         }
+    }
+
+    /** 读取 zip 清单，弹出替换确认；此时不改动本机数据。 */
+    fun inspectPackageZip(uri: Uri) {
+        if (mutableUiState.value.busy) return
+        mutableUiState.update {
+            it.copy(
+                busy = true,
+                busyMessage = "正在读取数据包…",
+                importMessage = null,
+                pendingZip = null,
+            )
+        }
+        executor.execute {
+            val application = getApplication<Application>()
+            val target = File(
+                application.cacheDir,
+                "package-${System.currentTimeMillis()}.zip",
+            )
+            try {
+                val input = application.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("无法打开所选文件")
+                input.use { source ->
+                    target.outputStream().use { sink -> source.copyTo(sink) }
+                }
+                val info = JSONObject(ffi.inspectPackageZip(target.absolutePath))
+                mutableUiState.update {
+                    it.copy(
+                        busy = false,
+                        busyMessage = "",
+                        pendingZip = PendingZip(
+                            path = target.absolutePath,
+                            fileName = displayName(application, uri),
+                            serviceDate = info.optString("serviceDate"),
+                            dataVersion = info.optString("dataVersion"),
+                        ),
+                    )
+                }
+            } catch (error: Exception) {
+                target.delete()
+                mutableUiState.update {
+                    it.copy(
+                        busy = false,
+                        busyMessage = "",
+                        importMessage = ActionMessage(
+                            "读取数据包失败：${errorText(error)}",
+                            StatusTone.Error,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmPendingZip() {
+        val pending = mutableUiState.value.pendingZip ?: return
+        if (mutableUiState.value.busy) return
+        mutableUiState.update {
+            it.copy(
+                busy = true,
+                busyMessage = "正在导入数据包…",
+                pendingZip = null,
+                importMessage = null,
+            )
+        }
+        executor.execute {
+            try {
+                val summary = JSONObject(ffi.importPackageZip(pending.path))
+                val dataStatus = readDataStatus()
+                val text = summaryText("数据导入完成。", summary).let {
+                    if (summary.optInt("baseFiles") == 0) {
+                        "$it\n提示：该数据包不含静态参考数据，请改用带 base/ 的完整数据包。"
+                    } else {
+                        it
+                    }
+                }
+                mutableUiState.update {
+                    it.copy(
+                        dataStatus = dataStatus,
+                        sourceStatus = readSourceStatus(),
+                        busy = false,
+                        busyMessage = "",
+                        importMessage = ActionMessage(text, StatusTone.Success),
+                        screen = if (it.screen == AppScreen.Settings) {
+                            AppScreen.Settings
+                        } else if (dataStatus.ready) {
+                            AppScreen.Search
+                        } else {
+                            AppScreen.Guide
+                        },
+                    )
+                }
+            } catch (error: Exception) {
+                mutableUiState.update {
+                    it.copy(
+                        dataStatus = readDataStatus(),
+                        busy = false,
+                        busyMessage = "",
+                        importMessage = ActionMessage(
+                            "导入失败：${errorText(error)}",
+                            StatusTone.Error,
+                        ),
+                    )
+                }
+            } finally {
+                File(pending.path).delete()
+            }
+        }
+    }
+
+    fun cancelPendingZip() {
+        val pending = mutableUiState.value.pendingZip ?: return
+        File(pending.path).delete()
+        mutableUiState.update { it.copy(pendingZip = null) }
     }
 
     fun connectDataSource() {
@@ -418,6 +533,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         summary.optString("dataVersion").takeIf { it.isNotEmpty() }?.let {
             append("\n数据版本：").append(it)
         }
+    }
+
+    private fun displayName(application: Application, uri: Uri): String = try {
+        application.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: uri.lastPathSegment ?: "数据包.zip"
+    } catch (_: Exception) {
+        uri.lastPathSegment ?: "数据包.zip"
     }
 
     private fun errorText(error: Exception): String =

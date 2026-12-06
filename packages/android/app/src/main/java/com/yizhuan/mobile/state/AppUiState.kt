@@ -32,6 +32,13 @@ data class SourceStatusUi(
     val error: String? = null,
 )
 
+data class PendingZip(
+    val path: String,
+    val fileName: String,
+    val serviceDate: String,
+    val dataVersion: String,
+)
+
 data class AppUiState(
     val screen: AppScreen = AppScreen.Loading,
     val dataStatus: DataStatusUi = DataStatusUi(),
@@ -46,4 +53,5 @@ data class AppUiState(
     val importMessage: ActionMessage? = null,
     val sourceMessage: ActionMessage? = null,
     val searchMessage: ActionMessage? = null,
+    val pendingZip: PendingZip? = null,
 )

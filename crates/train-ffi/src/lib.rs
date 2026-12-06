@@ -16,7 +16,9 @@ use train_host::data::TIMETABLE_FILE;
 use train_host::data_source::{self, PreferredUpdate};
 use train_host::lulutong_update::AsyncNetworkBridge;
 use train_host::manifest::read_timetable_header_blocking;
-use train_host::package_update::install_package_source_async;
+use train_host::package_update::{
+    import_package_zip as import_zip, inspect_package_zip, install_package_source_async,
+};
 use train_host::search_run::{SearchRunRequest, StationPolicy, run as run_search};
 use train_host::snapshots::{ImportOptions, import_package as import_data_package};
 use train_host::update_runner::{LocalUpdateRunner, UpdateRequest, UpdateRunner};
@@ -130,6 +132,39 @@ impl TrainFfi {
         .to_string())
     }
 
+    /// 读取 zip 数据包清单，供导入前确认服务日与版本；不修改本机数据。
+    pub fn inspect_package_zip(&self, path: String) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let manifest = runtime
+            .block_on(inspect_package_zip(Path::new(&path), &self.cache_root()))
+            .map_err(FfiError::new)?;
+        Ok(serde_json::json!({
+            "bundleId": manifest.bundle_id,
+            "serviceDate": manifest.service_date,
+            "dataVersion": manifest.data_version,
+        })
+        .to_string())
+    }
+
+    /// 导入本地 zip 数据包；成功后整体替换本机数据目录。
+    pub fn import_package_zip(&self, path: String) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let summary = runtime
+            .block_on(import_zip(
+                Path::new(&path),
+                &self.cache_root(),
+                &self.data_dir,
+            ))
+            .map_err(FfiError::new)?;
+        Ok(serde_json::json!({
+            "bundleId": summary.manifest.bundle_id,
+            "serviceDate": summary.manifest.service_date,
+            "dataVersion": summary.manifest.data_version,
+            "baseFiles": summary.base_files,
+        })
+        .to_string())
+    }
+
     /// 返回本机数据源设置；地址只展示协议与主机，避免泄露路径中的 token。
     pub fn data_source_status(&self) -> Result<String, FfiError> {
         data_source_status(&self.data_dir)
@@ -212,16 +247,19 @@ impl TrainFfi {
 }
 
 impl TrainFfi {
+    fn cache_root(&self) -> PathBuf {
+        self.data_dir
+            .parent()
+            .unwrap_or(&self.data_dir)
+            .join("cache")
+    }
+
     fn update_with_loaded(
         &self,
         runtime: &tokio::runtime::Runtime,
         loaded: &data_source::LoadedDataSource,
     ) -> Result<serde_json::Value, FfiError> {
-        let cache_root = self
-            .data_dir
-            .parent()
-            .unwrap_or(&self.data_dir)
-            .join("cache");
+        let cache_root = self.cache_root();
         match loaded.config.preferred_update() {
             Some(PreferredUpdate::Lulutong(_)) => {
                 std::fs::create_dir_all(&self.data_dir).map_err(failure)?;

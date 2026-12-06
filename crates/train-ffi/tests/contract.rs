@@ -278,6 +278,20 @@ fn connect_data_source_rejects_invalid_url_and_keeps_saved_source() {
     assert_eq!(fs::read_to_string(&file).unwrap(), saved);
 }
 
+#[test]
+fn inspect_package_zip_reports_broken_archive() {
+    let (dir, _tree) = seed_dir("zip-broken");
+    let zip_path = Path::new(&dir).join("broken.zip");
+    fs::write(&zip_path, b"not a zip").unwrap();
+    let ffi = TrainFfi::new(dir);
+
+    let error = ffi
+        .inspect_package_zip(zip_path.to_string_lossy().into_owned())
+        .unwrap_err();
+
+    assert!(error.to_string().contains("读取数据包失败"), "{error}");
+}
+
 fn serve_json(body: &'static str, requests: usize) -> String {
     use std::io::{Read, Write};
     use std::net::TcpListener;

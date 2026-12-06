@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -27,6 +28,7 @@ import com.yizhuan.mobile.state.AppUiState
 @Composable
 fun GuideScreen(
     state: AppUiState,
+    onImportZip: () -> Unit,
     onImport: () -> Unit,
     onSourceUrlChanged: (String) -> Unit,
     onPaste: () -> Unit,
@@ -61,16 +63,22 @@ fun GuideScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "选择包含 state/ 和 base/ 的完整数据目录。导入前不会覆盖已有数据。",
+                    text = "选择 .zip 完整数据包，导入前会显示服务日和替换确认。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(
-                    onClick = onImport,
+                    onClick = onImportZip,
                     enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("导入数据包")
+                    Text("选择 .zip 文件")
+                }
+                TextButton(
+                    onClick = onImport,
+                    enabled = !state.busy,
+                ) {
+                    Text("或从目录导入（备选）")
                 }
             }
         }
@@ -121,7 +129,9 @@ fun GuideScreen(
                     Button(
                         onClick = onConnect,
                         enabled = !state.busy,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("connect"),
                     ) {
                         Text("连接并导入")
                     }

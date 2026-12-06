@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -42,6 +43,14 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
         uri?.let(viewModel::importDirectory)
+    }
+    val zipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let(viewModel::inspectPackageZip)
+    }
+    val pickZip = {
+        zipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
     }
     val pasteSource = {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -75,6 +84,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 AppScreen.Loading -> LoadingScreen()
                 AppScreen.Guide -> GuideScreen(
                     state = state,
+                    onImportZip = pickZip,
                     onImport = { importLauncher.launch(null) },
                     onSourceUrlChanged = viewModel::onSourceUrlChanged,
                     onPaste = pasteSource,
@@ -92,6 +102,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 )
                 AppScreen.Settings -> SettingsScreen(
                     state = state,
+                    onImportZip = pickZip,
                     onImport = { importLauncher.launch(null) },
                     onSourceUrlChanged = viewModel::onSourceUrlChanged,
                     onPaste = pasteSource,
@@ -104,6 +115,31 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 )
             }
         }
+    }
+
+    state.pendingZip?.let { pending ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelPendingZip,
+            title = { Text("确认替换本机数据？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("数据包：${pending.fileName}")
+                    Text("服务日：${pending.serviceDate}")
+                    Text("数据版本：${pending.dataVersion}")
+                    Text("导入后会整体替换本机数据，旧数据不能恢复。")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmPendingZip) {
+                    Text("导入")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelPendingZip) {
+                    Text("取消")
+                }
+            },
+        )
     }
 }
 

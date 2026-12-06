@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::data_source::{PackageSource, validate_sha256};
 use crate::lulutong_update::AsyncUpdateBridge;
-use crate::snapshots::{ImportOptions, PackageImportSummary, import_package};
+use crate::snapshots::{BundleManifest, ImportOptions, PackageImportSummary, import_package};
 
 const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -87,32 +87,13 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
         return Err("完整数据包下载或校验失败，请检查数据源后重试".to_string());
     }
 
-    let extract_root = cache_root.join(format!(
-        "_yizhuan_package_{}_{}",
-        std::process::id(),
-        jiff::Timestamp::now().as_millisecond()
-    ));
-    let _ = tokio::fs::remove_dir_all(&extract_root).await;
-    tokio::fs::create_dir_all(&extract_root)
-        .await
-        .map_err(|error| format!("创建临时解包目录失败：{error}"))?;
     log("数据包校验通过，正在解包 ...");
-    let zip_for_extract = zip.clone();
-    let root_for_extract = extract_root.clone();
-    let extracted =
-        tokio::task::spawn_blocking(move || extract_zip(&zip_for_extract, &root_for_extract))
-            .await
-            .map_err(|error| format!("解包任务失败：{error}"))?;
-    if let Err(error) = extracted {
-        let _ = tokio::fs::remove_dir_all(&extract_root).await;
-        let _ = tokio::fs::remove_file(&zip).await;
-        return Err(error);
-    }
-
-    let Some(package_root) = find_package_root(&extract_root) else {
-        let _ = tokio::fs::remove_dir_all(&extract_root).await;
-        let _ = tokio::fs::remove_file(&zip).await;
-        return Err("数据包中没有找到 state/manifest.json".to_string());
+    let (extract_root, package_root) = match extract_package(&zip, cache_root).await {
+        Ok(found) => found,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&zip).await;
+            return Err(error);
+        }
     };
     log("正在导入完整数据包 ...");
     let summary = import_package(&package_root, data_dir, ImportOptions { force: true })
@@ -126,6 +107,80 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
         summary.manifest.service_date, summary.manifest.data_version
     ));
     Ok(summary)
+}
+
+/// 导入本地 zip 数据包；成功后整体替换本机数据目录。
+pub async fn import_package_zip(
+    zip_path: &Path,
+    cache_root: &Path,
+    data_dir: &Path,
+) -> Result<PackageImportSummary, String> {
+    let (extract_root, package_root) = extract_package(zip_path, cache_root).await?;
+    let summary = import_package(&package_root, data_dir, ImportOptions { force: true }).await;
+    let _ = tokio::fs::remove_dir_all(&extract_root).await;
+    summary.map_err(|error| format!("导入完整数据包失败：{error}"))
+}
+
+/// 只读取 zip 内的清单，供导入前确认服务日与版本；不写入数据目录。
+pub async fn inspect_package_zip(
+    zip_path: &Path,
+    cache_root: &Path,
+) -> Result<BundleManifest, String> {
+    let (extract_root, package_root) = extract_package(zip_path, cache_root).await?;
+    let manifest_path = if package_root.join("state").join("manifest.json").is_file() {
+        package_root.join("state").join("manifest.json")
+    } else {
+        package_root.join("manifest.json")
+    };
+    let bytes = tokio::fs::read(&manifest_path).await;
+    let _ = tokio::fs::remove_dir_all(&extract_root).await;
+    let bytes = bytes.map_err(|error| format!("读取数据包清单失败：{error}"))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("解析数据包清单失败：{error}"))
+}
+
+/// 解包到缓存目录并定位包根；失败时清理临时目录。
+async fn extract_package(zip_path: &Path, cache_root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let size = tokio::fs::metadata(zip_path)
+        .await
+        .map_err(|error| format!("读取数据包失败：{}：{error}", zip_path.display()))?
+        .len();
+    if size == 0 {
+        return Err("数据包为空".to_string());
+    }
+    if size > MAX_PACKAGE_BYTES {
+        return Err(format!("数据包超过 {} MB", MAX_PACKAGE_BYTES / 1024 / 1024));
+    }
+    tokio::fs::create_dir_all(cache_root)
+        .await
+        .map_err(|error| format!("创建缓存目录失败：{error}"))?;
+    let extract_root = cache_root.join(format!(
+        "_yizhuan_package_{}_{}",
+        std::process::id(),
+        jiff::Timestamp::now().as_millisecond()
+    ));
+    let _ = tokio::fs::remove_dir_all(&extract_root).await;
+    tokio::fs::create_dir_all(&extract_root)
+        .await
+        .map_err(|error| format!("创建临时解包目录失败：{error}"))?;
+    let zip_owned = zip_path.to_path_buf();
+    let root_owned = extract_root.clone();
+    let extracted = tokio::task::spawn_blocking(move || extract_zip(&zip_owned, &root_owned)).await;
+    let failed = match extracted {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(error),
+        Err(error) => Some(format!("解包任务失败：{error}")),
+    };
+    if let Some(error) = failed {
+        let _ = tokio::fs::remove_dir_all(&extract_root).await;
+        return Err(error);
+    }
+    match find_package_root(&extract_root) {
+        Some(package_root) => Ok((extract_root, package_root)),
+        None => {
+            let _ = tokio::fs::remove_dir_all(&extract_root).await;
+            Err("数据包中没有找到 state/manifest.json".to_string())
+        }
+    }
 }
 
 async fn sha256_file_async(path: PathBuf) -> Result<String, String> {
@@ -314,6 +369,175 @@ mod tests {
         assert!(error.contains("不安全路径"), "{error}");
         assert!(!root.join("escape.txt").exists());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn imports_local_zip_and_reports_manifest() {
+        let root = test_root("zip-import");
+        let zip_path = build_package_zip(&root).await;
+        let data_dir = root.join("target");
+
+        let summary = import_package_zip(&zip_path, &root.join("cache"), &data_dir)
+            .await
+            .unwrap();
+
+        assert_eq!(summary.manifest.service_date, PACKAGE_DATE);
+        assert!(data_dir.join("snapshots.db").is_file());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn inspect_reads_manifest_without_touching_data() {
+        let root = test_root("zip-inspect");
+        let zip_path = build_package_zip(&root).await;
+        let data_dir = root.join("target");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::write(data_dir.join("sentinel.txt"), b"keep").unwrap();
+
+        let manifest = inspect_package_zip(&zip_path, &root.join("cache"))
+            .await
+            .unwrap();
+
+        assert_eq!(manifest.service_date, PACKAGE_DATE);
+        assert!(!data_dir.join("snapshots.db").exists());
+        assert_eq!(
+            fs::read_to_string(data_dir.join("sentinel.txt")).unwrap(),
+            "keep"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rejects_zip_without_manifest() {
+        let root = test_root("zip-no-manifest");
+        fs::create_dir_all(&root).unwrap();
+        let zip_path = root.join("data.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("readme.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"not a package").unwrap();
+        writer.finish().unwrap();
+
+        let error = import_package_zip(&zip_path, &root.join("cache"), &root.join("target"))
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("state/manifest.json"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn broken_zip_keeps_existing_data_queryable() {
+        let root = test_root("zip-broken");
+        let zip_path = build_package_zip(&root).await;
+        let data_dir = root.join("target");
+        import_package_zip(&zip_path, &root.join("cache"), &data_dir)
+            .await
+            .unwrap();
+
+        let broken = root.join("broken.zip");
+        fs::write(&broken, b"not a zip at all").unwrap();
+        let error = import_package_zip(&broken, &root.join("cache"), &data_dir)
+            .await
+            .unwrap_err();
+        assert!(error.contains("读取数据包失败"), "{error}");
+
+        let conn = crate::snapshots::open_snapshots_db(&data_dir.join("snapshots.db")).unwrap();
+        let service_date: String = conn
+            .query_row("SELECT MAX(service_date) FROM dated_snapshot", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(service_date, PACKAGE_DATE);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    const PACKAGE_DATE: &str = "2026-12-01";
+
+    /// 用快照库导出一个种子包，再打成 `state/` 开头的 zip。
+    async fn build_package_zip(root: &Path) -> PathBuf {
+        let db = root.join("source").join("snapshots.db");
+        fs::create_dir_all(db.parent().unwrap()).unwrap();
+        seed_source_db(&db);
+        let package = root.join("package");
+        crate::snapshots::export_bundle(
+            &db,
+            crate::snapshots::ExportOptions {
+                profile: crate::snapshots::BundleKind::Seed,
+                service_date: PACKAGE_DATE.to_string(),
+                data_dir: PathBuf::new(),
+                out: package.clone(),
+                force: true,
+                base: None,
+                with_base: false,
+            },
+        )
+        .await
+        .unwrap();
+
+        let zip_path = root.join("package.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let mut entries: Vec<PathBuf> = fs::read_dir(&package)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            let name = entry.file_name().unwrap().to_string_lossy().into_owned();
+            writer.start_file(format!("state/{name}"), options).unwrap();
+            writer.write_all(&fs::read(&entry).unwrap()).unwrap();
+        }
+        writer.finish().unwrap();
+        zip_path
+    }
+
+    fn seed_source_db(path: &Path) {
+        let conn = crate::snapshots::open_snapshots_db(path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO station_identity
+               (station_name, telecode, source, updated_at, source_priority)
+             VALUES ('甲站', 'JIA', 'test', 0, 20),
+                    ('乙站', 'YIY', 'test', 0, 20);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO dated_snapshot
+               (service_date, text, train_count, data_version, fetched_at, source,
+                revision, content_hash, station_index_revision)
+             VALUES (?1, '', 1, 'v1', '2026-12-01T00:00:00Z', 'test', 2, '', 0)",
+            [PACKAGE_DATE],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO train_schedule
+               (service_date, train_code, train_no, cancelled, data_version,
+                source, source_priority, revision)
+             VALUES (?1, 'G1', '24000000G10L', 0, 'v1', 'test', 20, 2)",
+            [PACKAGE_DATE],
+        )
+        .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO train_stop
+               (service_date, train_code, stop_sequence, station_name, station_code,
+                arrival_minutes, departure_minutes)
+             VALUES ('{PACKAGE_DATE}', 'G1', 0, '甲站', 'JIA', 480, 480),
+                    ('{PACKAGE_DATE}', 'G1', 1, '乙站', 'YIY', 600, 600);"
+        ))
+        .unwrap();
+        conn.execute(
+            "INSERT INTO train_identity
+               (train_code, service_date, train_no, snapshot_revision, checked_at,
+                source, source_priority)
+             VALUES ('G1', ?1, '24000000G10L', 2, 0, '12306', 100)",
+            [PACKAGE_DATE],
+        )
+        .unwrap();
     }
 
     fn test_root(label: &str) -> PathBuf {

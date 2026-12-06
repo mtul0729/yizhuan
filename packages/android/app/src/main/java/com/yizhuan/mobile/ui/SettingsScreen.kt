@@ -27,6 +27,7 @@ import com.yizhuan.mobile.state.AppUiState
 @Composable
 fun SettingsScreen(
     state: AppUiState,
+    onImportZip: () -> Unit,
     onImport: () -> Unit,
     onSourceUrlChanged: (String) -> Unit,
     onPaste: () -> Unit,
@@ -57,11 +58,17 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Button(
-                    onClick = onImport,
+                    onClick = onImportZip,
                     enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("导入数据包")
+                    Text("选择 .zip 文件")
+                }
+                TextButton(
+                    onClick = onImport,
+                    enabled = !state.busy,
+                ) {
+                    Text("或从目录导入（备选）")
                 }
                 StatusMessage(state.importMessage)
             }
