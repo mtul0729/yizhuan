@@ -42,6 +42,15 @@ class SearchFormTest {
     }
 
     @Test
+    fun sendsCandidateArrayOnlyWhenThereAreMultipleNames() {
+        assertNull(candidatesForRequest(listOf("北京南")))
+        assertEquals(
+            listOf("北京南", "北京北"),
+            candidatesForRequest(listOf("北京南", "北京北")),
+        )
+    }
+
+    @Test
     fun validateCandidatesMirrorsServerRules() {
         assertEquals("请选择出发站。", validateCandidates(emptyList(), "出发站"))
         assertEquals(

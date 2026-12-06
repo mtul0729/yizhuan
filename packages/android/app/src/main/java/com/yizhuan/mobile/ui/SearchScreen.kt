@@ -1,46 +1,66 @@
 package com.yizhuan.mobile.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.selection.SelectionContainer
 import com.yizhuan.mobile.state.AppUiState
+import com.yizhuan.mobile.state.MAX_CANDIDATE_NAMES
+import com.yizhuan.mobile.state.RecentQuery
 import com.yizhuan.mobile.state.StationTarget
 import com.yizhuan.mobile.ui.search.SearchResults
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     state: AppUiState,
     onOpenStationPicker: (StationTarget) -> Unit,
+    onRemoveCandidate: (StationTarget, String) -> Unit,
+    onSwapStations: () -> Unit,
     onDateChanged: (String) -> Unit,
+    onRecentQueryClick: (RecentQuery) -> Unit,
     onSearch: () -> Unit,
     onRelaxTransfer: () -> Unit,
 ) {
-    val dateFocus = remember { FocusRequester() }
+    var showDatePicker by remember { mutableStateOf(false) }
     val outcome = state.searchOutcome
 
     Column(
@@ -57,35 +77,45 @@ fun SearchScreen(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        StationField(
+        CandidateSection(
             label = "出发站",
-            value = state.from,
-            placeholder = "点击选择出发站",
+            candidates = state.originCandidates,
+            placeholder = "点击选择出发站，可添加多个候选",
             enabled = !state.busy,
-            onClick = { onOpenStationPicker(StationTarget.From) },
+            onAdd = { onOpenStationPicker(StationTarget.From) },
+            onRemove = { onRemoveCandidate(StationTarget.From, it) },
         )
-        StationField(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            TextButton(
+                onClick = onSwapStations,
+                enabled = !state.busy &&
+                    (state.originCandidates.isNotEmpty() ||
+                        state.destinationCandidates.isNotEmpty()),
+            ) {
+                Text("⇅ 交换出发与到达")
+            }
+        }
+        CandidateSection(
             label = "目的站",
-            value = state.to,
-            placeholder = "点击选择目的站",
+            candidates = state.destinationCandidates,
+            placeholder = "点击选择目的站，可添加多个候选",
             enabled = !state.busy,
-            onClick = { onOpenStationPicker(StationTarget.To) },
+            onAdd = { onOpenStationPicker(StationTarget.To) },
+            onRemove = { onRemoveCandidate(StationTarget.To, it) },
         )
-        FieldLabel("乘车日期（可留空）")
-        OutlinedTextField(
-            value = state.date,
-            onValueChange = onDateChanged,
-            singleLine = true,
+        TravelDateField(
+            date = state.date,
             enabled = !state.busy,
-            placeholder = { Text("YYYY-MM-DD") },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Ascii,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { onSearch() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(dateFocus),
+            onPick = { showDatePicker = true },
+            onClear = { onDateChanged("") },
+        )
+        RecentQueries(
+            queries = state.recentQueries,
+            enabled = !state.busy,
+            onClick = onRecentQueryClick,
         )
         Button(
             onClick = onSearch,
@@ -104,7 +134,7 @@ fun SearchScreen(
                 queryFrom = state.lastQueryFrom.ifBlank { state.from },
                 queryTo = state.lastQueryTo.ifBlank { state.to },
                 canRelaxTransfer = state.minTransferMinutes > 5,
-                onEditDate = { dateFocus.requestFocus() },
+                onEditDate = { showDatePicker = true },
                 onEditStations = { onOpenStationPicker(StationTarget.From) },
                 onRelaxTransfer = onRelaxTransfer,
             )
@@ -128,50 +158,249 @@ fun SearchScreen(
             )
         }
     }
+
+    if (showDatePicker) {
+        TravelDatePickerDialog(
+            initialDate = state.date,
+            onDismiss = { showDatePicker = false },
+            onConfirm = {
+                onDateChanged(it)
+                showDatePicker = false
+            },
+        )
+    }
 }
 
 @Composable
-private fun StationField(
+@OptIn(ExperimentalLayoutApi::class)
+private fun CandidateSection(
     label: String,
-    value: String,
+    candidates: List<String>,
     placeholder: String,
     enabled: Boolean,
-    onClick: () -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${candidates.size}/$MAX_CANDIDATE_NAMES 个候选",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(
+                    onClick = onAdd,
+                    enabled = enabled && candidates.size < MAX_CANDIDATE_NAMES,
+                ) {
+                    Text(if (candidates.isEmpty()) "选择" else "添加")
+                }
+            }
+            if (candidates.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = enabled, onClick = onAdd)
+                        .padding(vertical = 6.dp),
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    candidates.forEachIndexed { index, name ->
+                        CandidateChip(
+                            name = name,
+                            primary = index == 0,
+                            enabled = enabled,
+                            onRemove = { onRemove(name) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CandidateChip(
+    name: String,
+    primary: Boolean,
+    enabled: Boolean,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (primary) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        contentColor = if (primary) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (primary) {
+                Text(
+                    text = "首选",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 10.dp),
+                )
+            }
+            Spacer(Modifier.width(if (primary) 6.dp else 12.dp))
+            Text(text = name, style = MaterialTheme.typography.bodyMedium)
+            IconButton(
+                onClick = onRemove,
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    contentDescription = "移除候选$name"
+                },
+            ) {
+                Text("×", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TravelDateField(
+    date: String,
+    enabled: Boolean,
+    onPick: () -> Unit,
+    onClear: () -> Unit,
 ) {
     OutlinedCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onPick),
     ) {
-        Column(
+        Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = value.ifBlank { placeholder },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (value.isBlank()) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.weight(1f),
+                    text = "乘车日期",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "选择",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = date.ifBlank { "不填则按今天" },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+            if (date.isNotBlank() && enabled) {
+                TextButton(onClick = onClear) {
+                    Text("清除")
+                }
+            }
+            Text(
+                text = if (date.isBlank()) "选择" else "修改",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecentQueries(
+    queries: List<RecentQuery>,
+    enabled: Boolean,
+    onClick: (RecentQuery) -> Unit,
+) {
+    if (queries.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "最近查询",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            queries.forEach { query ->
+                AssistChip(
+                    onClick = { onClick(query) },
+                    enabled = enabled,
+                    label = {
+                        Text(
+                            text = query.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
             }
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TravelDatePickerDialog(
+    initialDate: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val pickerState = rememberDatePickerState(
+        initialSelectedDateMillis = isoDateToMillis(initialDate),
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    pickerState.selectedDateMillis?.let { millis ->
+                        onConfirm(millisToIsoDate(millis))
+                    }
+                },
+                enabled = pickerState.selectedDateMillis != null,
+            ) {
+                Text("确定")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    ) {
+        DatePicker(state = pickerState)
+    }
+}
+
+private fun isoDateToMillis(value: String): Long? {
+    val text = value.trim()
+    if (text.isEmpty()) return null
+    return runCatching { isoDateFormat().parse(text)?.time }.getOrNull()
+}
+
+private fun millisToIsoDate(millis: Long): String = isoDateFormat().format(Date(millis))
+
+private fun isoDateFormat(): SimpleDateFormat =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
 
 private fun dataSummary(state: AppUiState): String = buildString {
     append(if (state.dataStatus.ready) "数据已就绪" else "数据尚未就绪")

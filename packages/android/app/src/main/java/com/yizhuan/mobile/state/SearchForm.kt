@@ -32,6 +32,9 @@ fun swapCandidates(
     destinations: List<String>,
 ): Pair<List<String>, List<String>> = destinations to origins
 
+fun candidatesForRequest(candidates: List<String>): List<String>? =
+    candidates.takeIf { it.size > 1 }
+
 fun validateCandidates(candidates: List<String>, side: String): String? {
     if (candidates.isEmpty()) return "请选择${side}。"
     if (candidates.size > MAX_CANDIDATE_NAMES) {

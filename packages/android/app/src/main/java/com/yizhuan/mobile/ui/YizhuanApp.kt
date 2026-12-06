@@ -97,7 +97,10 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                 AppScreen.Search -> SearchScreen(
                     state = state,
                     onOpenStationPicker = viewModel::openStationPicker,
+                    onRemoveCandidate = viewModel::removeCandidate,
+                    onSwapStations = viewModel::swapStations,
                     onDateChanged = viewModel::onDateChanged,
+                    onRecentQueryClick = viewModel::applyRecentQuery,
                     onSearch = viewModel::runSearch,
                     onRelaxTransfer = viewModel::relaxTransfer,
                 )
@@ -128,6 +131,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
             onQueryChanged = viewModel::onStationQueryChanged,
             onSuggestionClick = viewModel::onStationSuggestionClick,
             onStationSelect = viewModel::addStationCandidate,
+            onCitySelect = viewModel::addStationCandidate,
             onToggleCity = viewModel::toggleCity,
         )
     }

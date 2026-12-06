@@ -1,0 +1,121 @@
+package com.yizhuan.mobile
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.yizhuan.mobile.state.AppUiState
+import com.yizhuan.mobile.state.RecentQuery
+import com.yizhuan.mobile.state.StationTarget
+import com.yizhuan.mobile.ui.SearchScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SearchScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun screen(
+        state: AppUiState,
+        onAdd: (StationTarget) -> Unit = {},
+        onRemove: (StationTarget, String) -> Unit = { _, _ -> },
+        onSwap: () -> Unit = {},
+        onRecent: (RecentQuery) -> Unit = {},
+    ) {
+        composeRule.setContent {
+            MaterialTheme {
+                SearchScreen(
+                    state = state,
+                    onOpenStationPicker = onAdd,
+                    onRemoveCandidate = onRemove,
+                    onSwapStations = onSwap,
+                    onDateChanged = {},
+                    onRecentQueryClick = onRecent,
+                    onSearch = {},
+                    onRelaxTransfer = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun showsCandidatesAndRemovesOne() {
+        var removed: Pair<StationTarget, String>? = null
+        screen(
+            state = AppUiState(
+                originCandidates = listOf("北京南", "北京朝阳"),
+                destinationCandidates = listOf("上海虹桥"),
+            ),
+            onRemove = { target, name -> removed = target to name },
+        )
+
+        composeRule.onNodeWithText("北京南").assertIsDisplayed()
+        composeRule.onNodeWithText("北京朝阳").assertIsDisplayed()
+        composeRule.onNodeWithText("2/4 个候选").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("移除候选北京朝阳").performClick()
+        assertEquals(StationTarget.From to "北京朝阳", removed)
+    }
+
+    @Test
+    fun disablesAddAtFourCandidates() {
+        var added = false
+        screen(
+            state = AppUiState(
+                originCandidates = listOf("北京南", "北京北", "北京朝阳", "北京丰台"),
+            ),
+            onAdd = { added = true },
+        )
+
+        composeRule.onNodeWithText("添加").assertIsNotEnabled()
+        assertTrue(!added)
+    }
+
+    @Test
+    fun swapsWholeCandidateLists() {
+        var swapped = false
+        screen(
+            state = AppUiState(
+                originCandidates = listOf("北京南"),
+                destinationCandidates = listOf("上海虹桥"),
+            ),
+            onSwap = { swapped = true },
+        )
+
+        composeRule.onNodeWithText("⇅ 交换出发与到达").performClick()
+        assertTrue(swapped)
+    }
+
+    @Test
+    fun recentQueryRestoresCandidates() {
+        var applied: RecentQuery? = null
+        val recent = RecentQuery(
+            originCandidates = listOf("北京南", "北京朝阳"),
+            destinationCandidates = listOf("上海虹桥"),
+            date = "2026-12-06",
+        )
+        screen(
+            state = AppUiState(recentQueries = listOf(recent)),
+            onRecent = { applied = it },
+        )
+
+        composeRule.onNodeWithText(recent.label).performClick()
+        assertEquals(recent, applied)
+    }
+
+    @Test
+    fun opensDatePicker() {
+        screen(state = AppUiState(date = "2026-12-06"))
+
+        composeRule.onNodeWithText("修改").performClick()
+        composeRule.onNodeWithText("确定").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+    }
+}

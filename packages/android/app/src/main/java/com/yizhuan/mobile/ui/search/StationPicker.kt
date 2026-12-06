@@ -58,6 +58,7 @@ fun StationPickerSheet(
     onQueryChanged: (String) -> Unit,
     onSuggestionClick: (StationSuggestion) -> Unit,
     onStationSelect: (String) -> Unit,
+    onCitySelect: (String) -> Unit,
     onToggleCity: (String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -112,6 +113,7 @@ fun StationPickerSheet(
                     selected = selected,
                     onSuggestionClick = onSuggestionClick,
                     onStationSelect = onStationSelect,
+                    onCitySelect = onCitySelect,
                     onToggleCity = onToggleCity,
                 )
             }
@@ -194,6 +196,7 @@ private fun SuggestionList(
     selected: String,
     onSuggestionClick: (StationSuggestion) -> Unit,
     onStationSelect: (String) -> Unit,
+    onCitySelect: (String) -> Unit,
     onToggleCity: (String) -> Unit,
 ) {
     when {
@@ -232,6 +235,7 @@ private fun SuggestionList(
                     onClick = { onSuggestionClick(suggestion) },
                     onToggleCity = { onToggleCity(suggestion.name) },
                     onStationSelect = onStationSelect,
+                    onCitySelect = { onCitySelect(suggestion.name) },
                 )
             }
         }
@@ -246,6 +250,7 @@ private fun SuggestionRow(
     onClick: () -> Unit,
     onToggleCity: () -> Unit,
     onStationSelect: (String) -> Unit,
+    onCitySelect: () -> Unit,
 ) {
     Column {
         Row(
@@ -269,11 +274,21 @@ private fun SuggestionRow(
                 }
             }
             when {
-                suggestion.isCity -> Text(
-                    text = if (expanded) "收起" else "展开",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                suggestion.isCity -> {
+                    Text(
+                        text = "加入候选",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable(onClick = onCitySelect)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        text = if (expanded) "收起" else "展开",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
 
                 suggestion.name == selected -> Text(
                     text = "已选",

@@ -52,6 +52,7 @@ class StationPickerTest {
                     onQueryChanged = {},
                     onSuggestionClick = { picked = it.name },
                     onStationSelect = { picked = it },
+                    onCitySelect = { picked = it },
                     onToggleCity = { city ->
                         expanded = if (city in expanded) expanded - city else expanded + city
                     },
@@ -63,6 +64,33 @@ class StationPickerTest {
         composeRule.onNodeWithText("展开").performClick()
         composeRule.onNodeWithText("北京南").assertIsDisplayed().performClick()
         assertEquals("北京南", picked)
+    }
+
+    @Test
+    fun addsCityAsCandidate() {
+        var picked = ""
+        composeRule.setContent {
+            MaterialTheme {
+                StationPickerSheet(
+                    picker = StationPickerUi(
+                        target = StationTarget.From,
+                        query = "北京",
+                        suggestions = listOf(beijing),
+                    ),
+                    selectedFrom = "",
+                    selectedTo = "",
+                    onDismiss = {},
+                    onQueryChanged = {},
+                    onSuggestionClick = {},
+                    onStationSelect = { picked = it },
+                    onCitySelect = { picked = it },
+                    onToggleCity = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("加入候选").performClick()
+        assertEquals("北京", picked)
     }
 
     @Test
@@ -90,6 +118,7 @@ class StationPickerTest {
                     onQueryChanged = {},
                     onSuggestionClick = { picked = it.name },
                     onStationSelect = { picked = it },
+                    onCitySelect = {},
                     onToggleCity = {},
                 )
             }
@@ -116,6 +145,7 @@ class StationPickerTest {
                     onQueryChanged = {},
                     onSuggestionClick = {},
                     onStationSelect = { picked = it },
+                    onCitySelect = {},
                     onToggleCity = {},
                 )
             }

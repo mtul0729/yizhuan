@@ -666,8 +666,8 @@ class AppViewModel(
                         mode = SearchMode.NORMAL,
                         slack = 0,
                         mobile = true,
-                        originCandidates = originCandidates.takeIf { it.size > 1 },
-                        destinationCandidates = destinationCandidates.takeIf { it.size > 1 },
+                        originCandidates = candidatesForRequest(originCandidates),
+                        destinationCandidates = candidatesForRequest(destinationCandidates),
                     ),
                 )
                 when (val parsed = SearchOutcomeDto.parse(rawJson)) {
