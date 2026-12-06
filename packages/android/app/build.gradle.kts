@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 // 与 packages/data-manifest/src/dataFiles.ts 的 distribution 保持一致。
@@ -81,6 +82,7 @@ android {
         targetSdk = 35
         versionCode = appVersionCode.get()
         versionName = appVersionName.get()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetAbi?.let { abi ->
             ndk {
                 abiFilters += abi
@@ -120,6 +122,10 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        compose = true
+    }
+
     sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/uniffi"))
     sourceSets["main"].assets.srcDir(
         layout.buildDirectory.dir("generated/dataAssets").get().asFile,
@@ -139,7 +145,22 @@ android {
 }
 
 dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+
     implementation("net.java.dev.jna:jna:5.14.0@aar")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach {
