@@ -180,10 +180,11 @@ fn extract_zip(zip_path: &Path, destination: &Path) -> Result<(), String> {
                 .map_err(|error| format!("创建解包目录失败：{name}：{error}"))?;
             continue;
         }
-        total = total
-            .checked_add(entry.size())
-            .ok_or_else(|| "数据包解压后大小溢出".to_string())?;
-        if total > MAX_EXTRACTED_BYTES {
+        if !entry.is_file() {
+            return Err(format!("数据包包含非普通文件：{name}"));
+        }
+        let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total);
+        if entry.size() > remaining {
             return Err(format!(
                 "数据包解压后超过 {} MB",
                 MAX_EXTRACTED_BYTES / 1024 / 1024
@@ -195,8 +196,19 @@ fn extract_zip(zip_path: &Path, destination: &Path) -> Result<(), String> {
         }
         let mut output =
             File::create(&target).map_err(|error| format!("创建解包文件失败：{name}：{error}"))?;
-        io::copy(&mut entry, &mut output)
+        let written = io::copy(&mut (&mut entry).take(remaining + 1), &mut output)
             .map_err(|error| format!("写入解包文件失败：{name}：{error}"))?;
+        total = total
+            .checked_add(written)
+            .ok_or_else(|| "数据包解压后大小溢出".to_string())?;
+        if total > MAX_EXTRACTED_BYTES {
+            drop(output);
+            let _ = fs::remove_file(&target);
+            return Err(format!(
+                "数据包解压后超过 {} MB",
+                MAX_EXTRACTED_BYTES / 1024 / 1024
+            ));
+        }
     }
     Ok(())
 }
@@ -260,5 +272,58 @@ mod tests {
         fs::write(wrapped.join("state").join("manifest.json"), "{}").unwrap();
         assert_eq!(find_package_root(&root), Some(wrapped));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_symlink_entries() {
+        let root = test_root("symlink");
+        fs::create_dir_all(&root).unwrap();
+        let zip_path = root.join("data.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .add_symlink(
+                "linked",
+                "../../outside",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        let destination = root.join("out");
+        fs::create_dir_all(&destination).unwrap();
+        let error = extract_zip(&zip_path, &destination).unwrap_err();
+        assert!(error.contains("非普通文件"), "{error}");
+        assert!(!destination.join("linked").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_parent_directory_entries() {
+        let root = test_root("parent");
+        fs::create_dir_all(&root).unwrap();
+        let zip_path = root.join("data.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("../escape.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"escape").unwrap();
+        writer.finish().unwrap();
+
+        let destination = root.join("out");
+        fs::create_dir_all(&destination).unwrap();
+        let error = extract_zip(&zip_path, &destination).unwrap_err();
+        assert!(error.contains("不安全路径"), "{error}");
+        assert!(!root.join("escape.txt").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn test_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "yizhuan-package-{label}-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_millisecond()
+        ))
     }
 }
