@@ -10,6 +10,7 @@ import com.yizhuan.mobile.ui.theme.YizhuanTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TlsInit.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             YizhuanTheme {

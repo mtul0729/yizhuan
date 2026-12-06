@@ -33,6 +33,24 @@ use train_host::update_runner::{LocalUpdateRunner, UpdateRequest, UpdateRunner};
 
 uniffi::setup_scaffolding!("train_ffi");
 
+/// Android 上必须在第一次 TLS 校验前把 JVM 环境交给平台证书校验器。
+#[cfg(target_os = "android")]
+#[jni::jni_mangle(
+    "com.yizhuan.mobile.TlsInit",
+    "init",
+    "(Landroid/content/Context;)V"
+)]
+pub fn init_android_tls<'caller>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    context: jni::objects::JObject<'caller>,
+) {
+    use jni::errors::ThrowRuntimeExAndDefault;
+
+    env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
 /// FFI 调用失败；消息直接来自核心校验或数据装载错误。
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]

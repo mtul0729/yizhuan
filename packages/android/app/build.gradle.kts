@@ -155,6 +155,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    // 必须与 Cargo.lock 中的 rustls-platform-verifier-android 版本一致。
+    implementation("org.rustls:rustls-platform-verifier:0.2.0")
 
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.7.0")

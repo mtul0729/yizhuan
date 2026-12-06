@@ -1,0 +1,1 @@
+Fix Android TLS initialization so 12306 stopped-train verification works by default.
