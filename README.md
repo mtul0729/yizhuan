@@ -271,11 +271,13 @@ bun run build             # Bun.build 生产构建，输出 packages/ui-web/dist
 bun run serve             # 启动 Rust 本机服务（需在 nix develop 内）
 bun run typecheck         # 核心、数据清单和 Web 的类型检查
 bun test                  # 核心、数据清单与 Web 单测
-bun run data:check        # 校验数据文件、版本和数据清单
+bun run data:check        # 校验仓库种子数据与数据清单
+bun run data:check:runtime  # 校验本机运行时数据（~/.local/state/yizhuan/data）
 bun run api:check         # 显式联网巡检 12306 与路路通接口
 bun run smoke:web         # 浏览器冒烟：加载 → 示例查询
 bun run smoke:mobile      # 390×844 手机视口冒烟
 bun run accept:web        # 隔离数据 + 自起服务的浏览器验收（含城市出发）
+bun run verify:slice      # 临时 worktree 校验暂存改动（复用 target/ 与 node_modules）
 nix develop --command cargo run --release -p train-bench -- --help  # 核心搜索基准
 nix develop .#android     # 仅在复现最后一次 Android 构建时使用（已冻结）
 ```

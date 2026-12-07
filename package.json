@@ -14,7 +14,8 @@
     "dev": "bun packages/ui-web/scripts/dev.ts",
     "build": "bun packages/ui-web/scripts/build.ts",
     "serve": "cargo run --release -p train-service",
-    "data:check": "cargo run --quiet -p train-cli -- data-check",
+    "data:check": "cargo run --quiet -p train-cli -- data-check --data-dir data/base",
+    "data:check:runtime": "cargo run --quiet -p train-cli -- data-check --strict",
     "data:package": "bash scripts/package-state.sh",
     "typecheck": "bun x tsc -p packages/core/tsconfig.json --noEmit && bun x tsc -p packages/data-manifest/tsconfig.json --noEmit && bun x tsc -p packages/ui-web/tsconfig.json --noEmit",
     "smoke:web": "bun scripts/smoke-web.ts",
@@ -26,6 +27,7 @@
     "test:watch": "bun test --watch packages/core/test packages/data-manifest/test packages/ui-web/test",
     "check": "bash scripts/check.sh full",
     "check:staged": "bash scripts/check.sh staged",
+    "verify:slice": "bash scripts/verify-slice.sh",
     "api:check": "cargo run --quiet -p train-cli -- api check"
   },
   "devDependencies": {
