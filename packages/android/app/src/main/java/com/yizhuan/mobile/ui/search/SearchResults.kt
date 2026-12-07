@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +54,14 @@ import com.yizhuan.mobile.state.journeySortDirectionText
 import com.yizhuan.mobile.state.queryCandidateSummary
 import com.yizhuan.mobile.state.searchedCandidateSummary
 import com.yizhuan.mobile.state.sortJourneyViews
+
+private val collapsedOnlineSaver = listSaver<Set<String>, String>(
+    save = { keys -> keys.toList() },
+    restore = { keys -> keys.toSet() },
+)
+
+internal fun toggleCollapsedKey(current: Set<String>, key: String): Set<String> =
+    if (key in current) current - key else current + key
 
 @Composable
 fun SearchResults(
@@ -92,6 +101,12 @@ fun SearchResults(
     }
     var sortDirectionName by rememberSaveable(resultKey) {
         mutableStateOf(JourneySortDirection.Asc.name)
+    }
+    var collapsedOnlineKeys by rememberSaveable(
+        resultKey,
+        stateSaver = collapsedOnlineSaver,
+    ) {
+        mutableStateOf(emptySet<String>())
     }
     var showFromDialog by remember { mutableStateOf(false) }
     var showToDialog by remember { mutableStateOf(false) }
@@ -255,6 +270,10 @@ fun SearchResults(
                     JourneyCard(
                         view = journey,
                         onlineByLeg = onlineByLeg,
+                        collapsedOnline = collapsedOnlineKeys,
+                        onToggleOnlineCollapsed = { key ->
+                            collapsedOnlineKeys = toggleCollapsedKey(collapsedOnlineKeys, key)
+                        },
                         onQueryOnline = onQueryOnline,
                     )
                 }

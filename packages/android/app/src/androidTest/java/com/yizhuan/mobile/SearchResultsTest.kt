@@ -4,12 +4,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +34,7 @@ import com.yizhuan.mobile.state.OnlineStatus
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.ui.search.JourneyCard
 import com.yizhuan.mobile.ui.search.SearchResults
+import com.yizhuan.mobile.ui.search.toggleCollapsedKey
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -100,6 +106,161 @@ class SearchResultsTest {
         composeRule.onNodeWithText("12306 · 更新于 12-07 10:30").assertIsDisplayed()
         composeRule.onNodeWithText("刷新").performClick()
         assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun onlineResultCollapsesToSummaryAndRefreshesWithoutReopening() {
+        val view = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "杭州东"), arrive("杭州东"))),
+        ).views.single()
+        val key = onlineLegKey("G1", "2026-12-06", "北京南", "杭州东")
+        val result = OnlineEnhancementDto.parse(
+            """
+            {
+              "train": "G1",
+              "date": "2026-12-06",
+              "fetchedAt": "2026-12-07 10:30:00",
+              "availability": {"status": "ok", "items": [{"seat": "二等座", "count": "12", "price": 553}]},
+              "punctuality": {"status": "ok", "delayMinutes": 0},
+              "warnings": []
+            }
+            """.trimIndent(),
+        )
+        var refreshes = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                var collapsed by remember { mutableStateOf(emptySet<String>()) }
+                JourneyCard(
+                    view = view,
+                    onlineByLeg = mapOf(key to LegOnlineUi(OnlineStatus.Loaded, result)),
+                    collapsedOnline = collapsed,
+                    onToggleOnlineCollapsed = { onlineKey ->
+                        collapsed = toggleCollapsedKey(collapsed, onlineKey)
+                    },
+                    onQueryOnline = { refreshes += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("二等座").assertIsDisplayed()
+        composeRule.onNodeWithText("点按收起余票详情").performClick()
+        composeRule.onNodeWithText("二等座").assertDoesNotExist()
+        composeRule.onNodeWithText("12306 余票").assertIsDisplayed()
+        composeRule.onNodeWithText("有票").assertIsDisplayed()
+        composeRule.onNodeWithText("刷新").performClick()
+        assertEquals(1, refreshes)
+        composeRule.onNodeWithText("二等座").assertDoesNotExist()
+
+        composeRule.onNodeWithText("点按展开席别与正晚点").performClick()
+        composeRule.onNodeWithText("二等座").assertIsDisplayed()
+        composeRule.onNodeWithText("12 张").assertIsDisplayed()
+    }
+
+    @Test
+    fun collapsingOneOnlineLegKeepsOtherLegsExpanded() {
+        val outcome = parseOutcome(
+            view(
+                lines = listOf(
+                    leg("G1", "北京南", "南京南"),
+                    wait(30),
+                    leg("G2", "南京南", "上海虹桥"),
+                    arrive("上海虹桥"),
+                ),
+            ),
+        )
+        val firstKey = onlineLegKey("G1", "2026-12-06", "北京南", "南京南")
+        val secondKey = onlineLegKey("G2", "2026-12-06", "南京南", "上海虹桥")
+        val online = mapOf(
+            firstKey to LegOnlineUi(OnlineStatus.Loaded, onlineResult("G1", "二等座")),
+            secondKey to LegOnlineUi(OnlineStatus.Loaded, onlineResult("G2", "一等座")),
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "上海",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineByLeg = online,
+                    )
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithText("点按收起余票详情")[0].performClick()
+        composeRule.onNodeWithText("二等座").assertDoesNotExist()
+        composeRule.onNodeWithText("一等座").performScrollTo().assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("点按展开席别与正晚点")
+                .fetchSemanticsNodes()
+                .size,
+        )
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("点按收起余票详情")
+                .fetchSemanticsNodes()
+                .size,
+        )
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun collapsedOnlineStateSurvivesSavedStateRestore() {
+        val outcome = parseOutcome(
+            view(
+                lines = listOf(
+                    leg("G1", "北京南", "南京南"),
+                    wait(30),
+                    leg("G2", "南京南", "上海虹桥"),
+                    arrive("上海虹桥"),
+                ),
+            ),
+        )
+        val firstKey = onlineLegKey("G1", "2026-12-06", "北京南", "南京南")
+        val secondKey = onlineLegKey("G2", "2026-12-06", "南京南", "上海虹桥")
+        val online = mapOf(
+            firstKey to LegOnlineUi(OnlineStatus.Loaded, onlineResult("G1", "二等座")),
+            secondKey to LegOnlineUi(OnlineStatus.Loaded, onlineResult("G2", "一等座")),
+        )
+        val restoration = StateRestorationTester(composeRule)
+
+        restoration.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "上海",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineByLeg = online,
+                    )
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithText("点按收起余票详情")[0].performClick()
+        composeRule.onNodeWithText("二等座").assertDoesNotExist()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        composeRule.onNodeWithText("二等座").assertDoesNotExist()
+        composeRule.onNodeWithText("一等座").performScrollTo().assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("点按展开席别与正晚点")
+                .fetchSemanticsNodes()
+                .size,
+        )
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -538,6 +699,21 @@ class SearchResultsTest {
 
     private fun arrive(station: String): String =
         """{"kind":"arrive","station":"$station","arriveMinutes":600,"arriveText":"10:00"}"""
+
+    private fun onlineResult(train: String, seat: String): OnlineEnhancementDto {
+        return OnlineEnhancementDto.parse(
+            """
+            {
+              "train": "$train",
+              "date": "2026-12-06",
+              "fetchedAt": "2026-12-07 10:30:00",
+              "availability": {"status": "ok", "items": [{"seat": "$seat", "count": "12", "price": 553}]},
+              "punctuality": {"status": "ok", "delayMinutes": 0},
+              "warnings": []
+            }
+            """.trimIndent(),
+        )
+    }
 
     private fun wait(minutes: Int): String =
         """{"kind":"wait","minutes":$minutes}"""

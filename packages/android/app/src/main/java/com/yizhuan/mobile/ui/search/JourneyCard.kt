@@ -1,5 +1,6 @@
 package com.yizhuan.mobile.ui.search
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,15 +9,16 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,14 +35,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,8 @@ fun JourneyCard(
     view: JourneyViewDto,
     modifier: Modifier = Modifier,
     onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
+    collapsedOnline: Set<String> = emptySet(),
+    onToggleOnlineCollapsed: (String) -> Unit = {},
     onQueryOnline: (JourneyLegDto) -> Unit = {},
 ) {
     val route = actualRoute(view)
@@ -72,6 +76,7 @@ fun JourneyCard(
     val compactDirect = view.transferCount == 0 &&
         view.lines.count { it is JourneyLineDto.Leg } == 1
     val context = LocalContext.current
+    val actions = remember(context) { journeyActions(context) }
 
     OutlinedCard(
         modifier = modifier.fillMaxWidth(),
@@ -94,7 +99,14 @@ fun JourneyCard(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             lines.forEach { line ->
-                JourneyLine(line, onlineByLeg, onQueryOnline, compactDirect)
+                JourneyLine(
+                    line = line,
+                    onlineByLeg = onlineByLeg,
+                    onQueryOnline = onQueryOnline,
+                    compactDirect = compactDirect,
+                    collapsedOnline = collapsedOnline,
+                    onToggleOnlineCollapsed = onToggleOnlineCollapsed,
+                )
             }
             if (view.lines.size > COLLAPSED_LINE_LIMIT) {
                 TextButton(onClick = { expanded = !expanded }) {
@@ -104,40 +116,41 @@ fun JourneyCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CardAction(
-                    text = "复制",
+                OutlinedButton(
                     onClick = {
-                        copyJourney(context, journeyCopyText(view))
-                        Toast.makeText(context, "已复制行程", Toast.LENGTH_SHORT).show()
+                        val feedback = actions.copy(journeyCopyText(view))
+                        Toast.makeText(
+                            context,
+                            feedback.message.orEmpty(),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     },
-                )
-                Spacer(Modifier.width(4.dp))
-                CardAction(
-                    text = "分享",
-                    onClick = { shareJourney(context, journeyCopyText(view)) },
-                )
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("复制", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = {
+                        actions.share(journeyCopyText(view)).message?.let { message ->
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("分享", maxLines = 1, softWrap = false)
+                }
             }
         }
     }
-}
-
-@Composable
-private fun CardAction(
-    text: String,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-    )
 }
 
 @Composable
@@ -337,13 +350,27 @@ private fun JourneyLine(
     onlineByLeg: Map<String, LegOnlineUi>,
     onQueryOnline: (JourneyLegDto) -> Unit,
     compactDirect: Boolean,
+    collapsedOnline: Set<String>,
+    onToggleOnlineCollapsed: (String) -> Unit,
 ) {
     when (line) {
         is JourneyLineDto.Leg ->
             if (compactDirect) {
-                DirectLegLine(line, onlineByLeg, onQueryOnline)
+                DirectLegLine(
+                    line = line,
+                    onlineByLeg = onlineByLeg,
+                    onQueryOnline = onQueryOnline,
+                    collapsedOnline = collapsedOnline,
+                    onToggleOnlineCollapsed = onToggleOnlineCollapsed,
+                )
             } else {
-                LegLine(line, onlineByLeg, onQueryOnline)
+                LegLine(
+                    line = line,
+                    onlineByLeg = onlineByLeg,
+                    onQueryOnline = onQueryOnline,
+                    collapsedOnline = collapsedOnline,
+                    onToggleOnlineCollapsed = onToggleOnlineCollapsed,
+                )
             }
         is JourneyLineDto.Wait -> WaitLine(line.minutes)
         is JourneyLineDto.City -> CityLine(line)
@@ -378,6 +405,8 @@ private fun DirectLegLine(
     line: JourneyLineDto.Leg,
     onlineByLeg: Map<String, LegOnlineUi>,
     onQueryOnline: (JourneyLegDto) -> Unit,
+    collapsedOnline: Set<String>,
+    onToggleOnlineCollapsed: (String) -> Unit,
 ) {
     val leg = line.leg
     val onlineKey = onlineLegKey(
@@ -412,6 +441,8 @@ private fun DirectLegLine(
             OnlineLegSection(
                 leg = leg,
                 ui = ui,
+                collapsed = onlineKey in collapsedOnline,
+                onToggleCollapsed = { onToggleOnlineCollapsed(onlineKey) },
                 onQuery = onQueryOnline,
             )
         }
@@ -440,6 +471,8 @@ private fun LegLine(
     line: JourneyLineDto.Leg,
     onlineByLeg: Map<String, LegOnlineUi>,
     onQueryOnline: (JourneyLegDto) -> Unit,
+    collapsedOnline: Set<String>,
+    onToggleOnlineCollapsed: (String) -> Unit,
 ) {
     val leg = line.leg
     Row(
@@ -493,6 +526,8 @@ private fun LegLine(
                     OnlineLegSection(
                         leg = leg,
                         ui = ui,
+                        collapsed = onlineKey in collapsedOnline,
+                        onToggleCollapsed = { onToggleOnlineCollapsed(onlineKey) },
                         onQuery = onQueryOnline,
                     )
                 }
@@ -705,15 +740,36 @@ private fun compactPlatformText(fromPlatform: String, toPlatform: String): Strin
     else -> ""
 }
 
-private fun copyJourney(context: Context, text: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard?.setPrimaryClip(ClipData.newPlainText("行程", text))
+private fun journeyActions(context: Context): JourneyActions = JourneyActions(
+    copyText = { text -> copyJourney(context, text) },
+    shareText = { text -> shareJourney(context, text) },
+)
+
+private fun copyJourney(context: Context, text: String): Boolean {
+    if (text.isBlank()) return false
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+    return runCatching {
+        clipboard.setPrimaryClip(ClipData.newPlainText("行程", text))
+    }.isSuccess
 }
 
-private fun shareJourney(context: Context, text: String) {
+private fun shareJourney(context: Context, text: String): Boolean {
+    if (text.isBlank()) return false
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
     }
-    context.startActivity(Intent.createChooser(intent, "分享行程"))
+    @Suppress("DEPRECATION")
+    val hasTarget = context.packageManager
+        .queryIntentActivities(intent, 0)
+        .isNotEmpty()
+    if (!hasTarget) return false
+    return try {
+        context.startActivity(Intent.createChooser(intent, "分享行程"))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
 }

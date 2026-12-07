@@ -1,6 +1,7 @@
 package com.yizhuan.mobile.ui.search
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -24,10 +25,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +48,8 @@ import com.yizhuan.mobile.ui.theme.LocalYizhuanExtendedColors
 internal fun OnlineLegSection(
     leg: JourneyLegDto,
     ui: LegOnlineUi?,
+    collapsed: Boolean,
+    onToggleCollapsed: () -> Unit,
     onQuery: (JourneyLegDto) -> Unit,
 ) {
     when (ui?.status ?: OnlineStatus.Idle) {
@@ -59,7 +65,12 @@ internal fun OnlineLegSection(
             if (result == null) {
                 OnlineQueryButton(onClick = { onQuery(leg) })
             } else {
-                OnlineResult(result = result, onRefresh = { onQuery(leg) })
+                OnlineResult(
+                    result = result,
+                    collapsed = collapsed,
+                    onToggleCollapsed = onToggleCollapsed,
+                    onRefresh = { onQuery(leg) },
+                )
             }
         }
     }
@@ -134,44 +145,56 @@ private fun OnlineFailure(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun OnlineResult(result: OnlineEnhancementDto, onRefresh: () -> Unit) {
+private fun OnlineResult(
+    result: OnlineEnhancementDto,
+    collapsed: Boolean,
+    onToggleCollapsed: () -> Unit,
+    onRefresh: () -> Unit,
+) {
     val availability = result.availability
     val presentation = availability.presentation()
     OnlinePanel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "12306 余票",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button, onClick = onToggleCollapsed)
+                .semantics {
+                    stateDescription = if (collapsed) "已收起" else "已展开"
+                }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = "12306 余票",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (collapsed) {
+                        "点按展开席别与正晚点"
+                    } else {
+                        "点按收起余票详情"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.width(8.dp))
             OnlineStatusPill(text = presentation.label, tone = presentation.tone)
-        }
-
-        AvailabilityBody(availability = availability, tone = presentation.tone)
-        PunctualityBody(punctuality = result.punctuality)
-        if (result.warnings.isNotEmpty()) {
-            OnlineWarnings(result.warnings)
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = result.fetchedAt.takeIf(String::isNotBlank)
-                    ?.let { "12306 · 更新于 ${formatOnlineFetchedAt(it)}" }
-                    ?: "12306 实时余票",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             TextButton(
                 onClick = onRefresh,
-                contentPadding = PaddingValues(horizontal = 12.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(
@@ -181,6 +204,22 @@ private fun OnlineResult(result: OnlineEnhancementDto, onRefresh: () -> Unit) {
                     softWrap = false,
                 )
             }
+        }
+        if (!collapsed) {
+            AvailabilityBody(availability = availability, tone = presentation.tone)
+            PunctualityBody(punctuality = result.punctuality)
+            if (result.warnings.isNotEmpty()) {
+                OnlineWarnings(result.warnings)
+            }
+            Text(
+                text = result.fetchedAt.takeIf(String::isNotBlank)
+                    ?.let { "12306 · 更新于 ${formatOnlineFetchedAt(it)}" }
+                    ?: "12306 实时余票",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
