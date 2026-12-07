@@ -7,18 +7,21 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,8 +36,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,8 +53,11 @@ import com.yizhuan.mobile.data.journeyCopyText
 import com.yizhuan.mobile.data.onlineLegKey
 import com.yizhuan.mobile.state.LegOnlineUi
 import com.yizhuan.mobile.state.OnlineStatus
+import com.yizhuan.mobile.ui.theme.LocalYizhuanExtendedColors
 
 private const val COLLAPSED_LINE_LIMIT = 5
+private val TRAIN_BADGE_WIDTH = 56.dp
+private val LEG_ROW_GAP = 10.dp
 
 @Composable
 fun JourneyCard(
@@ -75,7 +83,7 @@ fun JourneyCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             JourneyHeader(view = view, route = route)
             view.tight?.let { tight ->
@@ -97,29 +105,39 @@ fun JourneyCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
+                CardAction(
+                    text = "复制",
                     onClick = {
                         copyJourney(context, journeyCopyText(view))
                         Toast.makeText(context, "已复制行程", Toast.LENGTH_SHORT).show()
                     },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                ) {
-                    Text("复制")
-                }
-                TextButton(
+                )
+                Spacer(Modifier.width(4.dp))
+                CardAction(
+                    text = "分享",
                     onClick = { shareJourney(context, journeyCopyText(view)) },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                ) {
-                    Text("分享")
-                }
+                )
             }
         }
     }
+}
+
+@Composable
+private fun CardAction(
+    text: String,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+    )
 }
 
 @Composable
@@ -127,7 +145,10 @@ private fun JourneyHeader(
     view: JourneyViewDto,
     route: ActualRoute,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val extended = LocalYizhuanExtendedColors.current
+    val direct = view.transferCount == 0
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -141,56 +162,122 @@ private fun JourneyHeader(
             Spacer(Modifier.weight(1f))
             StatusPill(
                 text = transferSummary(view),
-                container = MaterialTheme.colorScheme.surfaceVariant,
-                content = MaterialTheme.colorScheme.onSurfaceVariant,
+                container = if (direct) extended.departureContainer else extended.dateContainer,
+                content = if (direct) {
+                    extended.onDepartureContainer
+                } else {
+                    extended.onDateContainer
+                },
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ScheduleBlock(view = view, route = route)
+        val statistics = statisticsText(view)
+        if (statistics.isNotBlank()) {
             Text(
-                text = view.departText.ifBlank { "--:--" },
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "→",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.outline,
-            )
-            Text(
-                text = view.arriveText.ifBlank { "--:--" },
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.End,
+                text = statistics,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun ScheduleBlock(
+    view: JourneyViewDto,
+    route: ActualRoute,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ScheduleEndpoint(
+            time = view.departText.ifBlank { "--:--" },
+            station = route.fromStation.ifBlank { "--" },
+            alignment = Alignment.Start,
+            modifier = Modifier.weight(1f),
+        )
+        ScheduleConnector(
+            durationText = view.header.durationText.ifBlank {
+                "${view.durationMinutes} 分钟"
+            },
+            modifier = Modifier.width(88.dp),
+        )
+        ScheduleEndpoint(
+            time = view.arriveText.ifBlank { "--:--" },
+            station = route.toStation.ifBlank { "--" },
+            alignment = Alignment.End,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ScheduleEndpoint(
+    time: String,
+    station: String,
+    alignment: Alignment.Horizontal,
+    modifier: Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = alignment,
+    ) {
         Text(
-            text = "${route.fromStation} → ${route.toStation}",
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
+            text = time,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = station,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ScheduleConnector(
+    durationText: String,
+    modifier: Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = durationText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StatusPill(
-                text = view.header.durationText.ifBlank { "${view.durationMinutes} 分钟" },
-                container = MaterialTheme.colorScheme.primaryContainer,
-                content = MaterialTheme.colorScheme.onPrimaryContainer,
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .background(MaterialTheme.colorScheme.outline, CircleShape),
             )
-            Text(
-                text = statisticsText(view),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant),
+            )
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .background(MaterialTheme.colorScheme.outline, CircleShape),
             )
         }
     }
@@ -308,7 +395,8 @@ private fun DirectLegLine(
     ) {
         TrainBadge(leg.trainCode)
         Text(
-            text = platformText(leg.fromPlatform, leg.toPlatform),
+            text = compactPlatformText(leg.fromPlatform, leg.toPlatform)
+                .ifBlank { "直达运行" },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
@@ -320,25 +408,28 @@ private fun DirectLegLine(
         }
     }
     if (!idle) {
-        OnlineLegSection(
-            leg = leg,
-            ui = ui,
-            onQuery = onQueryOnline,
-        )
+        Box(Modifier.padding(start = 42.dp)) {
+            OnlineLegSection(
+                leg = leg,
+                ui = ui,
+                onQuery = onQueryOnline,
+            )
+        }
     }
 }
 
 @Composable
 private fun WaitLine(minutes: Int) {
+    val extended = LocalYizhuanExtendedColors.current
     Surface(
-        modifier = Modifier.padding(start = 42.dp),
+        modifier = Modifier.padding(start = TRAIN_BADGE_WIDTH + LEG_ROW_GAP),
         shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = extended.dateContainer,
     ) {
         Text(
             text = "换乘等待 $minutes 分钟",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = extended.onDateContainer,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
@@ -353,35 +444,23 @@ private fun LegLine(
     val leg = line.leg
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(LEG_ROW_GAP),
         verticalAlignment = Alignment.Top,
     ) {
         TrainBadge(leg.trainCode)
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            StationTimeRow(station = leg.fromStation, time = leg.departText)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 2.dp)
-                        .width(2.dp)
-                        .height(16.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            shape = RoundedCornerShape(1.dp),
-                        ),
-                )
-                Text(
-                    text = leg.durationText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            StationTimeRow(station = leg.toStation, time = leg.arriveText)
-            val platforms = platformText(leg.fromPlatform, leg.toPlatform)
+        Column(modifier = Modifier.weight(1f)) {
+            TimelineStationRow(
+                station = leg.fromStation,
+                time = leg.departText,
+                filled = true,
+            )
+            TimelineConnector(durationText = leg.durationText)
+            TimelineStationRow(
+                station = leg.toStation,
+                time = leg.arriveText,
+                filled = false,
+            )
+            val platforms = compactPlatformText(leg.fromPlatform, leg.toPlatform)
             val onlineKey = onlineLegKey(
                 trainCode = leg.trainCode,
                 serviceDate = leg.onlineDate.ifBlank { leg.serviceDate },
@@ -391,12 +470,14 @@ private fun LegLine(
             val ui = onlineByLeg[onlineKey]
             val idle = ui == null || ui.status == OnlineStatus.Idle
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = platforms,
+                    text = platforms.ifBlank { "暂无站台信息" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -408,40 +489,44 @@ private fun LegLine(
                 }
             }
             if (!idle) {
-                OnlineLegSection(
-                    leg = leg,
-                    ui = ui,
-                    onQuery = onQueryOnline,
-                )
+                Box(Modifier.padding(start = 16.dp, top = 4.dp)) {
+                    OnlineLegSection(
+                        leg = leg,
+                        ui = ui,
+                        onQuery = onQueryOnline,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TrainBadge(trainCode: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(
-            text = trainCode.ifBlank { "车次" },
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-    }
-}
-
-@Composable
-private fun StationTimeRow(
+private fun TimelineStationRow(
     station: String,
     time: String,
+    filled: Boolean,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .then(
+                    if (filled) {
+                        Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
+                    } else {
+                        Modifier.border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.outline,
+                            shape = CircleShape,
+                        )
+                    },
+                ),
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = station,
             style = MaterialTheme.typography.titleSmall,
@@ -453,6 +538,58 @@ private fun StationTimeRow(
             text = time,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TimelineConnector(durationText: String) {
+    Row(
+        modifier = Modifier.height(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(8.dp)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(1.dp),
+                    ),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = durationText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun TrainBadge(trainCode: String) {
+    Surface(
+        modifier = Modifier.width(TRAIN_BADGE_WIDTH),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Text(
+            text = trainCode.ifBlank { "车次" },
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -518,18 +655,25 @@ private fun visibleLines(
 }
 
 private fun transferSummary(view: JourneyViewDto): String = when (view.transferCount) {
-    0 -> "直达"
+    0 -> if (view.highSpeedLegs > 0) "高铁直达" else "直达"
     1 -> "1 次换乘"
     else -> "${view.transferCount} 次换乘"
 }
 
 private fun statisticsText(view: JourneyViewDto): String = buildString {
-    if (view.highSpeedLegs > 0) {
-        append("高铁 ")
-        append(view.highSpeedLegs)
-        append(" 段")
-    } else if (view.lines.any { it is JourneyLineDto.Leg }) {
-        append("普速")
+    if (view.transferCount > 0) {
+        if (view.highSpeedLegs > 0) {
+            append("高铁 ")
+            append(view.highSpeedLegs)
+            append(" 段")
+        } else if (view.lines.any { it is JourneyLineDto.Leg }) {
+            append("普速")
+        }
+    }
+    transferStations(view).takeIf { it.isNotEmpty() }?.let { stations ->
+        if (isNotEmpty()) append(" · ")
+        append(stations)
+        append(" 换乘")
     }
     if (view.header.cityLegCount > 0) {
         if (isNotEmpty()) append(" · ")
@@ -545,10 +689,21 @@ private fun statisticsText(view: JourneyViewDto): String = buildString {
     }
 }
 
-private fun platformText(fromPlatform: String, toPlatform: String): String = buildList {
-    if (fromPlatform.isNotBlank()) add("上车 ${fromPlatform} 站台")
-    if (toPlatform.isNotBlank()) add("下车 ${toPlatform} 站台")
-}.joinToString(" · ")
+private fun transferStations(view: JourneyViewDto): String {
+    val legs = view.lines.filterIsInstance<JourneyLineDto.Leg>()
+    return legs.zipWithNext { _, next -> next.leg.fromStation }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .joinToString("/")
+}
+
+private fun compactPlatformText(fromPlatform: String, toPlatform: String): String = when {
+    fromPlatform.isNotBlank() && toPlatform.isNotBlank() ->
+        "上 $fromPlatform 站台 · 下 $toPlatform 站台"
+    fromPlatform.isNotBlank() -> "上 $fromPlatform 站台"
+    toPlatform.isNotBlank() -> "下 $toPlatform 站台"
+    else -> ""
+}
 
 private fun copyJourney(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)

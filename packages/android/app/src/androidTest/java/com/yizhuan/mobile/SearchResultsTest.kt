@@ -12,7 +12,6 @@ import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -52,7 +51,8 @@ class SearchResultsTest {
             }
         }
 
-        composeRule.onAllNodesWithText("北京南 → 杭州东").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("北京南").assertIsDisplayed()
+        composeRule.onNodeWithText("杭州东").assertIsDisplayed()
         composeRule.onNodeWithText("方案 1").assertIsDisplayed()
         composeRule.onNodeWithText("G1").assertIsDisplayed()
         composeRule.onNodeWithText("紧接续").assertIsDisplayed()
@@ -117,6 +117,29 @@ class SearchResultsTest {
     }
 
     @Test
+    fun directCardKeepsPlatformTextOnOneLine() {
+        val view = parseOutcome(
+            view(
+                lines = listOf(
+                    leg("G9", "北京南", "上海虹桥", fromPlatform = "13", toPlatform = "3"),
+                    arrive("上海虹桥"),
+                ),
+            ),
+        ).views.single()
+
+        composeRule.setContent {
+            MaterialTheme {
+                JourneyCard(view)
+            }
+        }
+
+        composeRule.onNodeWithText("高铁直达").assertIsDisplayed()
+        composeRule.onNodeWithText("高铁 1 段").assertDoesNotExist()
+        composeRule.onNodeWithText("上 13 站台 · 下 3 站台").assertIsDisplayed()
+        composeRule.onNodeWithText("直达运行").assertDoesNotExist()
+    }
+
+    @Test
     fun collapsedTransferCardKeepsTheLastLegVisible() {
         val view = parseOutcome(
             view(
@@ -166,11 +189,11 @@ class SearchResultsTest {
 
         assertEquals(
             1,
-            composeRule.onAllNodesWithText("北京南 → 上海虹桥").fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("G1").fetchSemanticsNodes().size,
         )
         assertEquals(
             1,
-            composeRule.onAllNodesWithText("天津南 → 杭州东").fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("G2").fetchSemanticsNodes().size,
         )
         composeRule.onNodeWithText("北京南 (1)").performClick()
         composeRule.onNodeWithText("杭州东 (1)").performClick()
@@ -181,11 +204,11 @@ class SearchResultsTest {
         composeRule.onNodeWithText("清除筛选").performClick()
         assertEquals(
             1,
-            composeRule.onAllNodesWithText("北京南 → 上海虹桥").fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("G1").fetchSemanticsNodes().size,
         )
         assertEquals(
             1,
-            composeRule.onAllNodesWithText("天津南 → 杭州东").fetchSemanticsNodes().size,
+            composeRule.onAllNodesWithText("G2").fetchSemanticsNodes().size,
         )
     }
 
@@ -433,7 +456,13 @@ class SearchResultsTest {
         """.trimIndent()
     }
 
-    private fun leg(trainCode: String, from: String, to: String): String = """
+    private fun leg(
+        trainCode: String,
+        from: String,
+        to: String,
+        fromPlatform: String = "",
+        toPlatform: String = "",
+    ): String = """
         {
           "kind": "leg",
           "trainCode": "$trainCode",
@@ -446,8 +475,8 @@ class SearchResultsTest {
           "arriveText": "10:00",
           "durationMinutes": 120,
           "durationText": "2小时",
-          "fromPlatform": "",
-          "toPlatform": ""
+          "fromPlatform": "$fromPlatform",
+          "toPlatform": "$toPlatform"
         }
     """.trimIndent()
 
