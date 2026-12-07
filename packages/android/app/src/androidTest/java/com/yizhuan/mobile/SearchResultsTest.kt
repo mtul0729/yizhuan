@@ -56,6 +56,7 @@ class SearchResultsTest {
         composeRule.onNodeWithText("方案 1").assertIsDisplayed()
         composeRule.onNodeWithText("G1").assertIsDisplayed()
         composeRule.onNodeWithText("紧接续").assertIsDisplayed()
+        composeRule.onNodeWithText("到达 杭州东").assertDoesNotExist()
         composeRule.onNodeWithText("换乘间隔只有 10 分钟", substring = true)
             .assertIsDisplayed()
     }
@@ -116,6 +117,33 @@ class SearchResultsTest {
     }
 
     @Test
+    fun collapsedTransferCardKeepsTheLastLegVisible() {
+        val view = parseOutcome(
+            view(
+                lines = listOf(
+                    leg("C2573", "北京南", "滨海"),
+                    city("滨海", "滨海港"),
+                    wait(20),
+                    leg("G999", "滨海港", "南京南"),
+                    wait(25),
+                    leg("G123", "南京南", "上海虹桥"),
+                    arrive("上海虹桥"),
+                ),
+            ),
+        ).views.single()
+
+        composeRule.setContent {
+            MaterialTheme {
+                JourneyCard(view)
+            }
+        }
+
+        composeRule.onNodeWithText("C2573").assertExists()
+        composeRule.onNodeWithText("G123").assertExists()
+        composeRule.onNodeWithText("展开全部 7 段").assertExists()
+    }
+
+    @Test
     fun filtersByActualStationWithoutReorderingAndKeepsEmptyStateDistinct() {
         val outcome = parseOutcome(
             view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
@@ -137,11 +165,11 @@ class SearchResultsTest {
         }
 
         assertEquals(
-            2,
+            1,
             composeRule.onAllNodesWithText("北京南 → 上海虹桥").fetchSemanticsNodes().size,
         )
         assertEquals(
-            2,
+            1,
             composeRule.onAllNodesWithText("天津南 → 杭州东").fetchSemanticsNodes().size,
         )
         composeRule.onNodeWithText("北京南 (1)").performClick()
@@ -152,11 +180,11 @@ class SearchResultsTest {
 
         composeRule.onNodeWithText("清除筛选").performClick()
         assertEquals(
-            2,
+            1,
             composeRule.onAllNodesWithText("北京南 → 上海虹桥").fetchSemanticsNodes().size,
         )
         assertEquals(
-            2,
+            1,
             composeRule.onAllNodesWithText("天津南 → 杭州东").fetchSemanticsNodes().size,
         )
     }
@@ -425,4 +453,21 @@ class SearchResultsTest {
 
     private fun arrive(station: String): String =
         """{"kind":"arrive","station":"$station","arriveMinutes":600,"arriveText":"10:00"}"""
+
+    private fun wait(minutes: Int): String =
+        """{"kind":"wait","minutes":$minutes}"""
+
+    private fun city(from: String, to: String): String = """
+        {
+          "kind": "city",
+          "fromStation": "$from",
+          "toStation": "$to",
+          "startMinutes": 600,
+          "endMinutes": 635,
+          "startText": "10:00",
+          "endText": "10:35",
+          "minutes": 35,
+          "source": "test"
+        }
+    """.trimIndent()
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.state.ActionMessage
 import com.yizhuan.mobile.state.AppUiState
@@ -132,7 +133,7 @@ class SearchScreenTest {
             onRecent = { applied = it },
         )
 
-        composeRule.onNodeWithText(recent.label).performClick()
+        composeRule.onNodeWithText(recent.label).performScrollTo().performClick()
         assertEquals(recent, applied)
     }
 

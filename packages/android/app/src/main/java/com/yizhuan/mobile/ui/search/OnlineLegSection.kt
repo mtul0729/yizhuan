@@ -2,12 +2,14 @@ package com.yizhuan.mobile.ui.search
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,9 +31,7 @@ internal fun OnlineLegSection(
     onQuery: (JourneyLegDto) -> Unit,
 ) {
     when (ui?.status ?: OnlineStatus.Idle) {
-        OnlineStatus.Idle -> TextButton(onClick = { onQuery(leg) }) {
-            Text("查余票")
-        }
+        OnlineStatus.Idle -> OnlineQueryButton(onClick = { onQuery(leg) })
 
         OnlineStatus.Loading -> Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -62,13 +62,21 @@ internal fun OnlineLegSection(
         OnlineStatus.Loaded -> {
             val result = ui?.result
             if (result == null) {
-                TextButton(onClick = { onQuery(leg) }) {
-                    Text("查余票")
-                }
+                OnlineQueryButton(onClick = { onQuery(leg) })
             } else {
                 OnlineResult(result, onRefresh = { onQuery(leg) })
             }
         }
+    }
+}
+
+@Composable
+internal fun OnlineQueryButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+    ) {
+        Text("查余票", style = MaterialTheme.typography.labelMedium)
     }
 }
 
