@@ -1,0 +1,1 @@
+Sort results by departure, arrival, duration, price, transfers, ride time, wait time, and high-speed legs, with ascending or descending order; fix online fares for dual-number train aliases and missing travel dates in copied journeys.
