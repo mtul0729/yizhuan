@@ -53,6 +53,7 @@ class SearchResultsTest {
         }
 
         composeRule.onAllNodesWithText("北京南 → 杭州东").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("方案 1").assertIsDisplayed()
         composeRule.onNodeWithText("G1").assertIsDisplayed()
         composeRule.onNodeWithText("紧接续").assertIsDisplayed()
         composeRule.onNodeWithText("换乘间隔只有 10 分钟", substring = true)
@@ -378,7 +379,7 @@ class SearchResultsTest {
         }
         return """
             {
-              "index": 0,
+              "index": 1,
               "signature": "T1@2026-12-06:1>2;",
               "header": {
                 "text": "2小时 · 换乘0次 · 高铁1段",

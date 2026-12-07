@@ -106,7 +106,7 @@ fun JourneyCard(
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "方案 ${view.index + 1}",
+                    text = "方案 ${view.index}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.CenterVertically),
