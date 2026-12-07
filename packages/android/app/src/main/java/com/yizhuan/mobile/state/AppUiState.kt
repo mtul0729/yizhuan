@@ -6,7 +6,6 @@ import com.yizhuan.mobile.data.StationSuggestion
 
 enum class AppScreen {
     Loading,
-    Guide,
     Search,
     SearchOptions,
     Settings,
@@ -52,6 +51,13 @@ data class PendingZip(
     val fileName: String,
     val serviceDate: String,
     val dataVersion: String,
+)
+
+data class PendingSource(
+    val input: String,
+    val isText: Boolean,
+    val hosts: List<String>,
+    val summary: String,
 )
 
 enum class OnlineStatus {
@@ -103,6 +109,7 @@ fun stationPickerFor(
 
 data class AppUiState(
     val screen: AppScreen = AppScreen.Loading,
+    val showWelcome: Boolean = false,
     val dataStatus: DataStatusUi = DataStatusUi(),
     val sourceStatus: SourceStatusUi = SourceStatusUi(),
     val sourceInput: String = "",
@@ -125,6 +132,7 @@ data class AppUiState(
     val sourceMessage: ActionMessage? = null,
     val searchMessage: ActionMessage? = null,
     val pendingZip: PendingZip? = null,
+    val pendingSource: PendingSource? = null,
     val stationPicker: StationPickerUi = StationPickerUi(),
     val onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
     val onlineConsent: OnlineConsentUi = OnlineConsentUi(),

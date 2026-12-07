@@ -22,6 +22,9 @@ pub const DEFAULT_KYFW_ORIGIN: &str = "https://kyfw.12306.cn";
 pub const DEFAULT_MOBILE_ORIGIN: &str = "https://mobile.12306.cn";
 pub const DEFAULT_SEARCH_ORIGIN: &str = "https://search.12306.cn";
 pub const SOURCE_HINT: &str = "未配置数据源。请先在设置中填写 `source.json` 地址，或运行 `yizhuan data source set <url>`；也可以直接导入数据包。";
+const LEGACY_SCHEMA_MESSAGE: &str =
+    "旧版 schema 2 数据源不再支持：在线配置已移出数据源。请重新选择 \
+     lulutong.versionUrl 或 package.url，并到设置中单独开启在线查询。";
 
 /// 12306 在线入口；所有值只允许 scheme、host 和端口。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -162,6 +165,9 @@ pub struct DataSourceConfig {
 impl DataSourceConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != DATA_SOURCE_SCHEMA {
+            if self.schema == 2 {
+                return Err(LEGACY_SCHEMA_MESSAGE.to_string());
+            }
             return Err(format!(
                 "不支持的数据源 schema：{}（当前只支持 {DATA_SOURCE_SCHEMA}）",
                 self.schema
@@ -385,8 +391,13 @@ pub fn parse_source_document(text: &str) -> Result<DataSourceConfig, String> {
         .trim_start()
         .trim_start_matches('\u{feff}')
         .trim_start();
-    let config: DataSourceConfig =
+    let value: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("数据源 JSON 解析失败：{error}"))?;
+    if value.get("schema").and_then(serde_json::Value::as_u64) == Some(2) {
+        return Err(LEGACY_SCHEMA_MESSAGE.to_string());
+    }
+    let config: DataSourceConfig = serde_json::from_value(value)
+        .map_err(|error| format!("数据源 JSON 解析失败：{error}"))?;
     config.validate()?;
     Ok(config)
 }
@@ -431,8 +442,13 @@ fn parse_file(text: &str) -> Result<Option<DataSourceFile>, String> {
         return Ok(None);
     }
     let text = text.trim_start_matches('\u{feff}');
-    let mut file: DataSourceFile =
+    let value: serde_json::Value =
         serde_json::from_str(text).map_err(|error| format!("数据源设置解析失败：{error}"))?;
+    if value.get("schema").and_then(serde_json::Value::as_u64) == Some(2) {
+        return Err(LEGACY_SCHEMA_MESSAGE.to_string());
+    }
+    let mut file: DataSourceFile = serde_json::from_value(value)
+        .map_err(|error| format!("数据源设置解析失败：{error}"))?;
     file.validate()?;
     Ok(Some(file))
 }
@@ -847,7 +863,8 @@ mod tests {
             r#"{"schema":2,"kind":"lulutong","versionUrl":"https://example.com/v"}"#,
         )
         .unwrap_err();
-        assert!(error.contains("schema"), "unexpected error: {error}");
+        assert!(error.contains("在线配置已移出数据源"), "unexpected error: {error}");
+        assert!(error.contains("单独开启在线查询"), "unexpected error: {error}");
 
         let error = parse_source_document(r#"{"schema":1}"#).unwrap_err();
         assert!(error.contains("至少需要"));

@@ -74,6 +74,11 @@ import java.util.TimeZone
 @Composable
 fun SearchScreen(
     state: AppUiState,
+    onImportZip: () -> Unit,
+    onImport: () -> Unit,
+    onSourceInputChanged: (String) -> Unit,
+    onPaste: () -> Unit,
+    onConnect: () -> Unit,
     onOpenStationPicker: (StationTarget) -> Unit,
     onRemoveCandidate: (StationTarget, String) -> Unit,
     onSwapStations: () -> Unit,
@@ -114,6 +119,16 @@ fun SearchScreen(
                 text = dataSummary(state),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!state.dataStatus.ready) {
+            SourceSetupCard(
+                state = state,
+                onImportZip = onImportZip,
+                onImport = onImport,
+                onSourceInputChanged = onSourceInputChanged,
+                onPaste = onPaste,
+                onConnect = onConnect,
             )
         }
         CandidateSection(
@@ -170,6 +185,7 @@ fun SearchScreen(
         Button(
             onClick = onSearch,
             enabled = !state.busy &&
+                state.dataStatus.ready &&
                 state.originCandidates.isNotEmpty() &&
                 state.destinationCandidates.isNotEmpty(),
             modifier = Modifier
@@ -180,6 +196,7 @@ fun SearchScreen(
             Text("查询")
         }
 
+        StatusMessage(state.importMessage, Modifier.fillMaxWidth())
         BusyMessage(state.busyMessage, Modifier.fillMaxWidth())
         StatusMessage(state.searchMessage, Modifier.fillMaxWidth())
 

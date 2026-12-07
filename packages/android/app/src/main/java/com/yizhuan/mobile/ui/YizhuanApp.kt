@@ -108,7 +108,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
         ) {
             when (state.screen) {
                 AppScreen.Loading -> LoadingScreen()
-                AppScreen.Guide -> GuideScreen(
+                AppScreen.Search -> SearchScreen(
                     state = state,
                     onImportZip = pickZip,
                     onImport = { importLauncher.launch(null) },
@@ -118,9 +118,6 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                         focusManager.clearFocus()
                         viewModel.connectDataSource()
                     },
-                )
-                AppScreen.Search -> SearchScreen(
-                    state = state,
                     onOpenStationPicker = viewModel::openStationPicker,
                     onRemoveCandidate = viewModel::removeCandidate,
                     onSwapStations = viewModel::swapStations,
@@ -177,6 +174,57 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
             dismissButton = {
                 TextButton(onClick = viewModel::cancelPendingZip) {
                     Text("取消")
+                }
+            },
+        )
+    }
+
+    state.pendingSource?.let { pending ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelPendingSource,
+            title = { Text("确认数据来源") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (pending.hosts.isEmpty()) {
+                            "来源：未识别主机"
+                        } else {
+                            "来源：${pending.hosts.joinToString("、")}"
+                        },
+                    )
+                    pending.summary.takeIf { it.isNotBlank() }?.let {
+                        Text("数据：$it")
+                    }
+                    Text("来源由你选择，应用不担保该来源的数据许可或正确性。")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmPendingSource) {
+                    Text("信任并导入")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelPendingSource) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    if (state.showWelcome) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissWelcome,
+            title = { Text("使用前说明") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("驿转是非官方工具，与中国铁路 12306 无隶属关系。")
+                    Text("应用不内置时刻表，数据由你选择的来源提供，可能不准确。")
+                    Text("在线余票查询默认关闭，可在设置中单独开启。")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissWelcome) {
+                    Text("继续")
                 }
             },
         )

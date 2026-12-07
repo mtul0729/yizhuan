@@ -60,10 +60,17 @@ class AppViewModel(
             ),
         )
     }
+    private val onboardingStore by lazy {
+        getApplication<Application>().getSharedPreferences(
+            "onboarding",
+            Application.MODE_PRIVATE,
+        )
+    }
     private val formState = SearchFormSavedState(savedStateHandle)
     private val initialForm = formState.restore()
     private val mutableUiState = MutableStateFlow(
         AppUiState(
+            showWelcome = !onboardingStore.getBoolean("welcome_seen", false),
             originCandidates = initialForm.originCandidates,
             destinationCandidates = initialForm.destinationCandidates,
             date = initialForm.date,
@@ -88,6 +95,11 @@ class AppViewModel(
 
     init {
         executor.execute { loadStatuses() }
+    }
+
+    fun dismissWelcome() {
+        onboardingStore.edit().putBoolean("welcome_seen", true).apply()
+        mutableUiState.update { it.copy(showWelcome = false) }
     }
 
     fun onFromChanged(value: String) {
@@ -443,9 +455,7 @@ class AppViewModel(
 
     fun leaveSettings() {
         mutableUiState.update {
-            it.copy(
-                screen = if (it.dataStatus.ready) AppScreen.Search else AppScreen.Guide,
-            )
+            it.copy(screen = AppScreen.Search)
         }
     }
 
@@ -500,10 +510,8 @@ class AppViewModel(
                         importMessage = ActionMessage(text, StatusTone.Success),
                         screen = if (it.screen == AppScreen.Settings) {
                             AppScreen.Settings
-                        } else if (dataStatus.ready) {
-                            AppScreen.Search
                         } else {
-                            AppScreen.Guide
+                            AppScreen.Search
                         },
                     )
                 }
@@ -614,7 +622,7 @@ class AppViewModel(
                         } else if (dataStatus.ready) {
                             AppScreen.Search
                         } else {
-                            AppScreen.Guide
+                            AppScreen.Search
                         },
                     )
                 }
@@ -661,17 +669,68 @@ class AppViewModel(
         mutableUiState.update {
             it.copy(
                 busy = true,
-                busyMessage = "正在校验数据源并导入数据…",
+                busyMessage = "正在校验数据源…",
+                sourceMessage = null,
+            )
+        }
+        executor.execute {
+            try {
+                val isText = isSourceJsonInput(input)
+                val preview = JSONObject(ffi.previewDataSource(input, isText))
+                val hosts = preview.optJSONArray("hosts")
+                val values = buildList {
+                    if (hosts != null) {
+                        for (index in 0 until hosts.length()) {
+                            hosts.optString(index).takeIf(String::isNotBlank)?.let(::add)
+                        }
+                    }
+                }
+                mutableUiState.update {
+                    it.copy(
+                        busy = false,
+                        busyMessage = "",
+                        pendingSource = PendingSource(
+                            input = input,
+                            isText = isText,
+                            hosts = values,
+                            summary = preview.optString("summary"),
+                        ),
+                    )
+                }
+            } catch (error: Exception) {
+                Log.e("yizhuan", "preview data source failed", error)
+                mutableUiState.update {
+                    it.copy(
+                        busy = false,
+                        busyMessage = "",
+                        sourceMessage = ActionMessage(
+                            errorText(error),
+                            StatusTone.Error,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmPendingSource() {
+        val pending = mutableUiState.value.pendingSource ?: return
+        if (mutableUiState.value.busy) return
+        mutableUiState.update {
+            it.copy(
+                pendingSource = null,
+                busy = true,
+                busyMessage = "正在保存数据源并导入数据…",
                 sourceMessage = null,
             )
         }
         progressPoller.start()
         executor.execute {
             try {
-                val raw = if (isSourceJsonInput(input)) {
-                    ffi.connectDataSourceText(input, true)
+                val raw = if (pending.isText) {
+                    ffi.connectDataSourceText(pending.input, true)
                 } else {
-                    ffi.connectDataSource(input, true)
+                    ffi.connectDataSource(pending.input, true)
                 }
                 val summary = JSONObject(raw)
                 val dataStatus = readDataStatus(ffi)
@@ -682,7 +741,7 @@ class AppViewModel(
                         sourceInput = "",
                         busy = false,
                         busyMessage = "",
-                        screen = if (dataStatus.ready) AppScreen.Search else it.screen,
+                        screen = AppScreen.Search,
                         sourceMessage = ActionMessage(
                             summaryText("已连接数据源并导入数据。", summary),
                             StatusTone.Success,
@@ -705,6 +764,10 @@ class AppViewModel(
                 }
             }
         }
+    }
+
+    fun cancelPendingSource() {
+        mutableUiState.update { it.copy(pendingSource = null) }
     }
 
     fun clearDataSource() {
@@ -1039,7 +1102,7 @@ class AppViewModel(
         val onlineConsent = readOnlineConsent(ffi)
         mutableUiState.update {
             val screen = when (it.screen) {
-                AppScreen.Loading -> if (dataStatus.ready) AppScreen.Search else AppScreen.Guide
+                AppScreen.Loading -> AppScreen.Search
                 else -> it.screen
             }
             it.copy(

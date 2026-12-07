@@ -36,27 +36,31 @@ class MainActivityTest {
     }
 
     @Test
-    fun showsGuideWhenDataIsMissing() {
-        waitForGuide()
+    fun showsSearchWithSourceSetupWhenDataIsMissing() {
+        waitForSearch()
 
-        composeRule.onNodeWithText("先准备数据").assertIsDisplayed()
-        composeRule.onNodeWithText("查询").assertDoesNotExist()
+        composeRule.onNodeWithText("配置数据源")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("查询")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
-    fun settingsOpenAndReturnToGuide() {
-        waitForGuide()
+    fun settingsOpenAndReturnToSearch() {
+        waitForSearch()
         composeRule.onNodeWithText("设置").performClick()
 
         composeRule.onNodeWithText("数据状态").assertIsDisplayed()
         composeRule.onNodeWithText("返回").performClick()
 
-        composeRule.onNodeWithText("先准备数据").assertIsDisplayed()
+        composeRule.onNodeWithText("配置数据源").assertIsDisplayed()
     }
 
     @Test
-    fun guideConnectKeepsInputWhenAddressIsInvalid() {
-        waitForGuide()
+    fun connectKeepsInputWhenAddressIsInvalid() {
+        waitForSearch()
         composeRule.onNodeWithTag("sourceInput").performTextInput("not a url")
         composeRule.onNodeWithTag("connect").performScrollTo().performClick()
 
@@ -69,8 +73,29 @@ class MainActivityTest {
     }
 
     @Test
+    fun sourcePreviewShowsHostBeforeImport() {
+        waitForSearch()
+        val viewModel = ViewModelProvider(composeRule.activity)[AppViewModel::class.java]
+        composeRule.runOnUiThread {
+            viewModel.onSourceInputChanged(
+                """{"schema":1,"package":{"url":"https://example.com/data.zip"}}""",
+            )
+            viewModel.connectDataSource()
+        }
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("确认数据来源")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("来源：https://example.com")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+    }
+
+    @Test
     fun brokenZipReportsReadError() {
-        waitForGuide()
+        waitForSearch()
         val file = File(composeRule.activity.cacheDir, "broken.zip")
         file.writeText("not a zip")
         val viewModel = ViewModelProvider(composeRule.activity)[AppViewModel::class.java]
@@ -83,12 +108,12 @@ class MainActivityTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithText("先准备数据").assertIsDisplayed()
+        composeRule.onNodeWithText("配置数据源").assertIsDisplayed()
     }
 
     @Test
     fun viewModelStateSurvivesActivityRecreation() {
-        waitForGuide()
+        waitForSearch()
         val viewModel = ViewModelProvider(composeRule.activity)[AppViewModel::class.java]
         composeRule.runOnUiThread {
             viewModel.onFromChanged("北京南")
@@ -103,9 +128,18 @@ class MainActivityTest {
         assertEquals(AppScreen.Settings, restored.uiState.value.screen)
     }
 
-    private fun waitForGuide() {
+    private fun waitForSearch() {
         composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.onAllNodesWithText("先准备数据")
+            composeRule.onAllNodesWithText("继续").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithText("配置数据源")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+        }
+        if (composeRule.onAllNodesWithText("继续").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithText("继续").performClick()
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("配置数据源")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }

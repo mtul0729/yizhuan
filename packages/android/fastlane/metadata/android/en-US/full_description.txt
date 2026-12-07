@@ -1,19 +1,21 @@
 yizhuan is a local-first rail transfer planner.
 
-The app ships without timetable data and without any built-in upstream source address. On first use, import a complete data package shared by a trusted contact, or enter your own data source URL and update explicitly.
+The app works offline by default, ships without timetable data, and has no built-in upstream source address. On first use, import `source.json` from the project release page or import a complete data package. The data source is chosen by the user, and offline transfer search works after import.
 
 Features:
 
 · Direct and transfer journeys by origin and destination
 · Optional travel date filtering over local data
-· Complete package import for offline search
-· User-configured data source with explicit updates
+· `source.json` and complete package import
+· User-configured data source with explicit updates only
+
+The optional online ticket-availability check is off by default. When enabled it contacts the non-free 12306 service and may be subject to its terms; requests are only made after the user taps the check action. With that option disabled, the app works fully offline. The `NonFreeNet` anti-feature applies to this optional online capability.
 
 Privacy:
 
 · No accounts, ads, telemetry, or query history upload
 · No background data fetching
-· Network access only when saving a source or tapping update
+· Network access only when saving a source, tapping update, or enabling the online check
 · Data stays in the app's local directory; no cloud sync
 
-The project is in an early stage and its interfaces may change. Code is licensed AGPL-3.0-only; data licensing is the responsibility of the data provider and user.
+yizhuan is an unofficial app and is not affiliated with China Railway 12306. Timetables may be inaccurate; always check station displays and official 12306 information. The project is in an early stage and its interfaces may change. Code is licensed AGPL-3.0-only; data licensing is the responsibility of the data provider and user.

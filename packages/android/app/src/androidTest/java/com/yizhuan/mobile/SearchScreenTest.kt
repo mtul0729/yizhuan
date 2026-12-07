@@ -37,6 +37,7 @@ class SearchScreenTest {
 
     private fun screen(
         state: AppUiState,
+        dataReady: Boolean = true,
         onAdd: (StationTarget) -> Unit = {},
         onRemove: (StationTarget, String) -> Unit = { _, _ -> },
         onSwap: () -> Unit = {},
@@ -45,7 +46,14 @@ class SearchScreenTest {
         composeRule.setContent {
             MaterialTheme {
                 SearchScreen(
-                    state = state,
+                    state = state.copy(
+                        dataStatus = state.dataStatus.copy(ready = dataReady),
+                    ),
+                    onImportZip = {},
+                    onImport = {},
+                    onSourceInputChanged = {},
+                    onPaste = {},
+                    onConnect = {},
                     onOpenStationPicker = onAdd,
                     onRemoveCandidate = onRemove,
                     onSwapStations = onSwap,

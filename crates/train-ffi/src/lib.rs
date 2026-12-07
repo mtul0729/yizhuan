@@ -456,6 +456,25 @@ impl TrainFfi {
         data_source_status(&self.data_dir)
     }
 
+    /// 校验数据源但不保存、不导入；返回将要导入的来源主机和摘要。
+    pub fn preview_data_source(&self, input: String, is_text: bool) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        let input = input.trim();
+        let config = if is_text {
+            data_source::parse_source_document(input).map_err(FfiError::new)?
+        } else {
+            runtime
+                .block_on(data_source::resolve_url_async(&AsyncNetworkBridge, input))
+                .map_err(|error| FfiError::new(format!("地址校验失败：{error}")))?
+        };
+        Ok(serde_json::json!({
+            "hosts": config.hosts(),
+            "summary": config.summary(),
+            "capabilities": config.capabilities(),
+        })
+        .to_string())
+    }
+
     /// 校验并保存用户填写的数据源地址；保存动作会显式联网读取 `source.json`。
     pub fn set_data_source(&self, url: String) -> Result<String, FfiError> {
         let runtime = runtime()?;
@@ -1159,6 +1178,26 @@ mod tests {
         assert_eq!(ffi.last_progress(), "");
         ffi.set_progress("正在导入数据包 ...");
         assert_eq!(ffi.last_progress(), "正在导入数据包 ...");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn preview_data_source_reports_hosts_without_saving() {
+        let dir = temp_dir("preview-source");
+        let ffi = TrainFfi::new(dir.to_string_lossy().into_owned());
+
+        let preview = ffi
+            .preview_data_source(
+                r#"{"schema":1,"package":{"url":"https://example.com/data.zip"}}"#.to_string(),
+                true,
+            )
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&preview).unwrap();
+
+        assert_eq!(json["hosts"][0], "https://example.com");
+        assert_eq!(json["summary"], "完整数据包导入");
+        assert!(!data_source::path_for_data_dir(&dir).exists());
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

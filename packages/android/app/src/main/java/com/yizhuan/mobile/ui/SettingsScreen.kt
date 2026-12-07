@@ -189,6 +189,34 @@ fun SettingsScreen(
                 }
             }
         }
+        Text(
+            text = "关于与风险",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "驿转是非官方工具，与中国铁路 12306 无隶属关系。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "时刻表由你选择的数据源提供，可能不准确，请以车站和" +
+                        "12306 官方信息为准。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "在线查询默认关闭；同意状态、数据源和导入数据都只保存在本机。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         BusyMessage(state.busyMessage, Modifier.fillMaxWidth())
     }
 }
