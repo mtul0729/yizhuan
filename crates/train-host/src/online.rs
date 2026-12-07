@@ -336,6 +336,12 @@ impl<T: OnlineTransport> OnlineClient<T> {
         }
         let response = self.send(&request).await?;
         if (300..400).contains(&response.status) {
+            if response
+                .header("location")
+                .is_some_and(is_12306_error_redirect)
+            {
+                return Err(OUT_OF_WINDOW_TICKET_MESSAGE.to_string());
+            }
             let next = normalize_left_ticket_path(
                 response
                     .header("location")

@@ -388,6 +388,32 @@ async fn follows_http_redirect_and_retries_once() {
 }
 
 #[tokio::test]
+async fn reports_out_of_window_redirect_without_retry() {
+    let (client, calls) = mock_client(|request| {
+        if request.url.contains("leftTicket/queryG") {
+            let mut response = response(302, "");
+            response.headers.push((
+                "location".to_string(),
+                "https://www.12306.cn/mormhweb/logFiles/error.html".to_string(),
+            ));
+            return Ok(response);
+        }
+        fixture_handler(request)
+    });
+    let result = client.query(&query("2026-12-06")).await;
+
+    assert_eq!(result.availability.status, "unavailable");
+    assert_eq!(
+        result.availability.message.as_deref(),
+        Some("12306 暂不提供该日期的余票查询（可能已过或尚未开售）")
+    );
+    assert_eq!(
+        count_requests(&calls.lock().unwrap(), "leftTicket/queryG"),
+        1
+    );
+}
+
+#[tokio::test]
 async fn follows_c_url_and_retries_once() {
     let redirects = Arc::new(AtomicUsize::new(0));
     let redirects_for_handler = redirects.clone();

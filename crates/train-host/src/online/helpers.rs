@@ -2,6 +2,9 @@ use train_core::{OnlineAvailability, OnlinePunctuality, OnlineQuery, TicketSeat,
 
 use super::TicketPriceInput;
 
+pub(super) const OUT_OF_WINDOW_TICKET_MESSAGE: &str =
+    "12306 暂不提供该日期的余票查询（可能已过或尚未开售）";
+
 pub(super) fn prepend_warning(warning: String, mut warnings: Vec<String>) -> Vec<String> {
     warnings.insert(0, warning);
     warnings
@@ -60,6 +63,11 @@ pub(super) fn lowest_seat_price(items: &[TicketSeat]) -> Option<f64> {
         .filter(|item| seat_available(item))
         .filter_map(|item| item.price)
         .reduce(f64::min)
+}
+
+pub(super) fn is_12306_error_redirect(location: &str) -> bool {
+    let path = location.trim().split(['?', '#']).next().unwrap_or_default();
+    path.ends_with("/mormhweb/logFiles/error.html")
 }
 
 pub(super) fn redirect_path(location: &str) -> Option<String> {
