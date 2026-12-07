@@ -147,7 +147,7 @@ private fun JSONArray?.strings(): List<String> {
         .filter(String::isNotBlank)
 }
 
-private fun formatOnlineNumber(value: Double): String {
+internal fun formatOnlineNumber(value: Double): String {
     if (value % 1.0 == 0.0 && value in Long.MIN_VALUE.toDouble()..Long.MAX_VALUE.toDouble()) {
         return value.toLong().toString()
     }

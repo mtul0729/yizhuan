@@ -73,7 +73,7 @@ class SearchResultsTest {
               "train": "G1",
               "date": "2026-12-06",
               "fetchedAt": "2026-12-07 10:30:00",
-              "availability": {"status": "ok", "items": [{"seat": "二等座", "count": "有", "price": 553}]},
+              "availability": {"status": "ok", "items": [{"seat": "二等座", "count": "12", "price": 553}]},
               "punctuality": {"status": "ok", "delayMinutes": 0},
               "warnings": []
             }
@@ -91,11 +91,67 @@ class SearchResultsTest {
             }
         }
 
-        composeRule.onNodeWithText("余票：二等座 有 ¥553").assertIsDisplayed()
-        composeRule.onNodeWithText("正晚点：正点").assertIsDisplayed()
-        composeRule.onNodeWithText("查询于 2026-12-07 10:30:00").assertIsDisplayed()
+        composeRule.onNodeWithText("12306 余票").assertIsDisplayed()
+        composeRule.onNodeWithText("有票").assertIsDisplayed()
+        composeRule.onNodeWithText("二等座").assertIsDisplayed()
+        composeRule.onNodeWithText("12 张").assertIsDisplayed()
+        composeRule.onNodeWithText("¥553").assertIsDisplayed()
+        composeRule.onNodeWithText("正点").assertIsDisplayed()
+        composeRule.onNodeWithText("12306 · 更新于 12-07 10:30").assertIsDisplayed()
         composeRule.onNodeWithText("刷新").performClick()
         assertEquals(1, refreshes)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun onlineResultStaysReadableAtTwoHundredPercentFont() {
+        val view = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "杭州东"), arrive("杭州东"))),
+        ).views.single()
+        val key = onlineLegKey("G1", "2026-12-06", "北京南", "杭州东")
+        val result = OnlineEnhancementDto.parse(
+            """
+            {
+              "train": "G1",
+              "date": "2026-12-06",
+              "fetchedAt": "2026-12-07 10:30:00",
+              "availability": {
+                "status": "ok",
+                "items": [
+                  {"seat": "二等座", "count": "12", "price": 553, "discount": 7.6},
+                  {"seat": "一等座", "count": "无", "price": 933}
+                ]
+              },
+              "punctuality": {"status": "ok", "delayMinutes": 0},
+              "warnings": []
+            }
+            """.trimIndent(),
+        )
+
+        composeRule.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.FontScale(2f) then
+                    DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 640.dp)),
+            ) {
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        JourneyCard(
+                            view = view,
+                            onlineByLeg = mapOf(
+                                key to LegOnlineUi(OnlineStatus.Loaded, result),
+                            ),
+                            onQueryOnline = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("12306 余票").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("二等座").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("12 张").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("¥553 · 7.6折").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("刷新").performScrollTo().assertIsDisplayed()
     }
 
     @Test
