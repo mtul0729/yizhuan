@@ -4,12 +4,12 @@
 
 ## Android 客户端
 
-[下载 `yizhuan-0.1.24-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.24/yizhuan-0.1.24-arm64-v8a.apk)
+[下载 `yizhuan-0.1.25-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.25/yizhuan-0.1.25-arm64-v8a.apk)
 （约 23 MB，Android 7.0+，仅 arm64）。
 
-这是 Android 客户端的一次性发布：源码保留在
-[`packages/android/`](packages/android/README.md)，但应用已冻结，不再提供后续功能、
-兼容性维护或持续发布；F-Droid 上架暂停。APK 不含任何时刻表或站点派生数据，安装后
+这是 Android 客户端的最新公开发布：源码保留在
+[`packages/android/`](packages/android/README.md)，本次包含 `0.1.24` 之后的修正；
+项目不承诺后续功能、兼容性维护或持续发布，F-Droid 上架暂停。APK 不含任何时刻表或站点派生数据，安装后
 可以粘贴本文“数据源”一节的 `source.json`，或使用你自己的来源；数据来源与许可由
 使用者自行确认。若安装过其他签名的测试版，请先卸载再安装。版本、签名指纹和校验值见
 [Android 说明](packages/android/README.md)。
@@ -279,7 +279,7 @@ bun run smoke:mobile      # 390×844 手机视口冒烟
 bun run accept:web        # 隔离数据 + 自起服务的浏览器验收（含城市出发）
 bun run verify:slice      # 临时 worktree 校验暂存改动（复用 target/ 与 node_modules）
 nix develop --command cargo run --release -p train-bench -- --help  # 核心搜索基准
-nix develop .#android     # 仅在复现最后一次 Android 构建时使用（已冻结）
+nix develop .#android     # 复现 0.1.25 Android release 构建
 ```
 
 冒烟脚本用 `CHROME_PATH` 指定的 Chromium，devShell 已设置好；也可以用同一个

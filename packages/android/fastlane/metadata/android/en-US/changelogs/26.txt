@@ -1,0 +1,1 @@
+Fix same-city transfer false links: manual exclusions now override preserved pairs, same-city legs anchor on the actual connection, and invalid auto links are dropped. Journeys confirmed not running by 12306 are filtered out. The station set now derives from the timetable, and untrusted coordinates plus coordinate-based auto-pairing are removed.
