@@ -4,6 +4,59 @@ import type { JourneyLegLine, JourneyView } from '../present/journeyText';
 export const AUTO_ONLINE_MAX_PLANS = 6;
 export const AUTO_ONLINE_MAX_SEGMENTS = 8;
 
+export type JourneySortField =
+  | 'depart'
+  | 'arrive'
+  | 'duration'
+  | 'price'
+  | 'transfers'
+  | 'ride'
+  | 'wait'
+  | 'highSpeed';
+
+export type JourneySortDirection = 'asc' | 'desc';
+
+export interface JourneySort {
+  field: JourneySortField;
+  direction: JourneySortDirection;
+}
+
+export const JOURNEY_SORT_OPTIONS: ReadonlyArray<{
+  field: JourneySortField;
+  label: string;
+}> = [
+  { field: 'depart', label: '出发时间' },
+  { field: 'arrive', label: '到达时间' },
+  { field: 'duration', label: '全程用时' },
+  { field: 'price', label: '票价总额' },
+  { field: 'transfers', label: '换乘次数' },
+  { field: 'ride', label: '车上时间' },
+  { field: 'wait', label: '等待时间' },
+  { field: 'highSpeed', label: '高铁段数' },
+];
+
+export function journeySortLabel(field: JourneySortField): string {
+  return JOURNEY_SORT_OPTIONS.find((option) => option.field === field)?.label || '';
+}
+
+/** 方向文案按字段语义变化，让当前排序状态在按钮上直接可读。 */
+export function journeySortDirectionText(
+  field: JourneySortField,
+  direction: JourneySortDirection,
+): string {
+  const forward = direction === 'asc';
+  if (field === 'depart' || field === 'arrive') {
+    return forward ? '早→晚' : '晚→早';
+  }
+  if (field === 'duration' || field === 'ride' || field === 'wait') {
+    return forward ? '短→长' : '长→短';
+  }
+  if (field === 'price') {
+    return forward ? '低→高' : '高→低';
+  }
+  return forward ? '少→多' : '多→少';
+}
+
 export interface OnlineTicketItem {
   seat: string;
   count: string;
@@ -197,27 +250,58 @@ export function selectAutoBatch(
   return { queries, signatures };
 }
 
+function journeySortValue(
+  view: JourneyView,
+  summaries: ReadonlyMap<string, PlanOnlineSummary>,
+  field: JourneySortField,
+): number | undefined {
+  if (field === 'depart') return view.firstDep;
+  if (field === 'arrive') return view.arrival;
+  if (field === 'duration') return view.durationMinutes;
+  if (field === 'price') return summaries.get(view.signature)?.totalPrice;
+  if (field === 'transfers') return view.transferCount;
+  if (field === 'ride') return view.header.rideMinutes;
+  if (field === 'highSpeed') return view.highSpeedLegs;
+  return view.lines.reduce(
+    (total, line) => (line.kind === 'wait' ? total + line.minutes : total),
+    0,
+  );
+}
+
+/** 未知值固定排在后面；方向只影响已知值，不会让缺价方案忽前忽后。 */
+function compareSortValues(
+  left: number | undefined,
+  right: number | undefined,
+  direction: number,
+): number {
+  if (left === undefined && right === undefined) return 0;
+  if (left === undefined) return 1;
+  if (right === undefined) return -1;
+  if (left === right) return 0;
+  return left < right ? -direction : direction;
+}
+
 export function sortJourneyViews(
   views: JourneyView[],
   summaries: ReadonlyMap<string, PlanOnlineSummary>,
-  mode: 'time' | 'price',
+  sort: JourneySort,
 ): JourneyView[] {
-  if (mode === 'time') return views.slice();
+  const direction = sort.direction === 'asc' ? 1 : -1;
   return views
     .map((view, index) => ({
       view,
       index,
-      price: summaries.get(view.signature)?.totalPrice,
+      value: journeySortValue(view, summaries, sort.field),
     }))
     .sort((left, right) => {
-      if (left.price !== undefined && right.price !== undefined) {
-        const byPrice = left.price - right.price;
-        if (byPrice !== 0) return byPrice;
-      } else if (left.price !== undefined) {
-        return -1;
-      } else if (right.price !== undefined) {
-        return 1;
-      }
+      const byValue = compareSortValues(left.value, right.value, direction);
+      if (byValue !== 0) return byValue;
+      const byDuration = left.view.durationMinutes - right.view.durationMinutes;
+      if (byDuration !== 0) return byDuration;
+      const byTransfers = left.view.transferCount - right.view.transferCount;
+      if (byTransfers !== 0) return byTransfers;
+      const byDepart = left.view.firstDep - right.view.firstDep;
+      if (byDepart !== 0) return byDepart;
       return left.index - right.index;
     })
     .map((entry) => entry.view);

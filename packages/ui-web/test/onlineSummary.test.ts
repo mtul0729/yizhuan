@@ -3,6 +3,9 @@ import type { JourneyLegLine, JourneyView } from '../web/present/journeyText';
 import {
   filterAvailableViews,
   hasAvailableSeat,
+  JOURNEY_SORT_OPTIONS,
+  journeySortDirectionText,
+  journeySortLabel,
   legQueries,
   lowestPrice,
   queryKey,
@@ -10,6 +13,7 @@ import {
   shiftDate,
   sortJourneyViews,
   summarizePlan,
+  type JourneySortField,
   type OnlineResponse,
   type PlanOnlineSummary,
 } from '../web/components/onlineSummary';
@@ -214,9 +218,166 @@ describe('在线摘要纯函数', () => {
       ['b', { status: 'available', totalPrice: 100, queried: 1, total: 1 }],
       ['d', { status: 'available', totalPrice: 300, queried: 1, total: 1 }],
     ]);
-    expect(sortJourneyViews(views, new Map(), 'time')).toEqual(views);
-    expect(sortJourneyViews(views, summaries, 'price').map((item) => item.signature))
+    expect(
+      sortJourneyViews(views, new Map(), { field: 'duration', direction: 'asc' }),
+    ).toEqual(views);
+    expect(
+      sortJourneyViews(views, summaries, { field: 'price', direction: 'asc' })
+        .map((item) => item.signature),
+    )
       .toEqual(['b', 'a', 'd', 'c']);
+  });
+
+  it('每个排序字段都支持升序和降序', () => {
+    const a = view('a', [leg('G1', '甲', '乙', 600)]);
+    a.firstDep = 600;
+    a.arrival = 700;
+    a.durationMinutes = 100;
+    a.transferCount = 2;
+    a.header.rideMinutes = 80;
+    a.lines = [{ kind: 'wait', minutes: 20 }];
+    a.highSpeedLegs = 1;
+    const b = view('b', [leg('G2', '甲', '乙', 500)]);
+    b.firstDep = 500;
+    b.arrival = 800;
+    b.durationMinutes = 120;
+    b.transferCount = 0;
+    b.header.rideMinutes = 60;
+    b.lines = [{ kind: 'wait', minutes: 40 }];
+    b.highSpeedLegs = 0;
+    const c = view('c', [leg('G3', '甲', '乙', 700)]);
+    c.firstDep = 700;
+    c.arrival = 900;
+    c.durationMinutes = 90;
+    c.transferCount = 1;
+    c.header.rideMinutes = 70;
+    c.lines = [{ kind: 'wait', minutes: 10 }];
+    c.highSpeedLegs = 2;
+    const views = [a, b, c];
+    const summaries = new Map<string, PlanOnlineSummary>([
+      ['a', { status: 'available', totalPrice: 300, queried: 1, total: 1 }],
+      ['b', { status: 'available', totalPrice: 100, queried: 1, total: 1 }],
+      ['c', { status: 'available', totalPrice: 200, queried: 1, total: 1 }],
+    ]);
+    const cases: Array<[JourneySortField, string[], string[]]> = [
+      ['depart', ['b', 'a', 'c'], ['c', 'a', 'b']],
+      ['arrive', ['a', 'b', 'c'], ['c', 'b', 'a']],
+      ['duration', ['c', 'a', 'b'], ['b', 'a', 'c']],
+      ['price', ['b', 'c', 'a'], ['a', 'c', 'b']],
+      ['transfers', ['b', 'c', 'a'], ['a', 'c', 'b']],
+      ['ride', ['b', 'c', 'a'], ['a', 'c', 'b']],
+      ['wait', ['c', 'a', 'b'], ['b', 'a', 'c']],
+      ['highSpeed', ['b', 'a', 'c'], ['c', 'a', 'b']],
+    ];
+    expect(JOURNEY_SORT_OPTIONS.map((option) => option.field)).toEqual(
+      cases.map(([field]) => field),
+    );
+    expect(cases.every(([field]) => journeySortLabel(field).length > 0)).toBe(true);
+    for (const [field, ascending, descending] of cases) {
+      expect(
+        sortJourneyViews(views, summaries, { field, direction: 'asc' })
+          .map((item) => item.signature),
+      ).toEqual(ascending);
+      expect(
+        sortJourneyViews(views, summaries, { field, direction: 'desc' })
+          .map((item) => item.signature),
+      ).toEqual(descending);
+      expect(journeySortDirectionText(field, 'asc')).not.toBe(
+        journeySortDirectionText(field, 'desc'),
+      );
+    }
+  });
+
+  it('跨日到达按绝对分钟排序，不比较钟点文本', () => {
+    const early = view('early', [leg('G1', '甲', '乙', 100)]);
+    early.firstDep = 100;
+    early.arrival = 23 * 60;
+    early.arriveText = '23:00';
+    const late = view('late', [leg('G2', '甲', '乙', 100)]);
+    late.firstDep = 100;
+    late.arrival = 25 * 60;
+    late.arriveText = '01:00';
+
+    expect(
+      sortJourneyViews([late, early], new Map(), {
+        field: 'arrive',
+        direction: 'asc',
+      }).map((item) => item.signature),
+    ).toEqual(['early', 'late']);
+    expect(
+      sortJourneyViews([late, early], new Map(), {
+        field: 'arrive',
+        direction: 'desc',
+      }).map((item) => item.signature),
+    ).toEqual(['late', 'early']);
+  });
+
+  it('未知票价在升序和降序中都固定排在已知价格之后', () => {
+    const high = view('high', [leg('G1', '甲', '乙', 100)]);
+    high.durationMinutes = 130;
+    const unknownA = view('unknown-a', [leg('G2', '甲', '乙', 100)]);
+    unknownA.durationMinutes = 100;
+    const low = view('low', [leg('G3', '甲', '乙', 100)]);
+    low.durationMinutes = 110;
+    const unknownB = view('unknown-b', [leg('G4', '甲', '乙', 100)]);
+    unknownB.durationMinutes = 120;
+    const views = [high, unknownA, low, unknownB];
+    const summaries = new Map<string, PlanOnlineSummary>([
+      ['high', { status: 'available', totalPrice: 300, queried: 1, total: 1 }],
+      ['low', { status: 'available', totalPrice: 100, queried: 1, total: 1 }],
+    ]);
+
+    expect(
+      sortJourneyViews(views, summaries, { field: 'price', direction: 'asc' })
+        .map((item) => item.signature),
+    ).toEqual(['low', 'high', 'unknown-a', 'unknown-b']);
+    expect(
+      sortJourneyViews(views, summaries, { field: 'price', direction: 'desc' })
+        .map((item) => item.signature),
+    ).toEqual(['high', 'low', 'unknown-a', 'unknown-b']);
+  });
+
+  it('同值按全程用时、换乘、出发时间和原顺序稳定排序', () => {
+    const a = view('a', [leg('G1', '甲', '乙', 100)]);
+    a.firstDep = 100;
+    a.durationMinutes = 120;
+    a.transferCount = 0;
+    const b = view('b', [leg('G2', '甲', '乙', 100)]);
+    b.firstDep = 100;
+    b.durationMinutes = 100;
+    b.transferCount = 1;
+    const c = view('c', [leg('G3', '甲', '乙', 100)]);
+    c.firstDep = 100;
+    c.durationMinutes = 100;
+    c.transferCount = 0;
+    const d = view('d', [leg('G4', '甲', '乙', 200)]);
+    d.firstDep = 200;
+    d.durationMinutes = 100;
+    d.transferCount = 0;
+    const e = view('e', [leg('G5', '甲', '乙', 200)]);
+    e.firstDep = 200;
+    e.durationMinutes = 100;
+    e.transferCount = 0;
+
+    expect(
+      sortJourneyViews([a, b, c, d, e], new Map(), {
+        field: 'depart',
+        direction: 'asc',
+      }).map((item) => item.signature),
+    ).toEqual(['c', 'b', 'a', 'd', 'e']);
+
+    const x = view('x', [leg('G6', '甲', '乙', 200)]);
+    x.durationMinutes = 100;
+    x.firstDep = 200;
+    const y = view('y', [leg('G7', '甲', '乙', 100)]);
+    y.durationMinutes = 100;
+    y.firstDep = 100;
+    expect(
+      sortJourneyViews([x, y], new Map(), {
+        field: 'duration',
+        direction: 'asc',
+      }).map((item) => item.signature),
+    ).toEqual(['y', 'x']);
   });
 
   it('只看有票只保留已确认全部有票的方案', () => {
@@ -233,7 +394,10 @@ describe('在线摘要纯函数', () => {
     ]);
     const available = filterAvailableViews(views, summaries);
     expect(available.map((item) => item.signature)).toEqual(['a', 'd']);
-    expect(sortJourneyViews(available, summaries, 'price').map((item) => item.signature))
+    expect(
+      sortJourneyViews(available, summaries, { field: 'price', direction: 'asc' })
+        .map((item) => item.signature),
+    )
       .toEqual(['d', 'a']);
   });
 });

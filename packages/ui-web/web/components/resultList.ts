@@ -7,11 +7,16 @@ import { tightTagText, viewBodyNodes } from '../present/journeyView';
 import { createOnlinePanel } from './onlinePanel';
 import {
   filterAvailableViews,
+  JOURNEY_SORT_OPTIONS,
+  journeySortDirectionText,
+  journeySortLabel,
   legQueries,
   queryKey,
   selectAutoBatch,
   sortJourneyViews,
   summarizePlan,
+  type JourneySort,
+  type JourneySortField,
   type OnlineBatchResponse,
   type OnlineResponse,
   type PlanOnlineSummary,
@@ -37,7 +42,7 @@ export function createResultList(options: ResultListOptions): ResultListHandle {
   let baseDate = '';
   let summaries = new Map<string, PlanOnlineSummary>();
   let autoState: 'off' | 'idle' | 'loading' | 'ready' | 'error' = 'off';
-  let sortMode: 'time' | 'price' = 'time';
+  let sort: JourneySort = { field: 'duration', direction: 'asc' };
   let onlyAvailable = false;
   let requestAbort: AbortController | null = null;
 
@@ -147,7 +152,7 @@ export function createResultList(options: ResultListOptions): ResultListHandle {
     if (!outcome) return;
     const views = outcome.views;
     const filteredViews = onlyAvailable ? filterAvailableViews(views, summaries) : views;
-    const displayViews = sortJourneyViews(filteredViews, summaries, sortMode);
+    const displayViews = sortJourneyViews(filteredViews, summaries, sort);
     const hasAvailable = [...summaries.values()].some((summary) => summary.status === 'available');
 
     const head = el('div', 'result-head');
@@ -167,26 +172,50 @@ export function createResultList(options: ResultListOptions): ResultListHandle {
       ),
     );
     headMeta.append(count, el('span', 'result-note', resultNote()));
-    if (views.length > 0 && autoState !== 'off') {
+    if (views.length > 0) {
       const controls = el('div', 'result-controls');
-      const sort = button(
-        sortMode === 'time' ? '排序：全程时间' : '排序：总价',
-        'btn btn-quiet result-control',
+      const sortControl = el('label', 'result-sort');
+      const sortSelect = el('select', 'result-sort-select');
+      sortSelect.setAttribute('aria-label', '选择排序字段');
+      for (const option of JOURNEY_SORT_OPTIONS) {
+        const node = el('option', undefined, option.label);
+        node.value = option.field;
+        sortSelect.append(node);
+      }
+      sortSelect.value = sort.field;
+      sortSelect.addEventListener('change', () => {
+        sort = { ...sort, field: sortSelect.value as JourneySortField };
+        paint();
+      });
+      const direction = button(
+        journeySortDirectionText(sort.field, sort.direction),
+        'btn btn-quiet result-control result-direction',
       );
-      sort.title = '点击切换按全程时间 / 按总价排序';
-      sort.addEventListener('click', () => {
-        sortMode = sortMode === 'time' ? 'price' : 'time';
+      direction.title = `${journeySortLabel(sort.field)}：点击切换升序 / 降序`;
+      direction.setAttribute(
+        'aria-label',
+        `当前按${journeySortLabel(sort.field)}${journeySortDirectionText(sort.field, sort.direction)}排序，点击切换方向`,
+      );
+      direction.addEventListener('click', () => {
+        sort = {
+          ...sort,
+          direction: sort.direction === 'asc' ? 'desc' : 'asc',
+        };
         paint();
       });
-      const filter = el('label', 'result-filter');
-      const filterBox = checkbox(onlyAvailable);
-      filterBox.disabled = !hasAvailable;
-      filterBox.addEventListener('change', () => {
-        onlyAvailable = filterBox.checked;
-        paint();
-      });
-      filter.append(filterBox, document.createTextNode('只看有票'));
-      controls.append(sort, filter);
+      sortControl.append(el('span', 'result-sort-label', '排序'), sortSelect);
+      controls.append(sortControl, direction);
+      if (autoState !== 'off') {
+        const filter = el('label', 'result-filter');
+        const filterBox = checkbox(onlyAvailable);
+        filterBox.disabled = !hasAvailable;
+        filterBox.addEventListener('change', () => {
+          onlyAvailable = filterBox.checked;
+          paint();
+        });
+        filter.append(filterBox, document.createTextNode('只看有票'));
+        controls.append(filter);
+      }
       headMeta.append(controls);
     }
     head.append(headMain, headMeta);
@@ -290,8 +319,8 @@ export function createResultList(options: ResultListOptions): ResultListHandle {
         : '12306 在线余票暂不可用，可稍后重查；离线方案照常可用';
     }
     if (onlyAvailable) return '仅显示已核验有票的方案';
-    if (sortMode === 'price') return '按全程总价排序，价格未知的方案在后';
-    return '按全程时间排序';
+    const note = `按${journeySortLabel(sort.field)}（${journeySortDirectionText(sort.field, sort.direction)}）排序`;
+    return sort.field === 'price' ? note + '，价格未知的方案在后' : note;
   }
 
   return { root, render };
