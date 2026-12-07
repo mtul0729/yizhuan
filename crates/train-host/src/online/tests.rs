@@ -174,7 +174,11 @@ fn stops(list: &[(&str, i32)]) -> Vec<OnlineSeatStop> {
 #[tokio::test]
 async fn dual_number_query_matches_alias_in_both_directions() {
     let v232 = ticket_payload_for("V232", "800000V23200", "17");
+    let hard_seat_price = serde_json::json!({ "data": { "1": "1230" } }).to_string();
     let (client, _) = mock_client(move |request| {
+        if request.url.contains("queryTicketPrice") {
+            return Ok(response(200, &hard_seat_price));
+        }
         if request.url.contains("leftTicket/query") {
             return Ok(response(200, &v232));
         }
@@ -195,6 +199,7 @@ async fn dual_number_query_matches_alias_in_both_directions() {
         .find(|item| item.seat == "硬座")
         .unwrap();
     assert_eq!(hard_seat.count, "17");
+    assert_eq!(hard_seat.price, Some(123.0));
 
     let v229_payload = ticket_payload_for("V229", "800000V22900", "21");
     let (client, _) = mock_client(move |request| {
