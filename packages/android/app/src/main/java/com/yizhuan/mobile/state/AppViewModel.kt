@@ -957,13 +957,14 @@ class AppViewModel(
     }
 
     fun queryOnline(leg: JourneyLegDto) {
+        val serviceDate = leg.onlineDate.ifBlank { leg.serviceDate }
         val key = onlineLegKey(
             trainCode = leg.trainCode,
-            serviceDate = leg.serviceDate,
+            serviceDate = serviceDate,
             fromStation = leg.fromStation,
             toStation = leg.toStation,
         )
-        if (leg.trainCode.isBlank() || leg.serviceDate.isBlank()) {
+        if (leg.trainCode.isBlank() || serviceDate.isBlank()) {
             val failure = LegOnlineUi(
                 status = OnlineStatus.Failed,
                 error = "缺少车次或乘车日期",
@@ -984,7 +985,7 @@ class AppViewModel(
             val next = try {
                 val raw = ffi.queryOnline(
                     leg.trainCode,
-                    leg.serviceDate,
+                    serviceDate,
                     leg.fromStation,
                     leg.toStation,
                 )

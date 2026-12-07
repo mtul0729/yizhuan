@@ -144,8 +144,28 @@ class SearchDtoTest {
         assertTrue(failure.message.isNotBlank())
     }
 
-    private fun parseSingle(viewJson: String): JourneyViewDto {
-        val result = SearchOutcomeDto.parse(outcome(viewJson))
+    @Test
+    fun `online date follows travel date instead of timetable service date`() {
+        val journey = parseSingle(
+            view(
+                lines = listOf(
+                    leg("G1", "北京南", "上海虹桥", departMinutes = 1_500),
+                    arrive("上海虹桥"),
+                ),
+            ),
+            travelDate = "2026-12-12",
+        )
+
+        val leg = (journey.lines[0] as JourneyLineDto.Leg).leg
+        assertEquals("2026-12-06", leg.serviceDate)
+        assertEquals("2026-12-13", leg.onlineDate)
+    }
+
+    private fun parseSingle(
+        viewJson: String,
+        travelDate: String = "2026-12-06",
+    ): JourneyViewDto {
+        val result = SearchOutcomeDto.parse(outcome(viewJson, travelDate = travelDate))
         assertTrue(result is SearchParseResult.Success)
         return (result as SearchParseResult.Success).outcome.views.single()
     }
@@ -156,7 +176,7 @@ class SearchDtoTest {
         return (result as SearchParseResult.Success).outcome.views
     }
 
-    private fun outcome(vararg views: String): String = """
+    private fun outcome(vararg views: String, travelDate: String = "2026-12-06"): String = """
         {
           "journeys": [],
           "views": [${views.joinToString(",")}],
@@ -177,7 +197,7 @@ class SearchDtoTest {
             }
           ],
           "dataAsOf": "2026-12-06",
-          "travelDate": "2026-12-06",
+          "travelDate": "$travelDate",
           "staleNotice": ""
         }
     """.trimIndent()
@@ -212,14 +232,19 @@ class SearchDtoTest {
         }
     """.trimIndent()
 
-    private fun leg(trainCode: String, from: String, to: String): String = """
+    private fun leg(
+        trainCode: String,
+        from: String,
+        to: String,
+        departMinutes: Int = 480,
+    ): String = """
         {
           "kind": "leg",
           "trainCode": "$trainCode",
           "serviceDate": "2026-12-06",
           "fromStation": "$from",
           "toStation": "$to",
-          "departMinutes": 480,
+          "departMinutes": $departMinutes,
           "arriveMinutes": 600,
           "departText": "08:00",
           "arriveText": "10:00",

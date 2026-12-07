@@ -224,7 +224,7 @@ private fun LegLine(
             }
             val onlineKey = onlineLegKey(
                 trainCode = leg.trainCode,
-                serviceDate = leg.serviceDate,
+                serviceDate = leg.onlineDate.ifBlank { leg.serviceDate },
                 fromStation = leg.fromStation,
                 toStation = leg.toStation,
             )
