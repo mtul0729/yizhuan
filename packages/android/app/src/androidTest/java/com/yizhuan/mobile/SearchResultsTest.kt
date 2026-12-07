@@ -385,15 +385,15 @@ class SearchResultsTest {
         composeRule.onNodeWithText("G123").assertExists()
         composeRule.onNodeWithText("G999").assertDoesNotExist()
         composeRule.onNodeWithText("中间行程已省略").assertIsDisplayed()
-        composeRule.onNodeWithText("展开全部 7 段").assertExists()
+        composeRule.onNodeWithText("展开全部").assertExists()
 
         val first = composeRule.onNodeWithText("C2573").getUnclippedBoundsInRoot()
-        val connector = composeRule.onNodeWithText("展开全部 7 段").getUnclippedBoundsInRoot()
+        val connector = composeRule.onNodeWithText("展开全部").getUnclippedBoundsInRoot()
         val last = composeRule.onNodeWithText("G123").getUnclippedBoundsInRoot()
         assertTrue(first.bottom < connector.top)
         assertTrue(connector.bottom < last.top)
 
-        composeRule.onNodeWithText("展开全部 7 段").performClick()
+        composeRule.onNodeWithText("展开全部").performClick()
         composeRule.onNodeWithText("G999").assertExists()
         composeRule.onNodeWithText("中间行程已省略").assertDoesNotExist()
         composeRule.onNodeWithText("收起行程").assertExists()

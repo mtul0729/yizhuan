@@ -68,7 +68,6 @@ internal fun visibleLines(
 
 @Composable
 internal fun CollapsedJourneyConnector(
-    totalSegments: Int,
     onExpand: () -> Unit,
 ) {
     Box(
@@ -100,7 +99,7 @@ internal fun CollapsedJourneyConnector(
                 modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Text(
-                    text = "展开全部 $totalSegments 段",
+                    text = "展开全部",
                     maxLines = 1,
                     softWrap = false,
                 )

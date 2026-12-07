@@ -114,7 +114,6 @@ fun JourneyCard(
             }
             if (lines.omittedCount > 0) {
                 CollapsedJourneyConnector(
-                    totalSegments = view.lines.size,
                     onExpand = { expanded = true },
                 )
             }
