@@ -1,6 +1,7 @@
 /** 行程文本格式化：文案模板与 Rust 侧共用 journeyText.json。 */
 import type { CityLinkSource } from '@yizhuan/core';
 import textSpec from '../../../core/src/journeyText.json';
+import { addDaysIso } from '../../shared/dates';
 
 export interface JourneyViewHeader {
   text: string;
@@ -129,17 +130,36 @@ export function journeyTightTransferText(tight: JourneyTightTransfer): string {
 
 export function journeyViewText(
   view: JourneyView,
-  options: { index?: boolean } = {},
+  options: { index?: boolean; travelDate?: string } = {},
 ): string {
   let text = options.index
     ? renderText(textSpec.view.indexPrefix, { index: String(view.index) })
     : '';
+  const travelDate = options.travelDate || '';
+  if (travelDate) {
+    text += `乘车日期：${travelDate}\r\n`;
+  }
   text += renderText(textSpec.view.headerLine, { header: view.header.text });
   if (view.tight) {
     text += renderText(textSpec.view.tightLine, { tight: journeyTightTransferText(view.tight) });
   }
+  const crossDay = view.lines.some((line) => {
+    if (line.kind !== 'leg' || !travelDate) return false;
+    return legTravelDate(line, travelDate) !== travelDate;
+  });
   for (let i = 0; i < view.lines.length; i++) {
-    text += renderText(textSpec.view.line, { line: journeyViewLineText(view.lines[i]) });
+    const line = view.lines[i];
+    let lineText = journeyViewLineText(line);
+    if (crossDay && line.kind === 'leg') {
+      const date = legTravelDate(line, travelDate);
+      if (date) lineText += ` 〔乘车日 ${date}〕`;
+    }
+    text += renderText(textSpec.view.line, { line: lineText });
   }
   return text;
+}
+
+/** 该段实际乘车日：查询乘车日按出发日偏移；不读时刻表基线 serviceDate。 */
+export function legTravelDate(line: JourneyLegLine, travelDate: string): string {
+  return addDaysIso(travelDate, Math.floor(line.departMinutes / 1440));
 }

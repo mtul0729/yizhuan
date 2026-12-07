@@ -97,9 +97,30 @@ class SearchDtoTest {
 
         val text = journeyCopyText(journey)
         assertTrue(text.startsWith("北京南 → 上海虹桥\n"))
+        assertTrue(text.contains("乘车日期：2026-12-06"))
         assertTrue(text.contains("G1 北京南 08:00 → 上海虹桥 10:00（2小时）"))
         assertTrue(text.contains("等待 20 分钟"))
         assertTrue(text.contains("紧接续：换乘间隔 10 分钟，最短换乘 15 分钟"))
+    }
+
+    @Test
+    fun `copy text shows each leg date when the plan crosses midnight`() {
+        val journey = parseSingle(
+            view(
+                lines = listOf(
+                    leg("G1", "北京南", "上海虹桥", departMinutes = 1_380),
+                    wait(20),
+                    leg("G2", "上海虹桥", "杭州东", departMinutes = 1_500),
+                    arrive("杭州东"),
+                ),
+            ),
+            travelDate = "2026-12-10",
+        )
+
+        val text = journeyCopyText(journey)
+        assertTrue(text.contains("乘车日期：2026-12-10"))
+        assertTrue(text.contains("G1 北京南 08:00 → 上海虹桥 10:00（2小时） 〔乘车日 2026-12-10〕"))
+        assertTrue(text.contains("G2 上海虹桥 08:00 → 杭州东 10:00（2小时） 〔乘车日 2026-12-11〕"))
     }
 
     @Test

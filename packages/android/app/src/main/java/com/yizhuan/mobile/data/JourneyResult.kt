@@ -43,9 +43,16 @@ fun journeyCopyText(view: JourneyViewDto): String = buildString {
     append(route.fromStation)
     append(" → ")
     appendLine(route.toStation)
+    if (view.travelDate.isNotBlank()) {
+        appendLine("乘车日期：${view.travelDate}")
+    }
     appendLine(view.header.text)
+    val legs = view.lines.filterIsInstance<JourneyLineDto.Leg>().map { it.leg }
+    val crossDay = legs.any { leg ->
+        leg.onlineDate.isNotBlank() && leg.onlineDate != view.travelDate
+    }
     view.lines.forEach { line ->
-        lineText(line)?.let(::appendLine)
+        lineText(line, showLegDate = crossDay)?.let(::appendLine)
     }
     view.tight?.let { tight ->
         append("紧接续：换乘间隔 ")
@@ -56,11 +63,16 @@ fun journeyCopyText(view: JourneyViewDto): String = buildString {
     }
 }
 
-private fun lineText(line: JourneyLineDto): String? = when (line) {
+private fun lineText(line: JourneyLineDto, showLegDate: Boolean): String? = when (line) {
     is JourneyLineDto.Leg -> {
         val leg = line.leg
-        "${leg.trainCode} ${leg.fromStation} ${leg.departText} → " +
-            "${leg.toStation} ${leg.arriveText}（${leg.durationText}）"
+        buildString {
+            append("${leg.trainCode} ${leg.fromStation} ${leg.departText} → ")
+            append("${leg.toStation} ${leg.arriveText}（${leg.durationText}）")
+            if (showLegDate && leg.onlineDate.isNotBlank()) {
+                append(" 〔乘车日 ${leg.onlineDate}〕")
+            }
+        }
     }
 
     is JourneyLineDto.Wait -> "等待 ${line.minutes} 分钟"

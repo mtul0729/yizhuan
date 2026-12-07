@@ -231,7 +231,10 @@ export function createResultList(options: ResultListOptions): ResultListHandle {
       const card = el('article', 'result-card');
       const header = el('div', 'result-header');
       const copy = button('复制', 'btn btn-quiet result-copy');
-      copy.addEventListener('click', () => void copyOne(journeyViewText(view)));
+      copy.addEventListener(
+        'click',
+        () => void copyOne(journeyViewText(view, { travelDate: baseDate })),
+      );
 
       const summary = el('div', 'result-summary');
       const summaryTop = el('div', 'result-summary-top');

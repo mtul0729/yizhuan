@@ -82,6 +82,8 @@ data class JourneyViewDto(
     val transferCount: Int,
     val highSpeedLegs: Int,
     val tight: TightTransferDto?,
+    /** 本次查询的乘车日；每段实际乘车日见 `JourneyLegDto.onlineDate`。 */
+    val travelDate: String,
 )
 
 data class JourneyViewHeaderDto(
@@ -176,6 +178,7 @@ private fun parseJourneyView(json: JSONObject, travelDate: String): JourneyViewD
     transferCount = json.optInt("transferCount"),
     highSpeedLegs = json.optInt("highSpeedLegs"),
     tight = json.optJSONObject("tight")?.let(::parseTight),
+    travelDate = travelDate,
 )
 
 private fun parseHeader(json: JSONObject): JourneyViewHeaderDto = JourneyViewHeaderDto(
