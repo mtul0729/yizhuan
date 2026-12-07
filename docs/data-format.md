@@ -49,6 +49,31 @@ Brotli 压缩率高、无运行时依赖，也方便非程序员维护少量覆�
 估算，分钟数加 5 分钟缓冲后向上取整到 5 分钟，不是 12306 或路路通的接口
 快照。
 
+`火车站经纬度.txt` 也不由更新器生成。维护者用 Geofabrik 中国 OSM extract
+（`railway=station/halt`）和 Wikidata 快照离线运行
+`scripts/gen-station-coordinates.mjs` 重建：
+
+```bash
+osmium tags-filter china-latest.osm.pbf n/railway=station,halt -o china-rail.osm.pbf
+osmium export china-rail.osm.pbf -f geojsonseq -o china-rail.geojsonseq
+bun scripts/gen-station-coordinates.mjs \
+  --osm china-rail.geojsonseq \
+  --wikidata wd-stations.json \
+  --db ~/.local/state/yizhuan/data/snapshots.db \
+  --overrides 火车站坐标补充.txt \
+  --report /tmp/station-coords-report.tsv
+```
+
+站点全集仍来自时刻表 + `车站补充.txt` - `车站排除.txt`，坐标只补属性、不新增
+站；同名多候选按 1 km 聚类，仍有多簇时拒绝匹配并写入报告，不猜坐标。生成结果
+只作为 `scripts/gen-samecity-table.mjs` 的离线输入，不进入数据清单，也不参与
+运行时加载；含 © OpenStreetMap contributors 的数据，按 ODbL 使用，Wikidata
+部分为 CC0。
+`--overrides` 是维护者本机的人工覆盖表（`站名<Tab>经度,纬度`），只用于 OSM 和
+Wikidata 都还没有的新站。
+原始 extract 和 Wikidata 快照只在本机使用，不提交进仓库。用户不需要申请任何
+地图 key，也不需要在本地重建这份数据。
+
 日期化快照按“列车始发日”存放，不是旅客上车日。查询某天 `D` 时，
 加载器只读取 SQLite 中 `[D-2, D+maxArrivalDays]` 范围内的快照，并把每份快照
 平移到 `D 00:00 = 0` 的绝对分钟时间轴；因此 `D-1` 深夜始发、`D` 凌晨

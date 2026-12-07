@@ -8,4 +8,9 @@
 AGPL-3.0 仅适用于本项目代码，不构成对这些数据的再授权。获取、使用和再分发
 数据前，请自行确认并遵守上游来源的条款。
 
+用 `scripts/gen-station-coordinates.mjs` 生成的经纬度数据包含
+© OpenStreetMap contributors 的数据，按 Open Database License（ODbL）使用。
+分发该生成结果时须保留此署名，并按 ODbL 提供同一衍生数据库。其中的
+Wikidata 数据按 CC0 使用。
+
 本仓库不隶属于中国铁路 12306 或任何铁路运营机构。

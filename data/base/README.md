@@ -20,6 +20,13 @@
 
 站全集由时刻表站和 `车站补充.txt` 组成。
 
+`火车站经纬度.txt` 不由 `yizhuan update` 生成。维护者用 OSM extract
+（Geofabrik 中国，`railway=station/halt`）和 Wikidata 快照离线运行
+`scripts/gen-station-coordinates.mjs` 重建，只作为 `scripts/gen-samecity-table.mjs`
+的离线输入，不进入数据清单或运行时；用户不需要申请地图 key。生成结果含
+OpenStreetMap 数据，按 ODbL 使用并保留
+`© OpenStreetMap contributors` 署名；Wikidata 部分为 CC0。
+
 需要查询时，请导入你信任来源的数据包：
 
 ```bash
