@@ -2,8 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-/// 同城接驳边的时间来源：完整本地表、公开知识表、12306 官方兜底、
-/// 前缀距离估算。
+/// 同城接驳边的时间来源：完整本地表、公开知识表、12306 官方兜底。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CityLinkSource {
@@ -11,7 +10,6 @@ pub enum CityLinkSource {
     #[serde(rename = "local-public")]
     LocalPublic,
     Official,
-    Auto,
 }
 
 impl CityLinkSource {
@@ -20,7 +18,6 @@ impl CityLinkSource {
             CityLinkSource::Local => 300,
             CityLinkSource::LocalPublic => 250,
             CityLinkSource::Official => 80,
-            CityLinkSource::Auto => 10,
         }
     }
 
@@ -29,7 +26,6 @@ impl CityLinkSource {
             CityLinkSource::Local => "local",
             CityLinkSource::LocalPublic => "local-public",
             CityLinkSource::Official => "official",
-            CityLinkSource::Auto => "auto",
         }
     }
 }
@@ -68,9 +64,6 @@ impl CityLink {
 pub struct Station {
     pub id: usize,
     pub name: String,
-    pub lon: f64,
-    pub lat: f64,
-    pub has_coord: bool,
     pub links: Vec<CityLink>,
 }
 
@@ -285,9 +278,6 @@ impl Timetable {
         self.stations.push(Station {
             id,
             name: name.to_string(),
-            lon: 0.0,
-            lat: 0.0,
-            has_coord: false,
             links: Vec::new(),
         });
         self.index.insert(name.to_string(), id);
@@ -300,16 +290,13 @@ impl Timetable {
 
     /// 把另一份时刻表里由正文补出来的站并进来，保留原站 ID 顺序。
     ///
-    /// 只复制坐标，不复制同城接驳边；链接必须等窗口正文解析完后统一重建。
+    /// 只复制站名与展示顺序，不复制同城接驳边；链接必须等窗口正文解析完后
+    /// 统一重建。
     pub fn add_station_from(&mut self, station: &Station) -> usize {
         if let Some(&id) = self.index.get(station.name.as_str()) {
             return id;
         }
         let id = self.new_station(&station.name);
-        let target = &mut self.stations[id];
-        target.lon = station.lon;
-        target.lat = station.lat;
-        target.has_coord = station.has_coord;
         self.push_display_order(id);
         id
     }

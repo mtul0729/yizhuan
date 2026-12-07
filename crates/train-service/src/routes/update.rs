@@ -38,7 +38,6 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     let request = UpdateRequest {
         service_date,
         include_temp: payload.get("includeTemp") == Some(&serde_json::Value::Bool(true)),
-        add_stations: payload.get("addStations") == Some(&serde_json::Value::Bool(true)),
         now_ms: now_millis(),
     };
     let runner = ctx.state.update.clone();

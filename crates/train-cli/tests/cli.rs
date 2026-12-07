@@ -42,11 +42,6 @@ fn write_fixture(dir: &Path) {
     .unwrap();
     fs::write(dir.join("车站补充.txt"), "北京南\n上海虹桥\n南京南\n").unwrap();
     fs::write(
-        dir.join("火车站经纬度.txt"),
-        "北京南\t116.3\t39.8\n上海虹桥\t121.3\t31.2\n",
-    )
-    .unwrap();
-    fs::write(
         dir.join("同城车站.txt"),
         "车站1\t车站2\t间隔分钟\n北京南\t上海虹桥\t45\n",
     )
@@ -514,7 +509,6 @@ fn empty_data_dir_initializes_from_lulutong_source() {
         "列车时刻表.txt",
         "车次双编号.txt",
         "站台信息.txt",
-        "火车站经纬度.txt",
         "数据清单.json",
     ] {
         assert!(data_dir.join(name).is_file(), "首次更新应生成 {name}");

@@ -11,7 +11,7 @@ export interface Capabilities {
 }
 
 /** 同城接驳边的时间来源：完整本地表、公开知识表、12306 官方兜底、前缀距离估算。 */
-export type CityLinkSource = 'local' | 'local-public' | 'official' | 'auto';
+export type CityLinkSource = 'local' | 'local-public' | 'official';
 
 /** 同城接驳边。to 为目标站整数 ID，minutes 为接驳耗时。 */
 export interface CityLink {
@@ -26,13 +26,10 @@ export interface CityLink {
   dataVersion?: string;
 }
 
-/** 车站。坐标为 WGS84 经纬度，HasCoord 决定是否参与自动同城距离判定。 */
+/** 车站。 */
 export class Station {
   id: number = -1;
   name: string = '';
-  lon: number = 0;
-  lat: number = 0;
-  hasCoord: boolean = false;
   links: CityLink[] = [];
 }
 

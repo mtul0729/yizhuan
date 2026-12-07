@@ -263,9 +263,9 @@ async fn search_matches_typescript_offline_outcomes() {
             None,
             "多换乘（换乘次数优先，可绕远）",
             [
-                "G2551+G87+G2553+G83",
-                "G2551+G87+G2553+G86",
-                "G2551+G3+G547+G37",
+                "G2551+G7809+G2553+G83",
+                "G2551+G7809+G2553+G86",
+                "G2551+G7809+G1083+G37",
             ],
         ),
         (

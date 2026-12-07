@@ -14,21 +14,6 @@ use crate::text::split_lines;
 /// 车型展示顺序；未知车型排在最后。
 pub const TYPE_ORDER: [char; 12] = ['X', 'G', 'T', 'D', 'C', 'S', 'K', 'L', 'Z', 'N', 'V', 'Y'];
 
-/// 石港城际坐标；站名成员资格由 `车站补充.txt` 维护，这里只给已知站补属性。
-pub const SHI_GANG_COORDS: [(&str, f64, f64); 11] = [
-    ("衡水北", 115.675406, 37.745191),
-    ("武邑", 115.887600, 37.799000),
-    ("阜城南", 116.144700, 37.869300),
-    ("交河", 116.300600, 38.019600),
-    ("泊头西", 116.520000, 38.060000),
-    ("文庙", 116.660000, 38.080000),
-    ("沧州西", 116.845581, 38.310215),
-    ("沧州东", 116.960000, 38.305000),
-    ("黄骅新", 117.330000, 38.370000),
-    ("渤海新区西", 117.550000, 38.290000),
-    ("渤海新区", 117.750000, 38.270000),
-];
-
 /// 路路通解析出的单趟车；字段与 TypeScript `TimetableRecord` 对齐。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimetableRecord {
@@ -71,14 +56,6 @@ pub struct CancellationRule {
     pub kind: u8,
     pub from: i64,
     pub to: i64,
-}
-
-/// 站点文件合并结果；文件写入仍由外壳完成。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StationFileUpdate {
-    pub coord_text: String,
-    pub added: usize,
-    pub missing_coord: usize,
 }
 
 /// 读取 2 字节大端计数 + 逐项 2 字节大端长度的 UTF-8 索引文件。
@@ -580,44 +557,10 @@ fn to_dual_code(name: &str) -> String {
     name.to_string()
 }
 
-/// 合并经纬度；站全集由时刻表和 `车站补充.txt` 决定，这里只补属性。
-pub fn update_station_files(
-    records: &[TimetableRecord],
-    add_shi_gang: bool,
-    coord_text: &str,
-    known_stations: &HashSet<String>,
-) -> StationFileUpdate {
+/// 统计本次更新相对旧站全集新增的站名。
+pub fn count_new_stations(records: &[TimetableRecord], known_stations: &HashSet<String>) -> usize {
     let mut added = 0usize;
-    let mut missing_coord = 0;
     let mut seen = known_stations.clone();
-
-    let mut coords: HashMap<String, String> = HashMap::new();
-    let mut coord_order: Vec<String> = Vec::new();
-    for line in split_lines(coord_text) {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() < 2 {
-            continue;
-        }
-        let name = parts[0].trim();
-        let value = parts[1].trim();
-        if name.is_empty() || name == "火车站名" || coords.contains_key(name) {
-            continue;
-        }
-        coords.insert(name.to_string(), value.to_string());
-        coord_order.push(name.to_string());
-    }
-
-    if add_shi_gang {
-        for (name, lon, lat) in SHI_GANG_COORDS {
-            let value = format!("{lon:.12},{lat:.12}");
-            if !coords.contains_key(name) {
-                coords.insert(name.to_string(), value);
-                coord_order.push(name.to_string());
-            }
-        }
-    }
-
-    let mut record_names: Vec<String> = Vec::new();
     for record in records {
         for line in &record.station_lines {
             let Some((name, _)) = line.split_once('\t') else {
@@ -630,30 +573,9 @@ pub fn update_station_files(
             if seen.insert(name.to_string()) {
                 added += 1;
             }
-            if !record_names.iter().any(|item| item == name) {
-                record_names.push(name.to_string());
-            }
         }
     }
-
-    for name in &record_names {
-        if coords.contains_key(name) {
-            continue;
-        }
-        missing_coord += 1;
-    }
-
-    let mut out_lines = vec!["火车站名\t经纬度".to_string()];
-    for name in &coord_order {
-        if let Some(value) = coords.get(name) {
-            out_lines.push(format!("{name}\t{value}"));
-        }
-    }
-    StationFileUpdate {
-        coord_text: join_lines(&out_lines),
-        added,
-        missing_coord,
-    }
+    added
 }
 
 #[cfg(test)]

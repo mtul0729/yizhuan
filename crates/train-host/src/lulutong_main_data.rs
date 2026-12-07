@@ -1,24 +1,19 @@
-//! 一键更新时重写主数据文件：备份、站台导出、经纬度与失败回滚。
+//! 一键更新时重写主数据文件：备份、站台导出与失败回滚。
 
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use train_core::lulutong::{build_dual_numbers_text, update_station_files};
+use train_core::lulutong::{build_dual_numbers_text, count_new_stations};
 use train_core::{TimetableRecord, parse_platform_dat};
 
 const TIMETABLE_FILE: &str = "列车时刻表.txt";
 const DUAL_NUMBERS_FILE: &str = "车次双编号.txt";
 const PLATFORM_FILE: &str = "站台信息.txt";
-const STATION_COORD_FILE: &str = "火车站经纬度.txt";
 const STATION_SUPPLEMENT_FILE: &str = "车站补充.txt";
 const BACKUP_DIR: &str = "备份";
-const BACKUP_FILES: [&str; 3] = [
-    TIMETABLE_FILE,
-    DUAL_NUMBERS_FILE,
-    STATION_COORD_FILE,
-];
+const BACKUP_FILES: [&str; 2] = [TIMETABLE_FILE, DUAL_NUMBERS_FILE];
 const KEEP_BACKUPS: usize = 5;
 
 type Originals = Vec<(PathBuf, Option<Vec<u8>>)>;
@@ -33,7 +28,6 @@ pub(crate) struct MainDataUpdate<'a> {
     pub station_names: &'a [String],
     pub records: &'a [TimetableRecord],
     pub timetable_text: &'a str,
-    pub add_stations: bool,
 }
 
 /// 重写主数据文件；返回本次新增的站点数。
@@ -50,7 +44,6 @@ pub(crate) fn write_main_data(
         station_names,
         records,
         timetable_text,
-        add_stations,
     } = update;
     let dual_numbers = build_dual_numbers_text(
         remote_version,
@@ -59,29 +52,18 @@ pub(crate) fn write_main_data(
     );
     let platform = platform_text(runtime, train_names, station_names);
 
-    let coord_path = data_dir.join(STATION_COORD_FILE);
     let timetable_path = data_dir.join(TIMETABLE_FILE);
     let known_stations = known_station_names(
         &read_text(&timetable_path)?,
         &read_text(&data_dir.join(STATION_SUPPLEMENT_FILE))?,
     );
-    let station_update = update_station_files(
-        records,
-        add_stations,
-        &read_text(&coord_path)?,
-        &known_stations,
-    );
+    let added = count_new_stations(records, &known_stations);
 
     backup_data_files(data_dir, now_ms, log);
 
     let dual_path = data_dir.join(DUAL_NUMBERS_FILE);
     let platform_path = data_dir.join(PLATFORM_FILE);
-    let mut originals = capture_originals(&[
-        &timetable_path,
-        &dual_path,
-        &platform_path,
-        &coord_path,
-    ])?;
+    let mut originals = capture_originals(&[&timetable_path, &dual_path, &platform_path])?;
 
     write_required_files(
         &mut originals,
@@ -102,27 +84,15 @@ pub(crate) fn write_main_data(
         }
     }
 
-    write_required_files(
-        &mut originals,
-        &[
-            (coord_path.clone(), station_update.coord_text, false),
-        ],
-        log,
-    )?;
-
     log(&format!("已写入 {}", timetable_path.display()));
     log(&format!("已写入 {}", dual_path.display()));
     log(&format!(
         "站台信息从路路通 plat.dat 导出 {platform_count} 条"
     ));
-    log(&format!(
-        "经纬度已同步：本次新增站点 {} 个；当前仍有 {} 个站点缺少经纬度（不影响换乘计算）",
-        station_update.added, station_update.missing_coord
-    ));
-    Ok(station_update.added)
+    Ok(added)
 }
 
-/// 站全集来自旧时刻表与手工补充站；经纬度只补属性，不参与成员判定。
+/// 站全集来自旧时刻表与手工补充站。
 fn known_station_names(timetable: &str, supplement: &str) -> HashSet<String> {
     let mut names: HashSet<String> = timetable
         .lines()

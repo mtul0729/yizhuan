@@ -16,7 +16,7 @@ export type {
 } from './types';
 
 export {
-  parseHm, formatHm, formatHmWithDay, formatDuration, haversine,
+  parseHm, formatHm, formatHmWithDay, formatDuration,
   normalizeTrainCode, joinPath, splitLines, joinLines, isoDate, slashDate, todayLocalIso,
 } from './text';
 

@@ -42,7 +42,6 @@ async function saveSettings(): Promise<void> {
   settings.types = state.types;
   settings.banned = state.banned.replace(/\n/g, '\\n');
   settings.includeTemp = state.includeTemp;
-  settings.addShiGang = state.addStations;
   settings.excludeNoHardSeat = state.excludeNoHardSeat;
   settings.excludeSoftOnly = state.excludeSoftOnly;
   settings.anyTime = state.anyTime;
@@ -88,7 +87,6 @@ async function doInitialize(): Promise<void> {
       excludeNoHardSeat: settings.excludeNoHardSeat,
       excludeSoftOnly: settings.excludeSoftOnly,
       includeTemp: settings.includeTemp,
-      addStations: settings.addShiGang,
       fromHistory: settings.fromHistory.slice(0, 15),
       toHistory: settings.toHistory.slice(0, 15),
       notice:

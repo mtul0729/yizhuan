@@ -6,7 +6,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crate::city_link::haversine;
 use crate::search::{pass_bed_rule_fields, type_allowed};
 use crate::service_calendar::schedule_key;
 use crate::types::{CityLeg, CityLinkSource, Journey, Leg, SequenceItem, Timetable, Train};
@@ -383,7 +382,6 @@ impl<'a> MultiTransferSearch<'a> {
                 opt.include_same_city_at_destination,
             ));
         }
-        let dist = compute_dist(self.data, &destinations);
         let deadline = Instant::now() + Duration::from_secs(opt.search_seconds.max(5) as u64);
         let root = MultiState {
             station: from_id,
@@ -406,7 +404,6 @@ impl<'a> MultiTransferSearch<'a> {
             index: &index,
             opt,
             bans,
-            dist,
             states: vec![root],
             solutions: Vec::new(),
             expanded: 0,
@@ -465,26 +462,6 @@ impl<'a> MultiTransferSearch<'a> {
 
 fn empty_stats() -> String {
     "展开 0 个状态（单线程确定性展开），本次最多换乘 0 次，候选 0 条".to_string()
-}
-
-fn compute_dist(data: &Timetable, destinations: &HashSet<usize>) -> Vec<i32> {
-    data.stations
-        .iter()
-        .map(|station| {
-            let mut best = -1;
-            for &to_id in destinations {
-                let dest = &data.stations[to_id];
-                if !station.has_coord || !dest.has_coord {
-                    continue;
-                }
-                let km = haversine(station.lon, station.lat, dest.lon, dest.lat).floor() as i32;
-                if best < 0 || km < best {
-                    best = km;
-                }
-            }
-            best
-        })
-        .collect()
 }
 
 impl std::fmt::Debug for MultiTransferSearch<'_> {

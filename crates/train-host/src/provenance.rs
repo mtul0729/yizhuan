@@ -60,7 +60,6 @@ fn source_label(source: CityLinkSource) -> &'static str {
         CityLinkSource::Local => "同城车站.txt",
         CityLinkSource::LocalPublic => "同城车站-公开知识.txt",
         CityLinkSource::Official => "同城换乘时间.txt（12306 relay_time）",
-        CityLinkSource::Auto => "站名前缀+距离估算",
     }
 }
 
@@ -81,9 +80,8 @@ pub fn build(
 ) -> ProvenanceBuild {
     let data_version = timetable.data_version.as_str();
     let mut records = Vec::new();
-    let mut counts = [0usize; 4];
+    let mut counts = [0usize; 3];
     let mut pair_details = Vec::new();
-    let mut auto_minutes = 0i64;
 
     for station in &timetable.stations {
         for link in &station.links {
@@ -97,13 +95,8 @@ pub fn build(
                 CityLinkSource::Local => 0,
                 CityLinkSource::LocalPublic => 1,
                 CityLinkSource::Official => 2,
-                CityLinkSource::Auto => 3,
             };
             counts[index] += 1;
-            if link.source == CityLinkSource::Auto {
-                auto_minutes += i64::from(link.minutes);
-                continue;
-            }
             let key = pair_key(&station.name, &target.name);
             pair_details.push(format!("{}|{}|{}", key, link.minutes, link.source.as_str()));
             records.push(ProvenanceRecord {
@@ -126,12 +119,7 @@ pub fn build(
         }
     }
 
-    let sources: [(usize, &str); 4] = [
-        (0, "local"),
-        (1, "local-public"),
-        (2, "official"),
-        (3, "auto"),
-    ];
+    let sources: [(usize, &str); 3] = [(0, "local"), (1, "local-public"), (2, "official")];
     for (index, key) in sources {
         if counts[index] == 0 {
             continue;
@@ -139,8 +127,7 @@ pub fn build(
         let source = match index {
             0 => CityLinkSource::Local,
             1 => CityLinkSource::LocalPublic,
-            2 => CityLinkSource::Official,
-            _ => CityLinkSource::Auto,
+            _ => CityLinkSource::Official,
         };
         records.push(ProvenanceRecord {
             kind: "city-link-source".into(),
@@ -182,40 +169,48 @@ pub fn build(
     let generated_at = manifest
         .map(|value| value.generated_at.clone())
         .unwrap_or_else(|| checked_at.to_string());
-    let coordinates = timetable
-        .stations
-        .iter()
-        .filter(|station| station.has_coord)
-        .count();
-    for (name, detail) in [(
-        "火车站经纬度.txt".to_string(),
-        format!("coordinates={coordinates}"),
-    )] {
-        let entry = manifest.and_then(|value| value.files.iter().find(|file| file.name == name));
-        records.push(ProvenanceRecord {
-            kind: "station".into(),
-            key: name,
-            source: "路路通离线包".into(),
-            source_priority: PRIORITY_LULUTONG,
-            checked_at: if entry.is_some() {
-                generated_at.clone()
-            } else {
-                checked_at.to_string()
-            },
-            data_version: entry
-                .map(|_| {
-                    manifest
-                        .map(|value| value.data_version.clone())
-                        .unwrap_or_else(|| data_version.to_string())
-                })
-                .unwrap_or_else(|| data_version.to_string()),
-            detail: match entry {
-                Some(file) => format!("{};sha256={};size={}", detail, file.sha256, file.size),
-                None => format!("{detail};missing-manifest"),
-            },
-        });
-    }
-
+    let timetable_entry = manifest.and_then(|value| {
+        value
+            .files
+            .iter()
+            .find(|file| file.name == "列车时刻表.txt")
+    });
+    let station_count = timetable.stations.len();
+    records.push(ProvenanceRecord {
+        kind: "station".into(),
+        key: "列车时刻表.txt".into(),
+        source: if timetable_entry.is_some() {
+            "路路通离线包".into()
+        } else if station_count > 0 {
+            "路路通离线包（无清单）".into()
+        } else {
+            "unknown".into()
+        },
+        source_priority: if timetable_entry.is_some() || station_count > 0 {
+            PRIORITY_LULUTONG
+        } else {
+            PRIORITY_UNKNOWN
+        },
+        checked_at: if timetable_entry.is_some() {
+            generated_at.clone()
+        } else {
+            checked_at.to_string()
+        },
+        data_version: timetable_entry
+            .map(|_| {
+                manifest
+                    .map(|value| value.data_version.clone())
+                    .unwrap_or_else(|| data_version.to_string())
+            })
+            .unwrap_or_else(|| data_version.to_string()),
+        detail: match timetable_entry {
+            Some(file) => format!(
+                "stations={};sha256={};size={}",
+                station_count, file.sha256, file.size
+            ),
+            None => format!("stations={station_count};missing-manifest"),
+        },
+    });
     let platform_entry =
         manifest.and_then(|value| value.files.iter().find(|file| file.name == "站台信息.txt"));
     let platform_count = timetable.platforms.len();
@@ -278,12 +273,11 @@ pub fn build(
             .map(|value| value.generated_at.clone())
             .unwrap_or_default(),
         format!("local={}", counts[0]),
-        format!("official={}", counts[1]),
-        format!("auto={}:{}", counts[2], auto_minutes),
+        format!("local-public={}", counts[1]),
+        format!("official={}", counts[2]),
         format!("manual={manual_fingerprint}"),
         format!("platform={platform_count}"),
         format!("stations={}", timetable.stations.len()),
-        format!("coordinates={coordinates}"),
         pair_details.join(";"),
     ]
     .join("|");

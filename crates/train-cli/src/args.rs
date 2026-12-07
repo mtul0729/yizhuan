@@ -256,9 +256,6 @@ pub(crate) struct UpdateArgs {
     /// 不补录临客
     #[arg(long)]
     pub(crate) no_temp: bool,
-    /// 不自动新建车站
-    #[arg(long, alias = "no-add-stations")]
-    pub(crate) no_new_stations: bool,
     /// 路路通离线包缓存目录；默认 update 缓存目录
     #[arg(long)]
     pub(crate) cache_dir: Option<PathBuf>,

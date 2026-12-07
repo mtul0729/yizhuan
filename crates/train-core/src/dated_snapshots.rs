@@ -381,7 +381,7 @@ pub fn load_window_from_source_with_manual_stops(
 
 /// 按乘车日期平铺多份快照，语义对齐 TypeScript `TimetableLoader.loadWindow`。
 ///
-/// `reference` 提供站名列表与坐标；`seed` 提供此前由正文补出来的站，避免换日期
+/// `reference` 提供站名列表；`seed` 提供此前由正文补出来的站，避免换日期
 /// 后站 ID 漂移。同城接驳边必须在正文解析完成后由外壳统一重建。
 pub fn load_window(
     reference: &Timetable,
@@ -657,10 +657,7 @@ mod tests {
     #[test]
     fn keeps_seed_stations_outside_reference_lists() {
         let mut seed = Timetable::default();
-        let missing = seed.new_station("丁站");
-        seed.stations[missing].has_coord = true;
-        seed.stations[missing].lon = 120.0;
-        seed.stations[missing].lat = 30.0;
+        seed.new_station("丁站");
 
         let records = vec![snapshot(
             "2026-11-26",
@@ -668,8 +665,7 @@ mod tests {
         )];
         let data = load_window(&reference(), Some(&seed), &records, "2026-11-26", 0).unwrap();
         let id = data.find_station("丁站").unwrap();
-        assert_eq!(data.stations[id].lon, 120.0);
-        assert!(data.stations[id].has_coord);
+        assert_eq!(data.stations[id].name, "丁站");
     }
 
     #[test]

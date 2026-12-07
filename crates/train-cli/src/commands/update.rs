@@ -52,7 +52,6 @@ pub(crate) fn run(args: UpdateArgs) -> Result<ExitCode> {
     let data_dir = absolute_path(&resolve_writable_data_dir(args.data_dir.as_deref())?);
     let cache_dir = absolute_path(&args.cache_dir.clone().unwrap_or_else(update_cache_dir));
     let include_temp = args.with_temp || !args.no_temp;
-    let add_stations = !args.no_new_stations;
     let apply = args.apply && !args.dry_run;
     let service_date = match args.date.as_deref() {
         Some(text) => parse_date(text)?,
@@ -80,7 +79,6 @@ pub(crate) fn run(args: UpdateArgs) -> Result<ExitCode> {
             service_date: &service_date,
             apply,
             include_temp,
-            add_stations,
             db: args.db.as_deref(),
             source: &source.config,
             log: &log,
@@ -94,7 +92,6 @@ struct UpdateOptions<'a> {
     service_date: &'a str,
     apply: bool,
     include_temp: bool,
-    add_stations: bool,
     db: Option<&'a Path>,
     source: &'a DataSourceConfig,
     log: &'a Arc<dyn Fn(&str) + Send + Sync>,
@@ -221,7 +218,6 @@ fn update_work_dir(
         service_date,
         apply,
         include_temp,
-        add_stations,
         db,
         log,
         ..
@@ -260,7 +256,6 @@ fn update_work_dir(
         service_date,
         &mut staged,
         0,
-        add_stations,
         &TokioBlockingBridge,
     ))
     .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;

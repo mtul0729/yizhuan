@@ -12,13 +12,13 @@
 `数据清单.json` 由 `yizhuan update` 或 `yizhuan data-check --write-manifest`
 在本机生成，绑定当前数据版本，不提交到公开仓库。
 
-时刻表、站台、经纬度、完整同城表和 12306 relay 时间都是
+时刻表、站台、完整同城表和 12306 relay 时间都是
 `source-required`，默认被 `.gitignore` 忽略，不得提交到公开仓库，也不得打进
 公开 APK。它们由用户导入数据包，或由用户配置的 `source.json` 按需获取。
 来源和分发边界登记在 `packages/data-manifest/src/dataFiles.ts`；新克隆仓库
 只有上列公开文件，不会因为缺少上游数据而把整份数据提交回来。
 
-站全集由时刻表站和 `车站补充.txt` 组成；经纬度只给已知站补属性，不能新增站。
+站全集由时刻表站和 `车站补充.txt` 组成。
 
 需要查询时，请导入你信任来源的数据包：
 

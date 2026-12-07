@@ -5,7 +5,6 @@ pub(super) struct Runner<'a> {
     pub(super) index: &'a StationIndex,
     pub(super) opt: &'a MultiOptions,
     pub(super) bans: Vec<TailBanRule>,
-    pub(super) dist: Vec<i32>,
     pub(super) states: Vec<MultiState>,
     pub(super) solutions: Vec<usize>,
     pub(super) expanded: usize,
@@ -297,33 +296,6 @@ impl Runner<'_> {
             keep.len() >= self.opt.beam_width
         };
 
-        // 近距离保留：长途路线在束里常被“已经快到终点”的状态挤掉。
-        if self.opt.allow_overnight_transfer && !self.dist.is_empty() {
-            // 与基准一致：按状态出现顺序保留每站首个状态，再按距离稳定排序。
-            let mut best_by_station = Vec::new();
-            let mut seen_station = HashSet::new();
-            for &index in &ordered {
-                if seen_station.insert(self.states[index].station) {
-                    best_by_station.push(index);
-                }
-            }
-            let mut near: Vec<usize> = best_by_station
-                .into_iter()
-                .filter(|&index| {
-                    self.dist
-                        .get(self.states[index].station)
-                        .is_some_and(|&km| km >= 0)
-                })
-                .collect();
-            near.sort_by_key(|&index| self.dist[self.states[index].station]);
-            let reserve = self.opt.beam_width / 2;
-            for index in near {
-                if keep.len() >= reserve {
-                    break;
-                }
-                take(index, &mut keep);
-            }
-        }
         for &index in &ordered {
             if take(index, &mut keep) {
                 break;
@@ -333,14 +305,7 @@ impl Runner<'_> {
     }
 
     fn score(&self, index: usize) -> i32 {
-        let state = &self.states[index];
-        let Some(&km) = self.dist.get(state.station) else {
-            return state.time;
-        };
-        if km < 0 {
-            return state.time + 600;
-        }
-        state.time + (km as f64 * 0.4).floor() as i32
+        self.states[index].time
     }
 
     pub(super) fn build_journeys(&self, solutions: &[usize]) -> Vec<Journey> {

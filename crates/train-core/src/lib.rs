@@ -60,11 +60,10 @@ pub use journey_view::{
     journey_view_text,
 };
 pub use lulutong::{
-    CancellationRule, SHI_GANG_COORDS, StationFileUpdate, TYPE_ORDER,
-    TimetableRecord, build_dual_numbers_text, build_timetable_text, count_timetable_file_trains,
-    expand_train_display_names, is_newer_version, mark_cancelled, parse_all_buckets,
-    read_cancellations, read_index_file, read_rule_file, rule_runs_on_date, try_parse_date,
-    update_station_files,
+    CancellationRule, TYPE_ORDER, TimetableRecord, build_dual_numbers_text, build_timetable_text,
+    count_new_stations, count_timetable_file_trains, expand_train_display_names, is_newer_version,
+    mark_cancelled, parse_all_buckets, read_cancellations, read_index_file, read_rule_file,
+    rule_runs_on_date, try_parse_date,
 };
 pub use manual_stops::{
     MANUAL_STOPS_FILE, ManualApplyResult, ManualStop, apply_manual_stops, find_manual_trains,
@@ -139,7 +138,7 @@ pub use temp_supplement::{
     order_stations_by_user_first, plan_temp_supplement,
 };
 pub use text::{format_duration, format_hm, format_hm_with_day, parse_hm, split_lines};
-pub use timetable::{is_valid_coordinate, normalize_service_date};
+pub use timetable::normalize_service_date;
 pub use train_discovery::{
     DEFAULT_DISCOVERY_BUDGET, DEFAULT_DISCOVERY_TTL_MS, DEFAULT_TRANSFER_MAX_HUBS,
     DEFAULT_TRANSFER_MAX_JOURNEYS, DISCOVERY_AUDIT_SOURCE, DISCOVERY_CACHE_NAMESPACE,

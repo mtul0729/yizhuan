@@ -51,10 +51,6 @@ fn writes_main_files_and_creates_backup() {
     fs::create_dir_all(&runtime).unwrap();
     write(&data_dir.join("列车时刻表.txt"), "old timetable");
     write(&data_dir.join("车次双编号.txt"), "old dual");
-    write(
-        &data_dir.join("火车站经纬度.txt"),
-        "火车站名\t经纬度\r\n北京南\t1.000000000000,2.000000000000\r\n",
-    );
     fs::write(runtime.join("plat.dat"), plat_dat()).unwrap();
 
     let train_names = vec!["G1".to_string()];
@@ -78,7 +74,6 @@ fn writes_main_files_and_creates_backup() {
             station_names: &station_names,
             records: &records,
             timetable_text: "new timetable",
-            add_stations: false,
         },
         &mut |line| logs.push(line.to_string()),
     )
@@ -99,10 +94,6 @@ fn writes_main_files_and_creates_backup() {
          G1\t北京南\t3A\r\n"
     );
     assert!(!data_dir.join("全国火车站列表.txt").exists());
-    assert_eq!(
-        fs::read_to_string(data_dir.join("火车站经纬度.txt")).unwrap(),
-        "火车站名\t经纬度\r\n北京南\t1.000000000000,2.000000000000\r\n"
-    );
     assert!(
         logs.iter()
             .any(|line| line.starts_with("已备份原初始化文件到"))
@@ -134,7 +125,6 @@ fn keeps_only_the_newest_five_backups() {
     let root = temp_root("cleanup");
     let data_dir = root.0.join("data");
     fs::create_dir_all(&data_dir).unwrap();
-    write(&data_dir.join("火车站经纬度.txt"), "火车站名\t经纬度\r\n");
     for name in [
         "20000101_000000",
         "20000102_000000",
@@ -156,7 +146,6 @@ fn keeps_only_the_newest_five_backups() {
             station_names: &[],
             records: &[],
             timetable_text: "timetable",
-            add_stations: false,
         },
         &mut |line| logs.push(line.to_string()),
     )

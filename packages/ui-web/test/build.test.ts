@@ -34,11 +34,6 @@ function makeDataDir(withManifest: boolean): string {
       '本日，全国列车G有1趟，共计1趟。\r\n\r\nG1\r\n北京南\t06:30\t06:30\r\n上海\t12:00\t12:00\r\n',
     'utf8',
   );
-  writeFileSync(
-    path.join(dir, '火车站经纬度.txt'),
-    '北京南\t116.3,39.8\r\n上海\t121.4,31.2\r\n',
-    'utf8',
-  );
   writeFileSync(path.join(dir, '站台信息.txt'), 'G1\t北京南\t1\r\n', 'utf8');
   writeFileSync(path.join(dir, '车次双编号.txt'), 'G1\tG2\r\n', 'utf8');
   for (const name of BUNDLED_DATA_FILES) {

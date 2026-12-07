@@ -20,7 +20,6 @@ val sourceRequiredDataFiles = listOf(
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
-    "火车站经纬度.txt",
     "同城车站.txt",
     "同城换乘时间.txt",
 )

@@ -53,7 +53,6 @@ export interface AppState {
   excludeNoHardSeat: boolean;
   excludeSoftOnly: boolean;
   includeTemp: boolean;
-  addStations: boolean;
   fromHistory: string[];
   toHistory: string[];
   stations: string[];
@@ -109,7 +108,6 @@ export const state: AppState = {
   excludeNoHardSeat: false,
   excludeSoftOnly: false,
   includeTemp: true,
-  addStations: true,
   fromHistory: [],
   toHistory: [],
   stations: [],

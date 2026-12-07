@@ -6,14 +6,6 @@ fn add_station(data: &mut Timetable, name: &str) -> usize {
     data.new_station(name)
 }
 
-fn add_coord_station(data: &mut Timetable, name: &str, lat: f64, lon: f64) -> usize {
-    let id = data.new_station(name);
-    data.stations[id].has_coord = true;
-    data.stations[id].lat = lat;
-    data.stations[id].lon = lon;
-    id
-}
-
 fn link_both(data: &mut Timetable, a: usize, b: usize, minutes: i32) {
     data.stations[a]
         .links
@@ -345,38 +337,6 @@ fn overnight_wait_limit_and_hub_reservation() {
     let result = MultiTransferSearch::new(&data).search(jia, bing, &open);
     assert_eq!(codes(&result), vec!["G1/G2"]);
     assert_eq!(result.journeys[0].legs[1].dep_abs, 1800);
-
-    let mut data = Timetable::default();
-    let jia = add_coord_station(&mut data, "甲", 10.0, 0.0);
-    let hub = add_coord_station(&mut data, "乙", 0.01, 0.0);
-    let dest = add_coord_station(&mut data, "丙", 0.0, 0.0);
-    add_train(&mut data, "G1", &[(jia, 1200, 1200), (hub, 1300, 1300)]);
-    add_train(&mut data, "G2", &[(hub, 1800, 1800), (dest, 1900, 1900)]);
-    for index in 0..4 {
-        let side = add_coord_station(&mut data, &format!("丁{index}"), 0.02, 0.0);
-        add_train(
-            &mut data,
-            &format!("D{index}"),
-            &[(jia, 600, 600), (side, 700, 700)],
-        );
-    }
-    let mut opt = open.clone();
-    opt.beam_width = 3;
-    assert_eq!(
-        MultiTransferSearch::new(&data)
-            .search(jia, dest, &opt)
-            .journeys
-            .len(),
-        1
-    );
-    let mut plain = opt.clone();
-    plain.allow_overnight_transfer = false;
-    assert!(
-        MultiTransferSearch::new(&data)
-            .search(jia, dest, &plain)
-            .journeys
-            .is_empty()
-    );
 }
 
 #[test]

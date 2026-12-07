@@ -33,7 +33,6 @@ export class AppSettings {
   types: string = PRODUCT_SEARCH_DEFAULTS.allowedTypes.join('');
   banned: string = '';
   includeTemp: boolean = true;
-  addShiGang: boolean = true;
   tkAsEmu: boolean = false;
   extraHours: number = 6;
   excludeNoHardSeat: boolean = false;
@@ -99,7 +98,6 @@ export class AppSettings {
         case 'Types': if (value.length > 0) s.types = value; break;
         case 'Banned': s.banned = value.replace(/\\n/g, '\n'); break;
         case 'IncludeTemp': s.includeTemp = value !== '0'; break;
-        case 'AddShiGang': s.addShiGang = value !== '0'; break;
         case 'TkAsEmu': s.tkAsEmu = value !== '0'; break;
         case 'ExtraHours': { const n = intValue(); if (!Number.isNaN(n)) s.extraHours = n; break; }
         case 'ExcludeNoHardSeat': s.excludeNoHardSeat = value !== '0'; break;
@@ -138,7 +136,6 @@ export class AppSettings {
         'Types=' + this.types,
         'Banned=' + this.banned.replace(/\r/g, ' ').replace(/\n/g, '\\n'),
         'IncludeTemp=' + (this.includeTemp ? '1' : '0'),
-        'AddShiGang=' + (this.addShiGang ? '1' : '0'),
         'TkAsEmu=' + (this.tkAsEmu ? '1' : '0'),
         'ExtraHours=' + this.extraHours,
         'ExcludeNoHardSeat=' + (this.excludeNoHardSeat ? '1' : '0'),

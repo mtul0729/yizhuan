@@ -187,7 +187,7 @@ async fn update_returns_outcome_and_logs_with_request_flags() {
     let (status, _, bytes) = send(
         state,
         "POST",
-        Some(r#"{"serviceDate":"2026-12-02","includeTemp":true,"addStations":true}"#),
+        Some(r#"{"serviceDate":"2026-12-02","includeTemp":true}"#),
         None,
     )
     .await;
@@ -210,7 +210,6 @@ async fn update_returns_outcome_and_logs_with_request_flags() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].service_date, "2026-12-02");
     assert!(calls[0].include_temp);
-    assert!(calls[0].add_stations);
 }
 
 #[tokio::test]
@@ -270,12 +269,11 @@ async fn update_fails_when_reload_fails_and_flags_require_true() {
     let (status, _, _) = send(
         state,
         "POST",
-        Some(r#"{"serviceDate":"2026-12-02","includeTemp":1,"addStations":"true"}"#),
+        Some(r#"{"serviceDate":"2026-12-02","includeTemp":1}"#),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let calls = runner.calls();
     assert!(!calls[0].include_temp);
-    assert!(!calls[0].add_stations);
 }

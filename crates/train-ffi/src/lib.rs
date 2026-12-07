@@ -286,14 +286,7 @@ impl TrainFfi {
     ) -> Result<String, FfiError> {
         timed("online", || {
             online_consent::ensure_enabled_sync(&self.data_dir).map_err(FfiError::new)?;
-            online::query_with_timeout(
-                &self.data_dir,
-                &train,
-                &date,
-                &from,
-                &to,
-                timeout_ms,
-            )
+            online::query_with_timeout(&self.data_dir, &train, &date, &from, &to, timeout_ms)
         })
     }
 
@@ -728,7 +721,6 @@ impl TrainFfi {
                     .block_on(runner.update(&UpdateRequest {
                         service_date: jiff::ZonedDateTime::now().date().to_string(),
                         include_temp: false,
-                        add_stations: true,
                         now_ms: jiff::Timestamp::now().as_millisecond(),
                     }))
                     .map_err(FfiError::new)?;

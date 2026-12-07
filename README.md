@@ -169,7 +169,7 @@ Windows PowerShell 5.1。
 `普速卧铺规则.txt`、`手动停靠站.txt`、`同城车站-公开知识.txt`、
 `车站补充.txt`、`车站排除.txt`。
 `数据清单.json` 由本地更新或 `data-check` 生成，不进入仓库。时刻表、站台、
-经纬度、完整同城表和 12306 relay 时间属于 `source-required`，不随公开
+完整同城表和 12306 relay 时间属于 `source-required`，不随公开
 仓库或公开构建分发。导入后的可写数据在
 `~/.local/state/yizhuan/data`（Windows 为 `%LOCALAPPDATA%\yizhuan\data`）。
 代码和 APK 不内置任何上游时刻表数据地址。首次使用时可以保存上面的
@@ -206,8 +206,8 @@ yizhuan update --apply
 `source.json` 不写 12306 入口、哈希、镜像或 `dataUrls`。设置保存在
 `~/.local/state/yizhuan/数据源.json`，删除或替换 `data/` 不会丢。配置后，页面
 按钮或 `yizhuan update --apply` 会按需拉取；没有配置时只提示配置数据源，不会
-静默联网。`lulutong` 段会从版本文件取得当前增量包并生成时刻表、站台、双编号
-和经纬度等主数据；`package` 段则导入完整数据包，两者都能从空目录开始。两份都
+静默联网。`lulutong` 段会从版本文件取得当前增量包并生成时刻表、站台和双编号
+等主数据；`package` 段则导入完整数据包，两者都能从空目录开始。两份都
 存在时默认走增量更新。
 
 12306 在线余票查询不属于数据源：默认关闭，在设置页阅读提示后显式开启。
@@ -237,7 +237,7 @@ yizhuan update --apply
   用 `yizhuan data import --from <数据包>` 导入朋友分享的数据包。普通实例导出的
   候选批次只用于维护者人工 diff / 合并，不自动回流。
 
-核心数据加载顺序：补充站 → 时刻表 → 经纬度 / 站台属性 → 排除 → 双编号分组 →
+核心数据加载顺序：补充站 → 时刻表 → 站台属性 → 排除 → 双编号分组 →
 同城关系。浏览器首屏只下载页面壳和基础数据，搜索与快照读取都在服务端完成。
 
 ## 文档
@@ -371,11 +371,11 @@ JSON 放在 `dates[]` 中逐日返回，每段车次带实际 `serviceDate`。
 未变 / 跳过原因 / 失败、预算限制，以及换乘段重查前后的方案数；它只读本地
 SQLite，缺少原始原因的记录显示为未归因。
 
-`provenance` 盘点同城接驳、手动补站、站台与经纬度文件的来源、优先级、核验时间
+`provenance` 盘点同城接驳、手动补站与站台文件的来源、优先级、核验时间
 和数据版本。记录写入 `snapshots.db` 的 `derived_provenance` 表；内容未变时不
 重复刷新，可用于回答某个接驳时间或补站值是谁、何时写入的。
 
-`data-check` 只读校验时刻表、经纬度、站台和 `数据清单.json`；
+`data-check` 只读校验时刻表、站台和 `数据清单.json`；
 `--write-manifest` 生成清单，`--strict` 让清单缺失或解析告警也返回非零。
 
 `online` 由 CLI 直连 12306，需要网络；上游失败时返回不可用，不影响离线搜索。
@@ -450,7 +450,7 @@ agent 只通过 CLI 完成查询、核验和数据维护。
 
 ## 数据格式
 
-基础数据文件继续用 `.txt`，但按用途和来源分开：时刻表、站台、经纬度等大文件
+基础数据文件继续用 `.txt`，但按用途和来源分开：时刻表、站台等大文件
 是自动生成的 Tab 分隔表格，禁止手改；`手动停靠站.txt`、`普速卧铺规则.txt`、
 `假同城车站.txt` 是人工覆盖文件，更新时保留；`同城车站-公开知识.txt` 是
 人工整理的常见站对子集，可随公开仓库发布；`同城车站.txt` 与 12306 派生的
@@ -464,13 +464,13 @@ agent 只通过 CLI 完成查询、核验和数据维护。
 `车次 + 服务日` 保存 `running / stopped / unknown`、核验时间、来源与快照版本。
 确定状态默认 10 分钟 TTL；核验失败作为 2 分钟负缓存，避免反复打上游。
 Web 搜索与 CLI 共用这份状态。
-同城接驳、手动补站、站台与经纬度文件的来源审计存在 `derived_provenance` 表，
+同城接驳、手动补站与站台文件的来源审计存在 `derived_provenance` 表，
 只记录来源元组，不复制时刻表正文。
 稳定身份存在 `train_identity` / `station_identity`，并同步写进快照正文：车次行前
 的 `@train_no` 记录 12306 内部号，停靠站第 4 列记录电报码。用
 `snapshots identity --date YYYY-MM-DD` 按需补齐，不做全国枚举。
 
-每次成功更新会生成 `数据清单.json`，绑定 4 个生成文件的数据版本、大小、
+每次成功更新会生成 `数据清单.json`，绑定 3 个生成文件的数据版本、大小、
 SHA-256、来源和分发边界；发布前用 `yizhuan data-check --strict` 检查。
 非生成文件的来源也登记在数据文件注册表中，公开仓库只跟踪 `public` 项，
 `source-required` 项由用户导入或通过 `source.json` 获取。Web 构建也会校验
@@ -523,7 +523,7 @@ systemctl --user enable --now yizhuan-web.service
 ```bash
 curl -sS -X POST 'http://127.0.0.1:8766/api/update' \
   -H 'Content-Type: application/json' \
-  -d '{"serviceDate":"2026-12-05","includeTemp":true,"addStations":true}'
+  -d '{"serviceDate":"2026-12-05","includeTemp":true}'
 ```
 
 目录、按需更新、回滚和限制见 [docs/local-deployment.md](docs/local-deployment.md)。

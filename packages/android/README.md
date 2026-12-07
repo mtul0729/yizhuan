@@ -82,7 +82,7 @@ PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名�
 ## 数据
 
 公开产物只允许包含 `distribution: public` 的参考文件；时刻表、站台、
-经纬度、完整同城表和 12306 relay 时间都是 `source-required`，不得打包。
+完整同城表和 12306 relay 时间都是 `source-required`，不得打包。
 当前 release 脚本仍产出零数据 APK，也不生成或打包 `snapshots.db`。安装后
 点击“配置数据源”粘贴仓库 README 中的 `source.json`，或选择包含 `state/` 和
 `base/` 的完整数据包目录；“离线数据包（可选）”入口直接选 zip，不需要手写

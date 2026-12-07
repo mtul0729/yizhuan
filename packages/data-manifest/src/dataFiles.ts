@@ -80,18 +80,11 @@ export const DATA_FILES: readonly DataFileSpec[] = [
     optional: true,
   },
   {
-    name: '火车站经纬度.txt',
-    roles: ['generated', 'bundled'],
-    source: 'computed',
-    distribution: 'source-required',
-    note: '站点坐标整理或派生，具体上游未在公开仓库注明。',
-  },
-  {
     name: '同城车站.txt',
     roles: ['bundled'],
     source: 'computed',
     distribution: 'source-required',
-    note: '完整表依赖站名表和经纬度计算；公开仓库只发布同城车站公开知识子集。',
+    note: '完整表依赖上游站名与换乘数据；公开仓库只发布同城车站公开知识子集。',
   },
   {
     name: '同城车站-公开知识.txt',

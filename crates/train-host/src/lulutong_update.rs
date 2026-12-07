@@ -601,7 +601,6 @@ fn finalize_update_plan(
     now_ms: i64,
     existing_train_count: usize,
     mode: UpdateMode,
-    add_stations: bool,
     added_temp: usize,
     staged: &mut StagedSnapshotCommit,
     log: &LogSink,
@@ -648,7 +647,6 @@ fn finalize_update_plan(
                 station_names: &station_names,
                 records: &records,
                 timetable_text: &text,
-                add_stations,
             },
             &mut |line| emit_log(log, line),
         )?;
@@ -786,15 +784,8 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         service_date: &str,
         staged: &mut StagedSnapshotCommit,
         existing_train_count: usize,
-        add_stations: bool,
     ) -> Result<UpdateOutcome, String> {
-        self.update(
-            service_date,
-            staged,
-            existing_train_count,
-            UpdateMode::All,
-            add_stations,
-        )
+        self.update(service_date, staged, existing_train_count, UpdateMode::All)
     }
 
     fn log(&self, line: &str) {
@@ -869,15 +860,8 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         staged: &mut StagedSnapshotCommit,
         existing_train_count: usize,
         mode: UpdateMode,
-        add_stations: bool,
     ) -> Result<UpdateOutcome, String> {
-        match self.update_inner(
-            service_date,
-            staged,
-            existing_train_count,
-            mode,
-            add_stations,
-        ) {
+        match self.update_inner(service_date, staged, existing_train_count, mode) {
             Ok(outcome) => Ok(outcome),
             Err(message) => {
                 self.log(&format!("更新失败：{message}"));
@@ -896,7 +880,6 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         staged: &mut StagedSnapshotCommit,
         existing_train_count: usize,
         mode: UpdateMode,
-        add_stations: bool,
     ) -> Result<UpdateOutcome, String> {
         let prepared = match self.prepare_update_sync(service_date)? {
             SyncPrepare::Ready(prepared) => prepared,
@@ -937,7 +920,6 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             self.now_ms,
             existing_train_count,
             mode,
-            add_stations,
             added_temp,
             staged,
             &self.log,
@@ -1018,17 +1000,10 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         service_date: &str,
         staged: &mut StagedSnapshotCommit,
         existing_train_count: usize,
-        add_stations: bool,
         bridge: &dyn BlockingBridge,
     ) -> Result<UpdateOutcome, String> {
         match self
-            .materialize_all_async_inner(
-                service_date,
-                staged,
-                existing_train_count,
-                add_stations,
-                bridge,
-            )
+            .materialize_all_async_inner(service_date, staged, existing_train_count, bridge)
             .await
         {
             Ok(outcome) => Ok(outcome),
@@ -1048,7 +1023,6 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         service_date: &str,
         staged: &mut StagedSnapshotCommit,
         existing_train_count: usize,
-        add_stations: bool,
         bridge: &dyn BlockingBridge,
     ) -> Result<UpdateOutcome, String> {
         let prepared = self
@@ -1102,7 +1076,6 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
                 now_ms,
                 existing_train_count,
                 UpdateMode::All,
-                add_stations,
                 added_temp,
                 &mut finalized,
                 &log,
@@ -1135,7 +1108,6 @@ impl<B: UpdateBridge> SnapshotMaterializer for LuLuTongMaterializer<B> {
             staged,
             existing_train_count,
             UpdateMode::Snapshot,
-            false,
         ))
     }
 }
@@ -1801,15 +1773,10 @@ mod tests {
         fs::write(root.join("列车时刻表.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("车次双编号.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("站台信息.txt"), "OLD\r\n").unwrap();
-        fs::write(
-            root.join("火车站经纬度.txt"),
-            "火车站名\t经纬度\r\n甲站\t1.000000000000,2.000000000000\r\n",
-        )
-        .unwrap();
         let mut materializer = materializer(&root, "\"version\":{\"data\":\"20261205\"}");
         let mut staged = StagedSnapshotCommit::new("2026-12-02").unwrap();
         let outcome = materializer
-            .materialize_all("2026-12-02", &mut staged, 0, false)
+            .materialize_all("2026-12-02", &mut staged, 0)
             .unwrap();
 
         assert!(outcome.success, "{}", outcome.message);
@@ -2040,11 +2007,6 @@ mod tests {
         fs::write(root.join("列车时刻表.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("车次双编号.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("站台信息.txt"), "OLD\r\n").unwrap();
-        fs::write(
-            root.join("火车站经纬度.txt"),
-            "火车站名\t经纬度\r\n甲站\t1.000000000000,2.000000000000\r\n",
-        )
-        .unwrap();
         fs::write(root.join("设置.ini"), "FromStation=甲站\nToStation=乙站\n").unwrap();
         let port = AsyncScriptedTempPort {
             trains: vec![DiscoveredTrain {
@@ -2067,7 +2029,6 @@ mod tests {
                 "2026-12-02",
                 &mut staged,
                 0,
-                false,
                 &crate::blocking::TokioBlockingBridge,
             )
             .await

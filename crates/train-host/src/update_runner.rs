@@ -22,7 +22,6 @@ use train_core::{StagedSnapshotCommit, UpdateFailure, UpdateOutcome};
 pub struct UpdateRequest {
     pub service_date: String,
     pub include_temp: bool,
-    pub add_stations: bool,
     pub now_ms: i64,
 }
 
@@ -176,13 +175,7 @@ impl UpdateRunner for LocalUpdateRunner {
         )
         .with_prepared(prepared);
         let mut outcome = materializer
-            .materialize_all_async(
-                &request.service_date,
-                &mut staged,
-                0,
-                request.add_stations,
-                self.bridge.as_ref(),
-            )
+            .materialize_all_async(&request.service_date, &mut staged, 0, self.bridge.as_ref())
             .await?;
         let sink = logs.clone();
         let now_ms = request.now_ms;
@@ -404,7 +397,6 @@ mod tests {
             .update(&UpdateRequest {
                 service_date: "2026-12-02".to_string(),
                 include_temp: false,
-                add_stations: true,
                 now_ms: NOW,
             })
             .await
@@ -418,11 +410,7 @@ mod tests {
             .await
             .unwrap();
         assert!(timetable.contains("G1"));
-        for name in [
-            "车次双编号.txt",
-            "站台信息.txt",
-            "火车站经纬度.txt",
-        ] {
+        for name in ["车次双编号.txt", "站台信息.txt"] {
             let path = data_dir.join(name);
             assert!(path.is_file(), "首次更新应生成 {name}");
             assert!(
@@ -454,7 +442,6 @@ mod tests {
             .update(&UpdateRequest {
                 service_date: "2026-12-02".to_string(),
                 include_temp: false,
-                add_stations: false,
                 now_ms: NOW,
             })
             .await

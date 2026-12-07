@@ -54,14 +54,11 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   dateInput.type = 'date';
   dateInput.value = serviceDate;
   const includeTemp = checkbox(state.includeTemp);
-  const addStations = checkbox(state.addStations);
   const tempLabel = el('label', 'field-label check');
   tempLabel.append(includeTemp, document.createTextNode('包含临客数据'));
-  const stationLabel = el('label', 'field-label check');
-  stationLabel.append(addStations, document.createTextNode('新建车站（补齐站名与坐标）'));
 
   const settingRow = el('div', 'field-row');
-  settingRow.append(el('span', 'field-label', '开行日期'), dateInput, tempLabel, stationLabel);
+  settingRow.append(el('span', 'field-label', '开行日期'), dateInput, tempLabel);
 
   const updateBtn = button('一键更新初始化文件', 'btn btn-primary');
   const reloadBtn = button('重新载入数据', 'btn');
@@ -137,7 +134,6 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
       await runUpdate({
         serviceDate: dateInput.value || serviceDate,
         includeTemp: includeTemp.checked,
-        addStations: addStations.checked,
       });
     } finally {
       setBusy(false);
@@ -277,7 +273,6 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
 
     setValue(dateInput, dateInput.value || serviceDate);
     setChecked(includeTemp, state.includeTemp);
-    setChecked(addStations, state.addStations);
     setDisabled(updateBtn, busy || !canUpdate);
     setDisabled(reloadBtn, busy);
     setDisabled(seatBtn, busy);
@@ -311,9 +306,6 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   });
   includeTemp.addEventListener('change', () =>
     patch({ includeTemp: includeTemp.checked }),
-  );
-  addStations.addEventListener('change', () =>
-    patch({ addStations: addStations.checked }),
   );
   updateBtn.addEventListener('click', () => void update());
   reloadBtn.addEventListener('click', () => void reload());

@@ -24,37 +24,6 @@ impl Timetable {
         }
     }
 
-    /// 解析经纬度。占位坐标和越界值按无坐标处理。
-    ///
-    /// 经纬度只是已知站的属性：未知站名直接忽略，不能扩大站全集。
-    pub fn parse_coordinates(&mut self, text: &str) {
-        for line in split_lines(text) {
-            let Some((name, coord)) = line.split_once('\t') else {
-                continue;
-            };
-            let name = name.trim();
-            if name.is_empty() || name == "火车站名" {
-                continue;
-            }
-            let Some((lon, lat)) = coord.trim().split_once(',') else {
-                continue;
-            };
-            let (Ok(lon), Ok(lat)) = (lon.parse::<f64>(), lat.parse::<f64>()) else {
-                continue;
-            };
-            if !is_valid_coordinate(lon, lat) {
-                continue;
-            }
-            let Some(id) = self.find_station(name) else {
-                continue;
-            };
-            let station = &mut self.stations[id];
-            station.lon = lon;
-            station.lat = lat;
-            station.has_coord = true;
-        }
-    }
-
     /// 解析站台信息；首列车次、次列站名、第三列站台号。
     pub fn parse_platforms(&mut self, text: &str) {
         for line in split_lines(text) {
@@ -337,17 +306,6 @@ impl Timetable {
     }
 }
 
-/// 经纬度合法性：占位坐标和越界值视为无坐标。
-pub fn is_valid_coordinate(lon: f64, lat: f64) -> bool {
-    if !lon.is_finite() || !lat.is_finite() {
-        return false;
-    }
-    if (lon - 97.391_108_850_148_2).abs() < 1e-9 && (lat - 37.321_127_677_461_4).abs() < 1e-9 {
-        return false;
-    }
-    (73.0..=135.0).contains(&lon) && (18.0..=54.0).contains(&lat)
-}
-
 /// 时刻表头里的 `2026/11/26` 或 `2026-11-26` 统一成 ISO。
 pub fn normalize_service_date(text: &str) -> String {
     let value = text.trim();
@@ -550,47 +508,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_placeholder_and_out_of_range_coordinates() {
-        assert!(!is_valid_coordinate(
-            97.391_108_850_148_2,
-            37.321_127_677_461_4
-        ));
-        assert!(!is_valid_coordinate(0.0, 0.0));
-        assert!(!is_valid_coordinate(140.0, 40.0));
-        assert!(is_valid_coordinate(116.4, 39.9));
-
-        let mut data = Timetable::default();
-        data.parse_station_list("北京西\n合肥南\n上海虹桥\n");
-        data.parse_coordinates(
-            "北京西\t97.3911088501482,37.3211276774614\n\
-             合肥南\t0,0\n\
-             上海虹桥\t121.32,31.19\n",
-        );
-        assert!(!data.stations[data.index["北京西"]].has_coord);
-        assert!(!data.stations[data.index["合肥南"]].has_coord);
-        assert!(data.stations[data.index["上海虹桥"]].has_coord);
-    }
-
-    #[test]
-    fn coordinates_do_not_create_stations() {
-        let mut data = Timetable::default();
-        data.parse_station_list("北京西\n");
-        data.parse_coordinates("上海虹桥\t121.32,31.19\n");
-        data.finish_load();
-
-        assert!(data.find_station("上海虹桥").is_none());
-        assert_eq!(data.display_order, vec![data.index["北京西"]]);
-    }
-
-    #[test]
     fn exclude_stations_keeps_trains_but_hides_station() {
         let mut data = Timetable::default();
         data.parse_station_list("北京西\n上海虹桥\n");
-        data.parse_text(
-            "G1\n北京西\t08:00\t08:00\n上海虹桥\t12:00\t12:00\n",
-            "",
-            0,
-        );
+        data.parse_text("G1\n北京西\t08:00\t08:00\n上海虹桥\t12:00\t12:00\n", "", 0);
         data.exclude_stations("上海虹桥\n");
         data.finish_load();
 

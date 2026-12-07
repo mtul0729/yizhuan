@@ -101,7 +101,6 @@ export interface SeatRulesSaveResult {
 export interface UpdatePayload {
   serviceDate: string;
   includeTemp: boolean;
-  addStations: boolean;
 }
 
 export interface UpdateResult extends UpdateOutcome {

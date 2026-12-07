@@ -1,9 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::text::split_lines;
 use crate::types::{CityLink, CityLinkSource, Timetable};
 
-/// 同城接驳关系：显式表格 + 站名前缀 + 距离估算。
+/// 同城接驳关系：显式表格。
 ///
 /// 文件内容由调用方读取后传入，核心本身不访问文件系统。
 pub fn build(
@@ -17,7 +17,6 @@ pub fn build(
     let data_version = data.data_version.clone();
     let mut excluded: HashSet<String> = HashSet::new();
     let mut explicit_pairs: HashSet<String> = HashSet::new();
-    let mut official_pairs: HashSet<String> = HashSet::new();
 
     for line in split_lines(excluded_text) {
         let parts: Vec<&str> = line.split('\t').collect();
@@ -131,88 +130,6 @@ pub fn build(
             checked_at,
             &data_version,
         );
-        official_pairs.insert(key);
-    }
-
-    // 自动同城：首两字相同的站名分组；互为前缀且后缀合法；有坐标时 ≤35km。
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    let mut group_index: HashMap<String, usize> = HashMap::new();
-    for id in 0..data.stations.len() {
-        let name = &data.stations[id].name;
-        let chars: Vec<char> = name.chars().collect();
-        if chars.len() < 2 {
-            continue;
-        }
-        let key: String = chars[..2].iter().collect();
-        if let Some(&position) = group_index.get(&key) {
-            groups[position].1.push(id);
-        } else {
-            let position = groups.len();
-            groups.push((key.clone(), vec![id]));
-            group_index.insert(key, position);
-        }
-    }
-
-    for (_, list) in groups {
-        if list.len() < 2 {
-            continue;
-        }
-        for i in 0..list.len() {
-            for j in (i + 1)..list.len() {
-                let ia = list[i];
-                let ib = list[j];
-                let (a_name, a_has_coord, a_lon, a_lat) = {
-                    let station = &data.stations[ia];
-                    (
-                        station.name.clone(),
-                        station.has_coord,
-                        station.lon,
-                        station.lat,
-                    )
-                };
-                let (b_name, b_has_coord, b_lon, b_lat) = {
-                    let station = &data.stations[ib];
-                    (
-                        station.name.clone(),
-                        station.has_coord,
-                        station.lon,
-                        station.lat,
-                    )
-                };
-                let key = pair_key(&a_name, &b_name);
-                if excluded.contains(&key)
-                    || explicit_pairs.contains(&key)
-                    || official_pairs.contains(&key)
-                {
-                    continue;
-                }
-                if !is_prefix_pair(&a_name, &b_name) {
-                    continue;
-                }
-                // 显式表是权威来源；这里只兜底未来/未知站对。
-                // 没有有效坐标就不自动配对：公开包不含经纬度，若继续按前缀
-                // 兜底会把“清河/清河城”“西平西/西平”之类不同城市误连起来。
-                if !a_has_coord || !b_has_coord {
-                    continue;
-                }
-                let km = haversine(a_lon, a_lat, b_lon, b_lat);
-                // 经纬度被错误复用（距离≈0）或距离过远，都不适合同城接驳。
-                if !(0.3..=35.0).contains(&km) {
-                    continue;
-                }
-                // 公路距离=球面距离×1.25，城市有效车速 30km/h，+9 分钟进出站。
-                let minutes = js_round(km * 1.25 / 30.0 * 60.0 + 9.0).clamp(15, 110);
-                add_link(
-                    data,
-                    ia,
-                    ib,
-                    minutes,
-                    CityLinkSource::Auto,
-                    checked_at,
-                    &data_version,
-                );
-            }
-        }
     }
 }
 
@@ -222,39 +139,6 @@ fn pair_key(a: &str, b: &str) -> String {
     } else {
         format!("{b}\u{1}{a}")
     }
-}
-
-fn is_prefix_pair(a: &str, b: &str) -> bool {
-    let (short, long) = if a.chars().count() <= b.chars().count() {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    if !long.starts_with(short) {
-        return false;
-    }
-    let short_len = short.chars().count();
-    let diff = long.chars().count() - short_len;
-    if diff == 0 || diff > 3 {
-        return false;
-    }
-    let suffix: String = long.chars().skip(short_len).collect();
-    matches!(
-        suffix.as_str(),
-        "东" | "西"
-            | "南"
-            | "北"
-            | "东站"
-            | "西站"
-            | "南站"
-            | "北站"
-            | "机场"
-            | "新区"
-            | "港"
-            | "城"
-            | "东广场"
-            | "西广场"
-    )
 }
 
 fn add_link(
@@ -301,22 +185,6 @@ fn parse_positive_minutes(value: &str) -> Option<i32> {
         return None;
     }
     i32::try_from(value).ok()
-}
-
-fn js_round(value: f64) -> i32 {
-    (value + 0.5).floor() as i32
-}
-
-pub(crate) fn haversine(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
-    let r = 6371.0;
-    let d_lat = (lat2 - lat1) * std::f64::consts::PI / 180.0;
-    let d_lon = (lon2 - lon1) * std::f64::consts::PI / 180.0;
-    let a = (d_lat / 2.0).sin() * (d_lat / 2.0).sin()
-        + (lat1 * std::f64::consts::PI / 180.0).cos()
-            * (lat2 * std::f64::consts::PI / 180.0).cos()
-            * (d_lon / 2.0).sin()
-            * (d_lon / 2.0).sin();
-    2.0 * r * a.sqrt().min(1.0).asin()
 }
 
 #[cfg(test)]
@@ -370,50 +238,14 @@ mod tests {
     }
 
     #[test]
-    fn auto_links_follow_prefix_and_distance_rules() {
+    fn unlisted_prefix_pairs_do_not_get_auto_links() {
         let mut data = Timetable::default();
-        let near_a = data.new_station("近站");
-        let near_b = data.new_station("近站东");
-        data.stations[near_a].has_coord = true;
-        data.stations[near_a].lon = 116.4;
-        data.stations[near_a].lat = 39.9;
-        data.stations[near_b].has_coord = true;
-        data.stations[near_b].lon = 116.5;
-        data.stations[near_b].lat = 39.9;
-
-        let no_coord_a = data.new_station("无坐标");
-        let no_coord_b = data.new_station("无坐标东");
-
-        let far_a = data.new_station("远距");
-        let far_b = data.new_station("远距东");
-        data.stations[far_a].has_coord = true;
-        data.stations[far_a].lon = 116.4;
-        data.stations[far_a].lat = 39.9;
-        data.stations[far_b].has_coord = true;
-        data.stations[far_b].lon = 120.4;
-        data.stations[far_b].lat = 39.9;
-
-        let same_a = data.new_station("重叠");
-        let same_b = data.new_station("重叠东");
-        data.stations[same_a].has_coord = true;
-        data.stations[same_a].lon = 116.4;
-        data.stations[same_a].lat = 39.9;
-        data.stations[same_b].has_coord = true;
-        data.stations[same_b].lon = 116.4;
-        data.stations[same_b].lat = 39.9;
+        let prefix_a = data.new_station("近站");
+        let prefix_b = data.new_station("近站东");
 
         build(&mut data, "", "", "", "", "2026-11-30T00:00:00Z");
 
-        let near = find_link(&data, near_a, near_b).expect("近距站对应有自动接驳");
-        assert_eq!(near.source, CityLinkSource::Auto);
-        assert!((15..=110).contains(&near.minutes));
-        assert_eq!(
-            find_link(&data, near_b, near_a).map(|link| link.minutes),
-            Some(near.minutes)
-        );
-
-        assert!(find_link(&data, no_coord_a, no_coord_b).is_none());
-        assert!(find_link(&data, same_a, same_b).is_none());
-        assert!(find_link(&data, far_a, far_b).is_none());
+        assert!(find_link(&data, prefix_a, prefix_b).is_none());
+        assert!(find_link(&data, prefix_b, prefix_a).is_none());
     }
 }

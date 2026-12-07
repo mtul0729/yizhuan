@@ -31,7 +31,6 @@ pub struct LoadedData {
 struct DataInputs {
     station_supplement: String,
     station_exclude: String,
-    coordinates: String,
     platforms: String,
     timetable: String,
     manual_stops: String,
@@ -66,7 +65,6 @@ async fn read_inputs_async(path: &Path) -> Result<DataInputs> {
     Ok(DataInputs {
         station_supplement: read_optional_async(path, STATION_SUPPLEMENT_FILE).await?,
         station_exclude: read_optional_async(path, STATION_EXCLUDE_FILE).await?,
-        coordinates: read_optional_async(path, "火车站经纬度.txt").await?,
         platforms: read_optional_async(path, "站台信息.txt").await?,
         timetable: read_required_async(path, TIMETABLE_FILE).await?,
         manual_stops: read_optional_async(path, MANUAL_STOPS_FILE).await?,
@@ -82,7 +80,6 @@ fn read_inputs_sync(path: &Path) -> Result<DataInputs> {
     Ok(DataInputs {
         station_supplement: read_optional(path, STATION_SUPPLEMENT_FILE)?,
         station_exclude: read_optional(path, STATION_EXCLUDE_FILE)?,
-        coordinates: read_optional(path, "火车站经纬度.txt")?,
         platforms: read_optional(path, "站台信息.txt")?,
         timetable: read_required(path, TIMETABLE_FILE)?,
         manual_stops: read_optional(path, MANUAL_STOPS_FILE)?,
@@ -105,7 +102,6 @@ fn build_timetable(inputs: &DataInputs) -> Timetable {
     let mut timetable = Timetable::default();
     timetable.parse_station_list(&inputs.station_supplement);
     timetable.parse_text(&inputs.timetable, "", 0);
-    timetable.parse_coordinates(&inputs.coordinates);
     timetable.parse_platforms(&inputs.platforms);
     timetable
 }
@@ -733,28 +729,6 @@ mod tests {
                 .unwrap()
                 .contains("G1\t丙站\t09:00\t09:05\t自动")
         );
-
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn coordinates_for_unknown_station_do_not_create_it() {
-        let dir = temp_data_dir();
-        fs::write(
-            dir.join(TIMETABLE_FILE),
-            "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.join("火车站经纬度.txt"),
-            "甲站\t120.1,30.2\n丙站\t121.3,31.4\n",
-        )
-        .unwrap();
-
-        let loaded = load_data(&dir).unwrap();
-        assert!(loaded.timetable.find_station("丙站").is_none());
-        assert_eq!(loaded.timetable.display_order.len(), 2);
-        assert!(loaded.timetable.stations[loaded.timetable.index["甲站"]].has_coord);
 
         fs::remove_dir_all(dir).unwrap();
     }

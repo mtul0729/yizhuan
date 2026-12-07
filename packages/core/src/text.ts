@@ -70,17 +70,6 @@ export function formatDuration(minutes: number): string {
   return h + '小时' + rem + '分钟';
 }
 
-/** 球面距离（公里）。 */
-export function haversine(lon1: number, lat1: number, lon2: number, lat2: number): number {
-  const r = 6371.0;
-  const dLat = (lat2 - lat1) * Math.PI / 180.0;
-  const dLon = (lon2 - lon1) * Math.PI / 180.0;
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * Math.PI / 180.0) * Math.cos(lat2 * Math.PI / 180.0) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return 2 * r * Math.asin(Math.min(1.0, Math.sqrt(a)));
-}
-
 /** 安全取 Tab 分隔列并 trim。 */
 export function pickString(parts: string[], index: number): string {
   if (!parts || index < 0 || index >= parts.length) return '';

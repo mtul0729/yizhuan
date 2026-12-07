@@ -17,19 +17,13 @@ pub const DATA_MANIFEST_FILE: &str = "数据清单.json";
 pub const DATA_MANIFEST_SCHEMA_VERSION: u32 = 2;
 
 /// 更新器生成、并由数据清单校验的文件。
-pub const MANIFEST_DATA_FILES: [&str; 4] = [
-    "列车时刻表.txt",
-    "车次双编号.txt",
-    "站台信息.txt",
-    "火车站经纬度.txt",
-];
+pub const MANIFEST_DATA_FILES: [&str; 3] = ["列车时刻表.txt", "车次双编号.txt", "站台信息.txt"];
 
 /// 完整数据包 `base/` 中应包含的全部静态参考文件。
-pub const BASE_DATA_FILES: [&str; 12] = [
+pub const BASE_DATA_FILES: [&str; 11] = [
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
-    "火车站经纬度.txt",
     "车站补充.txt",
     "车站排除.txt",
     "同城车站.txt",
@@ -47,11 +41,10 @@ pub const OPTIONAL_BASE_DATA_FILES: [&str; 2] = ["车站补充.txt", "车站排�
 ///
 /// 必须与 `packages/data-manifest/src/dataFiles.ts` 保持一致；生成数据全部
 /// 依赖上游或上游派生，因此都不能随公开构建分发。
-const MANIFEST_FILE_META: [(&str, &str, &str); 4] = [
+const MANIFEST_FILE_META: [(&str, &str, &str); 3] = [
     ("列车时刻表.txt", "lulutong", "source-required"),
     ("车次双编号.txt", "lulutong", "source-required"),
     ("站台信息.txt", "lulutong", "source-required"),
-    ("火车站经纬度.txt", "computed", "source-required"),
 ];
 
 fn manifest_file_meta(name: &str) -> Result<(&'static str, &'static str)> {

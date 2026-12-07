@@ -202,33 +202,18 @@ fn counts_timetable_file_train_lines() {
 }
 
 #[test]
-fn merges_station_files_and_fills_shi_gang_coords() {
+fn counts_new_station_names_once() {
     let records = vec![TimetableRecord::new(
         0,
         "G1",
         vec![
             "甲站\t08:00\t08:00".to_string(),
-            "衡水北\t09:00\t09:00".to_string(),
+            "乙站\t09:00\t09:00".to_string(),
+            "丙站\t10:00\t10:00".to_string(),
         ],
     )];
-    let known: HashSet<String> = ["甲站", "乙站"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    let update = update_station_files(
-        &records,
-        true,
-        "火车站名\t经纬度\n甲站\t1,2\n",
-        &known,
-    );
-    assert_eq!(update.added, 1);
-    assert_eq!(update.missing_coord, 0);
-    assert!(
-        update
-            .coord_text
-            .contains("衡水北\t115.675406000000,37.745191000000")
-    );
-    assert!(update.coord_text.contains("甲站\t1,2"));
+    let known: HashSet<String> = ["甲站"].into_iter().map(str::to_string).collect();
+    assert_eq!(count_new_stations(&records, &known), 2);
 }
 
 #[test]

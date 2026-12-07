@@ -73,7 +73,6 @@ impl Label {
             1 => Some(CityLinkSource::Local),
             2 => Some(CityLinkSource::LocalPublic),
             3 => Some(CityLinkSource::Official),
-            4 => Some(CityLinkSource::Auto),
             _ => None,
         }
     }
@@ -868,6 +867,5 @@ fn city_source_code(source: CityLinkSource) -> u8 {
         CityLinkSource::Local => 1,
         CityLinkSource::LocalPublic => 2,
         CityLinkSource::Official => 3,
-        CityLinkSource::Auto => 4,
     }
 }
