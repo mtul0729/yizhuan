@@ -15,6 +15,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -37,6 +38,7 @@ import com.yizhuan.mobile.ui.search.JourneyCard
 import com.yizhuan.mobile.ui.search.SearchResults
 import com.yizhuan.mobile.ui.search.toggleCollapsedKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -381,7 +383,20 @@ class SearchResultsTest {
 
         composeRule.onNodeWithText("C2573").assertExists()
         composeRule.onNodeWithText("G123").assertExists()
+        composeRule.onNodeWithText("G999").assertDoesNotExist()
+        composeRule.onNodeWithText("中间行程已省略").assertIsDisplayed()
         composeRule.onNodeWithText("展开全部 7 段").assertExists()
+
+        val first = composeRule.onNodeWithText("C2573").getUnclippedBoundsInRoot()
+        val connector = composeRule.onNodeWithText("展开全部 7 段").getUnclippedBoundsInRoot()
+        val last = composeRule.onNodeWithText("G123").getUnclippedBoundsInRoot()
+        assertTrue(first.bottom < connector.top)
+        assertTrue(connector.bottom < last.top)
+
+        composeRule.onNodeWithText("展开全部 7 段").performClick()
+        composeRule.onNodeWithText("G999").assertExists()
+        composeRule.onNodeWithText("中间行程已省略").assertDoesNotExist()
+        composeRule.onNodeWithText("收起行程").assertExists()
     }
 
     @Test

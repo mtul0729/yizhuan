@@ -59,7 +59,6 @@ import com.yizhuan.mobile.state.journeyOnlineSummary
 import com.yizhuan.mobile.state.JourneyOnlineSummary
 import com.yizhuan.mobile.ui.theme.LocalYizhuanExtendedColors
 
-private const val COLLAPSED_LINE_LIMIT = 5
 private val TRAIN_BADGE_WIDTH = 56.dp
 private val LEG_ROW_GAP = 10.dp
 
@@ -103,7 +102,7 @@ fun JourneyCard(
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            lines.forEach { line ->
+            lines.head.forEach { line ->
                 JourneyLine(
                     line = line,
                     onlineByLeg = onlineByLeg,
@@ -113,9 +112,28 @@ fun JourneyCard(
                     onToggleOnlineCollapsed = onToggleOnlineCollapsed,
                 )
             }
-            if (view.lines.size > COLLAPSED_LINE_LIMIT) {
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) "收起行程" else "展开全部 ${view.lines.size} 段")
+            if (lines.omittedCount > 0) {
+                CollapsedJourneyConnector(
+                    totalSegments = view.lines.size,
+                    onExpand = { expanded = true },
+                )
+            }
+            lines.tail.forEach { line ->
+                JourneyLine(
+                    line = line,
+                    onlineByLeg = onlineByLeg,
+                    onQueryOnline = onQueryOnline,
+                    compactDirect = compactDirect,
+                    collapsedOnline = collapsedOnline,
+                    onToggleOnlineCollapsed = onToggleOnlineCollapsed,
+                )
+            }
+            if (expanded && view.lines.size > COLLAPSED_LINE_LIMIT) {
+                TextButton(
+                    onClick = { expanded = false },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text("收起行程")
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -673,31 +691,6 @@ private fun CityLine(line: JourneyLineDto.City) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-private fun visibleLines(
-    view: JourneyViewDto,
-    expanded: Boolean,
-): List<JourneyLineDto> {
-    val candidates = if (expanded || view.lines.size <= COLLAPSED_LINE_LIMIT) {
-        view.lines
-    } else {
-        val head = view.lines.take(2)
-        val lastLegIndex = view.lines.indexOfLast { it is JourneyLineDto.Leg }
-        var tailStart = lastLegIndex.coerceAtLeast(0)
-        if (tailStart > 0 && view.lines[tailStart - 1] is JourneyLineDto.Wait) {
-            tailStart -= 1
-        }
-        val tail = view.lines.drop(tailStart)
-        (head + tail).distinct()
-    }
-    val lastLeg = view.lines.filterIsInstance<JourneyLineDto.Leg>().lastOrNull()?.leg
-    return candidates.filterNot { line ->
-        line is JourneyLineDto.Arrive &&
-            lastLeg != null &&
-            line.station == lastLeg.toStation &&
-            line.arriveText == lastLeg.arriveText
     }
 }
 
