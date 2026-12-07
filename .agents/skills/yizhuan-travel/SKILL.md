@@ -12,8 +12,9 @@ Codex 会自动发现，不需要另外安装。
 用户不需要先学命令，也不需要启动 Web 服务。把仓库克隆到本机、构建一次 CLI，在仓库
 根目录打开 agent，直接说“下周末去杭州，别太折腾”即可。你负责把需求翻译成下面的
 命令，并在写入数据前征得同意。公开仓库不附带真实时刻表数据，但首次使用不需要
-人工整理的完整数据包：保存用户自己提供的 `source.json` 地址后，`lulutong` 数据源
-可以从空数据目录生成时刻表。没有数据时先处理数据，再开始规划。
+人工整理的完整数据包：仓库根目录 README 的“数据源”一节有一份可直接保存的
+`source.json`；使用它或用户自己的来源后，`lulutong` 数据源可以从空数据目录生成
+时刻表。没有数据时先处理数据，再开始规划。
 
 Web UI 和 Android 客户端是可选且已冻结的界面；不要要求用户先启动 Web 服务或安装
 APK，所有查询、核验和数据维护都通过 CLI 完成。
@@ -26,8 +27,8 @@ APK，所有查询、核验和数据维护都通过 CLI 完成。
    `cargo build -p train-cli`，再运行 `target/debug/yizhuan --version`
 2. `yizhuan --version`
 
-仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun。数据只用用户提供或
-确认的数据源 URL；不要自行编造下载地址。
+仓库 CLI 是纯 Rust 二进制，只需要 Rust 工具链，不需要 Bun。数据只用用户提供、
+确认或仓库 README 给出的数据源 URL；不要自行编造下载地址。
 下文用 `yizhuan` 代指实际入口。凡是要引用给用户的时刻、车次、票价，都用
 `--json` 调用。都找不到时先问用户仓库或数据目录的位置。
 
@@ -298,9 +299,11 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 
 ### 数据包导出与导入
 
-- 公开仓库不分发真实数据，也不提供下载地址；不要向用户给出任何数据下载链接。
-- 用户如果有自己的数据源，先运行 `yizhuan data source show --json` 看是否已配置。
-  没有配置时请用户给出一个返回 `source.json` 的 URL，确认后再保存：
+- 公开仓库不分发真实数据。仓库根目录 README 的“数据源”一节有一份可直接保存的
+  `source.json`，可以引导用户复制；数据许可仍由用户自行确认，用户也可以使用自己的
+  来源。
+- 先运行 `yizhuan data source show --json` 看是否已配置。没有配置时，可以用 README
+  的 `source.json`，或请用户给出自己的 `source.json` URL，确认后再保存：
 
   ```bash
   yizhuan data source set https://example.com/source.json
@@ -346,11 +349,12 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 - `--no-new-stations`：不自动新建车站。
 - `--cache-dir`：路路通离线包缓存目录。
 
-更新和同步都可能访问外网。公开构建不内置任何上游地址；先运行
-`yizhuan data source show --json`。未配置时请用户提供 `source.json` 地址并用
-`yizhuan data source set` 保存；用户主动提供完整数据包时才改为 `data import`。
-不要把具体来源地址写进回复或提交到仓库。失败时先说明是网络、上游还是本地数据
-问题，不要反复重试同一个写入命令。
+更新和同步都可能访问外网。代码和 APK 不内置上游地址；README 的“数据源”一节提供
+一份可直接使用的 `source.json`。先运行 `yizhuan data source show --json`。未配置时
+可以用 README 的配置，或请用户提供自己的 `source.json` 并用 `yizhuan data source
+set` 保存；用户主动提供完整数据包时才改为 `data import`。不要在回复里展开用户私有
+的来源地址；README 已公开的地址可以引用。失败时先说明是网络、上游还是本地数据问题，
+不要反复重试同一个写入命令。
 
 ## 写入与错误处理
 
