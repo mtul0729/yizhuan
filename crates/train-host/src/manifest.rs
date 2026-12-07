@@ -17,21 +17,21 @@ pub const DATA_MANIFEST_FILE: &str = "数据清单.json";
 pub const DATA_MANIFEST_SCHEMA_VERSION: u32 = 2;
 
 /// 更新器生成、并由数据清单校验的文件。
-pub const MANIFEST_DATA_FILES: [&str; 5] = [
+pub const MANIFEST_DATA_FILES: [&str; 4] = [
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
-    "全国火车站列表.txt",
     "火车站经纬度.txt",
 ];
 
 /// 完整数据包 `base/` 中应包含的全部静态参考文件。
-pub const BASE_DATA_FILES: [&str; 11] = [
+pub const BASE_DATA_FILES: [&str; 12] = [
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
-    "全国火车站列表.txt",
     "火车站经纬度.txt",
+    "车站补充.txt",
+    "车站排除.txt",
     "同城车站.txt",
     "同城车站-公开知识.txt",
     "同城换乘时间.txt",
@@ -40,15 +40,17 @@ pub const BASE_DATA_FILES: [&str; 11] = [
     "手动停靠站.txt",
 ];
 
+/// `base/` 里的可选文件：缺失时按空处理，不阻止导入或导出。
+pub const OPTIONAL_BASE_DATA_FILES: [&str; 2] = ["车站补充.txt", "车站排除.txt"];
+
 /// 数据清单里每个生成文件的来源与再分发边界。
 ///
 /// 必须与 `packages/data-manifest/src/dataFiles.ts` 保持一致；生成数据全部
 /// 依赖上游或上游派生，因此都不能随公开构建分发。
-const MANIFEST_FILE_META: [(&str, &str, &str); 5] = [
+const MANIFEST_FILE_META: [(&str, &str, &str); 4] = [
     ("列车时刻表.txt", "lulutong", "source-required"),
     ("车次双编号.txt", "lulutong", "source-required"),
     ("站台信息.txt", "lulutong", "source-required"),
-    ("全国火车站列表.txt", "12306", "source-required"),
     ("火车站经纬度.txt", "computed", "source-required"),
 ];
 

@@ -603,6 +603,9 @@ pub(super) fn temp_dir(out: &Path) -> PathBuf {
 async fn validate_base_source(data_dir: &Path) -> Result<()> {
     for name in crate::manifest::BASE_DATA_FILES {
         let path = data_dir.join(name);
+        if crate::manifest::OPTIONAL_BASE_DATA_FILES.contains(&name) && !path.is_file() {
+            continue;
+        }
         if !tokio::fs::metadata(&path)
             .await
             .map(|m| m.is_file())
@@ -620,6 +623,9 @@ async fn write_base(bundle_dir: &Path, data_dir: &Path) -> Result<()> {
     tokio::fs::create_dir_all(&base_dir).await?;
     for name in crate::manifest::BASE_DATA_FILES {
         let source = data_dir.join(name);
+        if crate::manifest::OPTIONAL_BASE_DATA_FILES.contains(&name) && !source.is_file() {
+            continue;
+        }
         let target = base_dir.join(name);
         tokio::fs::copy(&source, &target)
             .await

@@ -259,6 +259,8 @@ pub struct Timetable {
     /// 站台号，键为 `车次\t站名`。
     pub platforms: HashMap<String, String>,
     pub display_order: Vec<usize>,
+    /// 被 `车站排除.txt` 排除的站名；站仍保留给车次引用，但不进入联想。
+    pub excluded: HashSet<String>,
     pub served: HashSet<usize>,
     pub data_version: String,
     pub service_date: String,
@@ -319,13 +321,48 @@ impl Timetable {
             .unwrap_or("")
     }
 
+    /// 联想与同城索引使用的站名：按展示顺序，已排除的站不出现。
+    pub fn display_station_names(&self) -> impl Iterator<Item = &str> {
+        self.display_order
+            .iter()
+            .map(|id| self.station_name(*id))
+            .filter(|name| !name.is_empty())
+    }
+
     pub fn cancelled_count(&self) -> usize {
         self.trains.iter().filter(|train| train.cancelled).count()
     }
 
     pub fn push_display_order(&mut self, id: usize) {
+        if self.is_excluded(id) {
+            return;
+        }
         if !self.display_order.contains(&id) {
             self.display_order.push(id);
         }
+    }
+
+    /// 解析排除清单；只影响展示全集，不删除车次仍在使用的站。
+    pub fn exclude_stations(&mut self, text: &str) {
+        for line in crate::text::split_lines(text) {
+            let name = line.trim();
+            if name.is_empty() || name.starts_with('#') {
+                continue;
+            }
+            self.excluded.insert(name.to_string());
+        }
+        let kept: Vec<usize> = self
+            .display_order
+            .iter()
+            .copied()
+            .filter(|id| !self.is_excluded(*id))
+            .collect();
+        self.display_order = kept;
+    }
+
+    pub fn is_excluded(&self, id: usize) -> bool {
+        self.stations
+            .get(id)
+            .is_some_and(|station| self.excluded.contains(&station.name))
     }
 }

@@ -54,7 +54,7 @@ fn seed_stations(root: &Path, stations: &[&str]) {
     let data = root.join("data");
     fs::create_dir_all(&data).unwrap();
     fs::write(
-        data.join("全国火车站列表.txt"),
+        data.join("车站补充.txt"),
         format!("{}\n", stations.join("\n")),
     )
     .unwrap();
@@ -288,7 +288,7 @@ fn search_accepts_candidate_sets_and_keeps_their_order() {
     let data = root.join("data");
     fs::create_dir_all(&data).unwrap();
     fs::write(
-        data.join("全国火车站列表.txt"),
+        data.join("车站补充.txt"),
         "北京南\n北京北\n上海虹桥\n",
     )
     .unwrap();

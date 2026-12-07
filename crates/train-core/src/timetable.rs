@@ -12,7 +12,7 @@ struct RawStops<'a> {
 }
 
 impl Timetable {
-    /// 解析站名列表。站名顺序决定下拉顺序和站 ID。
+    /// 解析手工补充站名；补充站进入站全集，最终展示顺序按站名排序。
     pub fn parse_station_list(&mut self, text: &str) {
         for line in split_lines(text) {
             let name = line.trim();
@@ -25,6 +25,8 @@ impl Timetable {
     }
 
     /// 解析经纬度。占位坐标和越界值按无坐标处理。
+    ///
+    /// 经纬度只是已知站的属性：未知站名直接忽略，不能扩大站全集。
     pub fn parse_coordinates(&mut self, text: &str) {
         for line in split_lines(text) {
             let Some((name, coord)) = line.split_once('\t') else {
@@ -43,12 +45,13 @@ impl Timetable {
             if !is_valid_coordinate(lon, lat) {
                 continue;
             }
-            let id = self.new_station(name);
+            let Some(id) = self.find_station(name) else {
+                continue;
+            };
             let station = &mut self.stations[id];
             station.lon = lon;
             station.lat = lat;
             station.has_coord = true;
-            self.push_display_order(id);
         }
     }
 
@@ -94,12 +97,14 @@ impl Timetable {
         String::new()
     }
 
-    /// 完成载入：双编号归组，并补全未在列表中的站名顺序。
+    /// 完成载入：双编号归组，并按站名显式排序展示顺序，排除项不进入。
     pub fn finish_load(&mut self) {
         self.assign_groups();
-        for id in 0..self.stations.len() {
-            self.push_display_order(id);
-        }
+        let mut ids: Vec<usize> = (0..self.stations.len())
+            .filter(|id| !self.is_excluded(*id))
+            .collect();
+        ids.sort_by(|a, b| self.station_name(*a).cmp(self.station_name(*b)));
+        self.display_order = ids;
     }
 
     /// 解析一份时刻表文本。`service_date` 非空时优先于文件头；
@@ -564,5 +569,34 @@ mod tests {
         assert!(!data.stations[data.index["北京西"]].has_coord);
         assert!(!data.stations[data.index["合肥南"]].has_coord);
         assert!(data.stations[data.index["上海虹桥"]].has_coord);
+    }
+
+    #[test]
+    fn coordinates_do_not_create_stations() {
+        let mut data = Timetable::default();
+        data.parse_station_list("北京西\n");
+        data.parse_coordinates("上海虹桥\t121.32,31.19\n");
+        data.finish_load();
+
+        assert!(data.find_station("上海虹桥").is_none());
+        assert_eq!(data.display_order, vec![data.index["北京西"]]);
+    }
+
+    #[test]
+    fn exclude_stations_keeps_trains_but_hides_station() {
+        let mut data = Timetable::default();
+        data.parse_station_list("北京西\n上海虹桥\n");
+        data.parse_text(
+            "G1\n北京西\t08:00\t08:00\n上海虹桥\t12:00\t12:00\n",
+            "",
+            0,
+        );
+        data.exclude_stations("上海虹桥\n");
+        data.finish_load();
+
+        let shanghai = data.index["上海虹桥"];
+        assert_eq!(data.station_name(shanghai), "上海虹桥");
+        assert!(!data.display_order.contains(&shanghai));
+        assert_eq!(data.trains[0].stops.len(), 2);
     }
 }

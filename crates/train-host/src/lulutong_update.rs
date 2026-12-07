@@ -1801,7 +1801,6 @@ mod tests {
         fs::write(root.join("列车时刻表.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("车次双编号.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("站台信息.txt"), "OLD\r\n").unwrap();
-        fs::write(root.join("全国火车站列表.txt"), "甲站\r\n").unwrap();
         fs::write(
             root.join("火车站经纬度.txt"),
             "火车站名\t经纬度\r\n甲站\t1.000000000000,2.000000000000\r\n",
@@ -1815,7 +1814,7 @@ mod tests {
 
         assert!(outcome.success, "{}", outcome.message);
         assert_eq!(outcome.message, "更新完成");
-        assert_eq!(outcome.new_stations, 1);
+        assert_eq!(outcome.new_stations, 2);
         assert!(staged.has_snapshot());
         let timetable = fs::read(root.join("列车时刻表.txt")).unwrap();
         assert!(timetable.starts_with(&[0xef, 0xbb, 0xbf]));
@@ -1825,9 +1824,6 @@ mod tests {
             fs::read_to_string(root.join("站台信息.txt")).unwrap(),
             "OLD\r\n"
         );
-        let stations = fs::read_to_string(root.join("全国火车站列表.txt")).unwrap();
-        assert!(stations.contains("甲站"));
-        assert!(stations.contains("乙站"));
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2044,7 +2040,6 @@ mod tests {
         fs::write(root.join("列车时刻表.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("车次双编号.txt"), "OLD\r\n").unwrap();
         fs::write(root.join("站台信息.txt"), "OLD\r\n").unwrap();
-        fs::write(root.join("全国火车站列表.txt"), "甲站\r\n").unwrap();
         fs::write(
             root.join("火车站经纬度.txt"),
             "火车站名\t经纬度\r\n甲站\t1.000000000000,2.000000000000\r\n",

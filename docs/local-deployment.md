@@ -207,13 +207,14 @@ systemctl --user enable --now yizhuan-web.service
 第一次启动会：
 
 1. 发现 `data/` 为空时提示先配置数据源并运行 `yizhuan update --apply`；
-2. 首次更新生成时刻表、站台和站点清单等主数据；
+2. 首次更新生成时刻表、站台、双编号和经纬度等主数据；
 3. 执行 `cargo build --release -p train-service`；
 4. 运行 `target/release/yizhuan-server`。
 
 时刻表不会自动更新：需要时点页面更新按钮或调用 `POST /api/update`。没有配置
 数据源时，请先填写数据源地址；也可以导入朋友分享的完整数据包。
-生成物（时刻表、站台、站名列表）由更新器重建；`普速卧铺规则.txt` 和
+生成物（时刻表、站台、双编号、经纬度）由更新器重建；站全集来自时刻表和
+`车站补充.txt`，`车站排除.txt` 只影响联想。`普速卧铺规则.txt` 和
 `手动停靠站.txt` 属于用户可编辑文件，同步时不会覆盖本机版本。
 
 改 UI 后手动构建再同步：

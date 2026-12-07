@@ -52,11 +52,11 @@ impl DataInfo {
     }
 
     pub fn from_timetable(options: &ServerOptions, timetable: &Timetable) -> Self {
-        let known: std::collections::HashSet<String> = timetable
-            .stations
-            .iter()
-            .map(|station| station.name.clone())
+        let station_names: Vec<String> = timetable
+            .display_station_names()
+            .map(str::to_string)
             .collect();
+        let known: std::collections::HashSet<String> = station_names.iter().cloned().collect();
         let cities = train_host::data::filter_city_index(
             train_host::data::load_city_index(&options.cache_dir),
             &known,
@@ -67,13 +67,9 @@ impl DataInfo {
         Self {
             version: timetable.data_version.clone(),
             service_date: timetable.service_date.clone(),
-            station_count: timetable.stations.len(),
+            station_count: station_names.len(),
             train_count: timetable.trains.len(),
-            station_names: timetable
-                .stations
-                .iter()
-                .map(|station| station.name.clone())
-                .collect(),
+            station_names,
             cities,
             paths: HostPaths {
                 root: options.root.to_string_lossy().into_owned(),

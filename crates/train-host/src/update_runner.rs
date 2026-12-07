@@ -421,7 +421,6 @@ mod tests {
         for name in [
             "车次双编号.txt",
             "站台信息.txt",
-            "全国火车站列表.txt",
             "火车站经纬度.txt",
         ] {
             let path = data_dir.join(name);

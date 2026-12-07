@@ -426,6 +426,7 @@ pub fn load_window_with_manual_stops(
         index: reference.index.clone(),
         platforms: reference.platforms.clone(),
         display_order: reference.display_order.clone(),
+        excluded: reference.excluded.clone(),
         windowed: true,
         window_start_date: travel_date.clone(),
         ..Timetable::default()

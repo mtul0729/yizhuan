@@ -18,11 +18,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readStationUniverse } from './station-set.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const dataDir = path.join(root, 'data/base');
-const stationFile = path.join(dataDir, '全国火车站列表.txt');
 const outFile = path.join(dataDir, '同城换乘时间.txt');
 
 const STATION_JS = 'https://kyfw.12306.cn/otn/resources/js/framework/station_name.js';
@@ -55,16 +55,7 @@ function todayIso() {
 }
 
 function readStationNames() {
-  const text = fs.readFileSync(stationFile, 'utf8').replace(/^\uFEFF/, '');
-  const names = [];
-  const seen = new Set();
-  for (const line of text.split(/\r?\n/)) {
-    const name = line.trim();
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    names.push(name);
-  }
-  return names;
+  return readStationUniverse(dataDir);
 }
 
 async function fetchText(url, init) {

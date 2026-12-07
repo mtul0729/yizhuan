@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readStationUniverse } from './station-set.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -275,8 +276,7 @@ function clamp(value, low, high) {
 }
 
 // ---- 站点与坐标 ----
-const names = readLines(path.join(dataDir, '全国火车站列表.txt'))
-  .map((line) => line.trim()).filter(Boolean);
+const names = readStationUniverse(dataDir);
 const coords = new Map();
 for (const line of readLines(path.join(dataDir, '火车站经纬度.txt'))) {
   const parts = line.split('\t');

@@ -16,6 +16,8 @@ use crate::snapshots::{SqliteSnapshotSource, resolve_snapshot_db, state_data_dir
 
 pub const TIMETABLE_FILE: &str = "列车时刻表.txt";
 pub const DUAL_NUMBERS_FILE: &str = "车次双编号.txt";
+pub const STATION_SUPPLEMENT_FILE: &str = "车站补充.txt";
+pub const STATION_EXCLUDE_FILE: &str = "车站排除.txt";
 
 const APP_DIR: &str = "yizhuan";
 const LEGACY_APP_DIR: &str = "train-transfer";
@@ -27,7 +29,8 @@ pub struct LoadedData {
 }
 
 struct DataInputs {
-    station_list: String,
+    station_supplement: String,
+    station_exclude: String,
     coordinates: String,
     platforms: String,
     timetable: String,
@@ -39,7 +42,7 @@ struct DataInputs {
     official: String,
 }
 
-/// 站名列表与经纬度决定下拉顺序和站 ID；窗口加载必须复用同一顺序。
+/// 时刻表站与补充站决定站全集；窗口加载必须复用同一顺序。
 pub fn load_reference(path: &Path) -> Result<Timetable> {
     Ok(build_reference(&read_inputs_sync(path)?))
 }
@@ -61,7 +64,8 @@ pub async fn load_data_async(path: &Path) -> Result<LoadedData> {
 
 async fn read_inputs_async(path: &Path) -> Result<DataInputs> {
     Ok(DataInputs {
-        station_list: read_optional_async(path, "全国火车站列表.txt").await?,
+        station_supplement: read_optional_async(path, STATION_SUPPLEMENT_FILE).await?,
+        station_exclude: read_optional_async(path, STATION_EXCLUDE_FILE).await?,
         coordinates: read_optional_async(path, "火车站经纬度.txt").await?,
         platforms: read_optional_async(path, "站台信息.txt").await?,
         timetable: read_required_async(path, TIMETABLE_FILE).await?,
@@ -76,7 +80,8 @@ async fn read_inputs_async(path: &Path) -> Result<DataInputs> {
 
 fn read_inputs_sync(path: &Path) -> Result<DataInputs> {
     Ok(DataInputs {
-        station_list: read_optional(path, "全国火车站列表.txt")?,
+        station_supplement: read_optional(path, STATION_SUPPLEMENT_FILE)?,
+        station_exclude: read_optional(path, STATION_EXCLUDE_FILE)?,
         coordinates: read_optional(path, "火车站经纬度.txt")?,
         platforms: read_optional(path, "站台信息.txt")?,
         timetable: read_required(path, TIMETABLE_FILE)?,
@@ -90,16 +95,23 @@ fn read_inputs_sync(path: &Path) -> Result<DataInputs> {
 }
 
 fn build_reference(inputs: &DataInputs) -> Timetable {
+    let mut timetable = build_timetable(inputs);
+    timetable.exclude_stations(&inputs.station_exclude);
+    timetable.finish_load();
+    timetable
+}
+
+fn build_timetable(inputs: &DataInputs) -> Timetable {
     let mut timetable = Timetable::default();
-    timetable.parse_station_list(&inputs.station_list);
+    timetable.parse_station_list(&inputs.station_supplement);
+    timetable.parse_text(&inputs.timetable, "", 0);
     timetable.parse_coordinates(&inputs.coordinates);
     timetable.parse_platforms(&inputs.platforms);
     timetable
 }
 
 fn build_loaded_data(path: &Path, inputs: DataInputs) -> Result<LoadedData> {
-    let mut timetable = build_reference(&inputs);
-    timetable.parse_text(&inputs.timetable, "", 0);
+    let mut timetable = build_timetable(&inputs);
     if timetable.trains.is_empty() {
         bail!(
             "列车时刻表没有解析出任何车次：{}",
@@ -110,6 +122,7 @@ fn build_loaded_data(path: &Path, inputs: DataInputs) -> Result<LoadedData> {
         &mut timetable,
         &parse_manual_stops_text(&inputs.manual_stops),
     );
+    timetable.exclude_stations(&inputs.station_exclude);
     timetable.finish_load();
 
     let checked_at = jiff::Timestamp::now().to_string();
@@ -647,7 +660,6 @@ mod tests {
     #[test]
     fn loads_manual_stops_before_grouping() {
         let dir = temp_data_dir();
-        fs::write(dir.join("全国火车站列表.txt"), "甲站\n乙站\n丙站\n").unwrap();
         fs::write(
             dir.join(TIMETABLE_FILE),
             "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:05\n",
@@ -690,7 +702,6 @@ mod tests {
     #[tokio::test]
     async fn async_loader_matches_sync_loader() {
         let dir = temp_data_dir();
-        fs::write(dir.join("全国火车站列表.txt"), "甲站\n乙站\n丙站\n").unwrap();
         fs::write(
             dir.join(TIMETABLE_FILE),
             "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:05\n",
@@ -722,6 +733,81 @@ mod tests {
                 .unwrap()
                 .contains("G1\t丙站\t09:00\t09:05\t自动")
         );
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn coordinates_for_unknown_station_do_not_create_it() {
+        let dir = temp_data_dir();
+        fs::write(
+            dir.join(TIMETABLE_FILE),
+            "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("火车站经纬度.txt"),
+            "甲站\t120.1,30.2\n丙站\t121.3,31.4\n",
+        )
+        .unwrap();
+
+        let loaded = load_data(&dir).unwrap();
+        assert!(loaded.timetable.find_station("丙站").is_none());
+        assert_eq!(loaded.timetable.display_order.len(), 2);
+        assert!(loaded.timetable.stations[loaded.timetable.index["甲站"]].has_coord);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exclude_file_hides_station_from_display_order() {
+        let dir = temp_data_dir();
+        fs::write(
+            dir.join(TIMETABLE_FILE),
+            "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00\n",
+        )
+        .unwrap();
+        fs::write(dir.join(STATION_EXCLUDE_FILE), "# 旧站\n乙站\n").unwrap();
+
+        let loaded = load_data(&dir).unwrap();
+        let yizhan = loaded.timetable.find_station("乙站").unwrap();
+        assert!(!loaded.timetable.display_order.contains(&yizhan));
+        assert_eq!(loaded.timetable.trains[0].stops.len(), 2);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn supplement_file_adds_station_to_display_order() {
+        let dir = temp_data_dir();
+        fs::write(
+            dir.join(TIMETABLE_FILE),
+            "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00\n",
+        )
+        .unwrap();
+        fs::write(dir.join(STATION_SUPPLEMENT_FILE), "丙站\n").unwrap();
+
+        let loaded = load_data(&dir).unwrap();
+        let bingzhan = loaded.timetable.find_station("丙站").unwrap();
+        assert!(loaded.timetable.display_order.contains(&bingzhan));
+        assert_eq!(loaded.timetable.display_order.len(), 3);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_station_list_is_ignored() {
+        let dir = temp_data_dir();
+        fs::write(
+            dir.join(TIMETABLE_FILE),
+            "G1\n甲站\t08:00\t08:00\n乙站\t10:00\t10:00\n",
+        )
+        .unwrap();
+        fs::write(dir.join("全国火车站列表.txt"), "丙站\n甲站\n").unwrap();
+
+        let loaded = load_data(&dir).unwrap();
+        assert!(loaded.timetable.find_station("丙站").is_none());
+        assert_eq!(loaded.timetable.display_order.len(), 2);
 
         fs::remove_dir_all(dir).unwrap();
     }

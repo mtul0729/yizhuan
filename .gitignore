@@ -16,6 +16,8 @@ data/base/*
 !data/base/假同城车站.txt
 !data/base/普速卧铺规则.txt
 !data/base/手动停靠站.txt
+!data/base/车站补充.txt
+!data/base/车站排除.txt
 data/base/snapshots.db*
 data/base/设置.ini
 data/base/state/

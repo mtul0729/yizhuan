@@ -41,7 +41,7 @@ describe('Android assets 白名单', () => {
   test('数据清单可选，运行态数据库默认排除', () => {
     const source = readFileSync(gradleFile, 'utf8');
     expect(source).toContain(
-      `optionalDataFiles = listOf("${DATA_MANIFEST_FILE}")`,
+      `optionalDataFiles = listOf("${DATA_MANIFEST_FILE}", "车站补充.txt", "车站排除.txt")`,
     );
     expect(source).toContain('if (includeRuntimeDb.get())');
     expect(source).toContain('include("snapshots.db")');

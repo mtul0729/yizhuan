@@ -24,11 +24,12 @@ describe('数据文件清单', () => {
       '列车时刻表.txt',
       '车次双编号.txt',
       '站台信息.txt',
-      '全国火车站列表.txt',
       '火车站经纬度.txt',
     ]);
     expect(USER_EDITABLE_DATA_FILES).toEqual(['普速卧铺规则.txt', '手动停靠站.txt']);
     expect(SEED_SYNC_DATA_FILES).toEqual([
+      '车站补充.txt',
+      '车站排除.txt',
       '同城车站-公开知识.txt',
       '假同城车站.txt',
     ]);
@@ -40,6 +41,8 @@ describe('数据文件清单', () => {
       expect(['public', 'source-required']).toContain(file.distribution);
     }
     expect(PUBLIC_DATA_FILES).toEqual([
+      '车站补充.txt',
+      '车站排除.txt',
       '同城车站-公开知识.txt',
       '假同城车站.txt',
       '普速卧铺规则.txt',
@@ -50,7 +53,6 @@ describe('数据文件清单', () => {
       '列车时刻表.txt',
       '车次双编号.txt',
       '站台信息.txt',
-      '全国火车站列表.txt',
       '火车站经纬度.txt',
       '同城车站.txt',
       '同城换乘时间.txt',

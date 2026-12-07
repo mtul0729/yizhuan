@@ -14,33 +14,19 @@ use crate::text::split_lines;
 /// 车型展示顺序；未知车型排在最后。
 pub const TYPE_ORDER: [char; 12] = ['X', 'G', 'T', 'D', 'C', 'S', 'K', 'L', 'Z', 'N', 'V', 'Y'];
 
-/// 石港城际补站清单；`update_station_files` 按同名顺序取坐标。
-pub const SHI_GANG_NAMES: [&str; 11] = [
-    "衡水北",
-    "武邑",
-    "阜城南",
-    "交河",
-    "泊头西",
-    "文庙",
-    "沧州西",
-    "沧州东",
-    "黄骅新",
-    "渤海新区西",
-    "渤海新区",
-];
-
-pub const SHI_GANG_COORDS: [(f64, f64); 11] = [
-    (115.675406, 37.745191),
-    (115.887600, 37.799000),
-    (116.144700, 37.869300),
-    (116.300600, 38.019600),
-    (116.520000, 38.060000),
-    (116.660000, 38.080000),
-    (116.845581, 38.310215),
-    (116.960000, 38.305000),
-    (117.330000, 38.370000),
-    (117.550000, 38.290000),
-    (117.750000, 38.270000),
+/// 石港城际坐标；站名成员资格由 `车站补充.txt` 维护，这里只给已知站补属性。
+pub const SHI_GANG_COORDS: [(&str, f64, f64); 11] = [
+    ("衡水北", 115.675406, 37.745191),
+    ("武邑", 115.887600, 37.799000),
+    ("阜城南", 116.144700, 37.869300),
+    ("交河", 116.300600, 38.019600),
+    ("泊头西", 116.520000, 38.060000),
+    ("文庙", 116.660000, 38.080000),
+    ("沧州西", 116.845581, 38.310215),
+    ("沧州东", 116.960000, 38.305000),
+    ("黄骅新", 117.330000, 38.370000),
+    ("渤海新区西", 117.550000, 38.290000),
+    ("渤海新区", 117.750000, 38.270000),
 ];
 
 /// 路路通解析出的单趟车；字段与 TypeScript `TimetableRecord` 对齐。
@@ -90,7 +76,6 @@ pub struct CancellationRule {
 /// 站点文件合并结果；文件写入仍由外壳完成。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StationFileUpdate {
-    pub list_text: String,
     pub coord_text: String,
     pub added: usize,
     pub missing_coord: usize,
@@ -595,24 +580,16 @@ fn to_dual_code(name: &str) -> String {
     name.to_string()
 }
 
-/// 合并站点清单与经纬度；只返回新文本和计数，写文件由外壳负责。
+/// 合并经纬度；站全集由时刻表和 `车站补充.txt` 决定，这里只补属性。
 pub fn update_station_files(
     records: &[TimetableRecord],
     add_shi_gang: bool,
-    list_text: &str,
     coord_text: &str,
+    known_stations: &HashSet<String>,
 ) -> StationFileUpdate {
-    let mut added = 0;
+    let mut added = 0usize;
     let mut missing_coord = 0;
-    let mut names: Vec<String> = Vec::new();
-    let mut seen = HashSet::new();
-    for line in split_lines(list_text) {
-        let name = line.trim();
-        if name.is_empty() || !seen.insert(name.to_string()) {
-            continue;
-        }
-        names.push(name.to_string());
-    }
+    let mut seen = known_stations.clone();
 
     let mut coords: HashMap<String, String> = HashMap::new();
     let mut coord_order: Vec<String> = Vec::new();
@@ -631,44 +608,39 @@ pub fn update_station_files(
     }
 
     if add_shi_gang {
-        for (index, name) in SHI_GANG_NAMES.iter().enumerate() {
-            if seen.insert((*name).to_string()) {
-                names.push((*name).to_string());
-                added += 1;
-            }
-            if !coords.contains_key(*name) {
-                let (lon, lat) = SHI_GANG_COORDS[index];
-                coords.insert((*name).to_string(), format!("{lon:.12},{lat:.12}"));
-                coord_order.push((*name).to_string());
+        for (name, lon, lat) in SHI_GANG_COORDS {
+            let value = format!("{lon:.12},{lat:.12}");
+            if !coords.contains_key(name) {
+                coords.insert(name.to_string(), value);
+                coord_order.push(name.to_string());
             }
         }
     }
 
+    let mut record_names: Vec<String> = Vec::new();
     for record in records {
         for line in &record.station_lines {
             let Some((name, _)) = line.split_once('\t') else {
                 continue;
             };
             let name = name.trim();
-            if name.is_empty() || !seen.insert(name.to_string()) {
+            if name.is_empty() {
                 continue;
             }
-            names.push(name.to_string());
-            added += 1;
+            if seen.insert(name.to_string()) {
+                added += 1;
+            }
+            if !record_names.iter().any(|item| item == name) {
+                record_names.push(name.to_string());
+            }
         }
     }
 
-    for name in &names {
+    for name in &record_names {
         if coords.contains_key(name) {
             continue;
         }
-        if let Some(index) = SHI_GANG_NAMES.iter().position(|item| *item == name) {
-            let (lon, lat) = SHI_GANG_COORDS[index];
-            coords.insert(name.clone(), format!("{lon:.12},{lat:.12}"));
-            coord_order.push(name.clone());
-        } else {
-            missing_coord += 1;
-        }
+        missing_coord += 1;
     }
 
     let mut out_lines = vec!["火车站名\t经纬度".to_string()];
@@ -678,7 +650,6 @@ pub fn update_station_files(
         }
     }
     StationFileUpdate {
-        list_text: join_lines(&names),
         coord_text: join_lines(&out_lines),
         added,
         missing_coord,

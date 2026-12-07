@@ -211,22 +211,24 @@ fn merges_station_files_and_fills_shi_gang_coords() {
             "衡水北\t09:00\t09:00".to_string(),
         ],
     )];
+    let known: HashSet<String> = ["甲站", "乙站"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     let update = update_station_files(
         &records,
         true,
-        "甲站\n乙站\n",
         "火车站名\t经纬度\n甲站\t1,2\n",
+        &known,
     );
-    assert_eq!(update.added, 11);
-    assert_eq!(update.missing_coord, 1);
-    assert!(update.list_text.contains("衡水北"));
+    assert_eq!(update.added, 1);
+    assert_eq!(update.missing_coord, 0);
     assert!(
         update
             .coord_text
             .contains("衡水北\t115.675406000000,37.745191000000")
     );
     assert!(update.coord_text.contains("甲站\t1,2"));
-    assert_eq!(update.list_text.matches("甲站").count(), 1);
 }
 
 #[test]

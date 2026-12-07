@@ -40,7 +40,7 @@ fn write_fixture(dir: &Path) {
          G1\n北京南\t06:30\t06:30\n上海虹桥\t12:00\t12:00\n",
     )
     .unwrap();
-    fs::write(dir.join("全国火车站列表.txt"), "北京南\n上海虹桥\n南京南\n").unwrap();
+    fs::write(dir.join("车站补充.txt"), "北京南\n上海虹桥\n南京南\n").unwrap();
     fs::write(
         dir.join("火车站经纬度.txt"),
         "北京南\t116.3\t39.8\n上海虹桥\t121.3\t31.2\n",
@@ -330,7 +330,7 @@ fn provenance_records_all_source_kinds() {
         String::from_utf8_lossy(&first.stderr)
     );
     let payload: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
-    assert!(payload["total"].as_u64().unwrap() > 5);
+    assert!(payload["total"].as_u64().unwrap() >= 5);
     let kinds: Vec<&str> = payload["rows"]
         .as_array()
         .unwrap()
@@ -514,7 +514,6 @@ fn empty_data_dir_initializes_from_lulutong_source() {
         "列车时刻表.txt",
         "车次双编号.txt",
         "站台信息.txt",
-        "全国火车站列表.txt",
         "火车站经纬度.txt",
         "数据清单.json",
     ] {

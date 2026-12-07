@@ -152,9 +152,8 @@ async fn run_search(
             options.bed_rules = Some(loaded.seat_rules.clone());
             let known: HashSet<String> = loaded
                 .timetable
-                .stations
-                .iter()
-                .map(|station| station.name.clone())
+                .display_station_names()
+                .map(str::to_string)
                 .collect();
             let city_index = train_host::data::filter_city_index(
                 train_host::data::load_city_index(&prepare_cache_dir),

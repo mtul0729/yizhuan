@@ -8,6 +8,8 @@ plugins {
 // Android 不直接引用整个 data 目录，避免 snapshots.db、上游派生数据或运行态
 // 文件进 APK。
 val publicDataFiles = listOf(
+    "车站补充.txt",
+    "车站排除.txt",
     "同城车站-公开知识.txt",
     "假同城车站.txt",
     "普速卧铺规则.txt",
@@ -18,12 +20,11 @@ val sourceRequiredDataFiles = listOf(
     "列车时刻表.txt",
     "车次双编号.txt",
     "站台信息.txt",
-    "全国火车站列表.txt",
     "火车站经纬度.txt",
     "同城车站.txt",
     "同城换乘时间.txt",
 )
-val optionalDataFiles = listOf("数据清单.json")
+val optionalDataFiles = listOf("数据清单.json", "车站补充.txt", "车站排除.txt")
 val dataDirProvider = providers.gradleProperty("dataDir")
 val configuredDataDir = dataDirProvider.orNull
 val includeSourceRequiredData = providers.gradleProperty("includeSourceRequiredData")
@@ -62,7 +63,9 @@ val stageDataAssets = tasks.register<Sync>("stageDataAssets") {
     doFirst {
         val dataRoot = configuredDataDir ?: return@doFirst
         val base = File(dataRoot, "base")
-        val missing = stagedDataFiles.filterNot { File(base, it).isFile }
+        val missing = stagedDataFiles
+            .filterNot { it in optionalDataFiles }
+            .filterNot { File(base, it).isFile }
         if (missing.isNotEmpty()) {
             throw GradleException(
                 "Android assets 缺少数据文件：${missing.joinToString()}（base=$base）。请先用 yizhuan data import 导入数据，或用 -PdataDir 指向数据目录；本机冒烟需要上游派生数据时再加 -PincludeSourceRequiredData=true。",

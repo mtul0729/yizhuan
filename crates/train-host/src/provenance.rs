@@ -187,16 +187,10 @@ pub fn build(
         .iter()
         .filter(|station| station.has_coord)
         .count();
-    for (name, detail) in [
-        (
-            "全国火车站列表.txt".to_string(),
-            format!("stations={}", timetable.stations.len()),
-        ),
-        (
-            "火车站经纬度.txt".to_string(),
-            format!("coordinates={coordinates}"),
-        ),
-    ] {
+    for (name, detail) in [(
+        "火车站经纬度.txt".to_string(),
+        format!("coordinates={coordinates}"),
+    )] {
         let entry = manifest.and_then(|value| value.files.iter().find(|file| file.name == name));
         records.push(ProvenanceRecord {
             kind: "station".into(),

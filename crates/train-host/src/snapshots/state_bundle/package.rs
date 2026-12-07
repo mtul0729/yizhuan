@@ -192,7 +192,9 @@ async fn validate_base(base_dir: &Path, state: &BundleManifest) -> Result<DataMa
         );
     }
     for name in BASE_DATA_FILES {
-        if !base_dir.join(name).is_file() {
+        if !base_dir.join(name).is_file()
+            && !crate::manifest::OPTIONAL_BASE_DATA_FILES.contains(&name)
+        {
             bail!("数据包 base/ 缺少 {name}");
         }
     }
@@ -216,6 +218,11 @@ async fn stage(layout: &Layout, temp: &Path) -> Result<()> {
         return Ok(());
     };
     for name in BASE_DATA_FILES {
+        if crate::manifest::OPTIONAL_BASE_DATA_FILES.contains(&name)
+            && !base_dir.join(name).is_file()
+        {
+            continue;
+        }
         tokio::fs::copy(base_dir.join(name), temp.join(name))
             .await
             .with_context(|| format!("复制 base/{name} 失败"))?;

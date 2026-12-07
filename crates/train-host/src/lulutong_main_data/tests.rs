@@ -51,7 +51,6 @@ fn writes_main_files_and_creates_backup() {
     fs::create_dir_all(&runtime).unwrap();
     write(&data_dir.join("列车时刻表.txt"), "old timetable");
     write(&data_dir.join("车次双编号.txt"), "old dual");
-    write(&data_dir.join("全国火车站列表.txt"), "北京南\r\n");
     write(
         &data_dir.join("火车站经纬度.txt"),
         "火车站名\t经纬度\r\n北京南\t1.000000000000,2.000000000000\r\n",
@@ -85,7 +84,7 @@ fn writes_main_files_and_creates_backup() {
     )
     .unwrap();
 
-    assert_eq!(added, 1);
+    assert_eq!(added, 2);
     let timetable = fs::read(data_dir.join("列车时刻表.txt")).unwrap();
     assert!(timetable.starts_with(&[0xef, 0xbb, 0xbf]));
     assert_eq!(&timetable[3..], b"new timetable");
@@ -99,10 +98,7 @@ fn writes_main_files_and_creates_backup() {
          # 格式：车次<Tab>站名<Tab>站台号（同一趟车的双编号会分别写入）\r\n\
          G1\t北京南\t3A\r\n"
     );
-    assert_eq!(
-        fs::read_to_string(data_dir.join("全国火车站列表.txt")).unwrap(),
-        "北京南\r\n上海虹桥\r\n"
-    );
+    assert!(!data_dir.join("全国火车站列表.txt").exists());
     assert_eq!(
         fs::read_to_string(data_dir.join("火车站经纬度.txt")).unwrap(),
         "火车站名\t经纬度\r\n北京南\t1.000000000000,2.000000000000\r\n"
@@ -138,7 +134,6 @@ fn keeps_only_the_newest_five_backups() {
     let root = temp_root("cleanup");
     let data_dir = root.0.join("data");
     fs::create_dir_all(&data_dir).unwrap();
-    write(&data_dir.join("全国火车站列表.txt"), "北京南\r\n");
     write(&data_dir.join("火车站经纬度.txt"), "火车站名\t经纬度\r\n");
     for name in [
         "20000101_000000",

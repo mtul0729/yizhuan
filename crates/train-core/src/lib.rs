@@ -60,7 +60,7 @@ pub use journey_view::{
     journey_view_text,
 };
 pub use lulutong::{
-    CancellationRule, SHI_GANG_COORDS, SHI_GANG_NAMES, StationFileUpdate, TYPE_ORDER,
+    CancellationRule, SHI_GANG_COORDS, StationFileUpdate, TYPE_ORDER,
     TimetableRecord, build_dual_numbers_text, build_timetable_text, count_timetable_file_trains,
     expand_train_display_names, is_newer_version, mark_cancelled, parse_all_buckets,
     read_cancellations, read_index_file, read_rule_file, rule_runs_on_date, try_parse_date,

@@ -840,10 +840,8 @@ fn load_station_index(
     let data = load_data(data_dir).map_err(failure)?;
     let stations: Vec<String> = data
         .timetable
-        .stations
-        .iter()
-        .map(|station| station.name.clone())
-        .filter(|name| !name.is_empty())
+        .display_station_names()
+        .map(str::to_string)
         .collect();
     let known: HashSet<String> = stations.iter().cloned().collect();
     let cities = filter_city_index(load_city_index(cache_dir), &known);
@@ -1008,9 +1006,8 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
             options.bed_rules = Some(data.seat_rules.clone());
             let known: HashSet<String> = data
                 .timetable
-                .stations
-                .iter()
-                .map(|station| station.name.clone())
+                .display_station_names()
+                .map(str::to_string)
                 .collect();
             let city_index = filter_city_index(load_city_index(&cache_root), &known);
             log::debug!(
