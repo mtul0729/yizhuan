@@ -2,6 +2,18 @@
 
 > yizhuan — 全国铁路中转换乘查询，跑在自己电脑上的单用户工具。
 
+## Android 客户端
+
+[下载 `yizhuan-0.1.23-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.23/yizhuan-0.1.23-arm64-v8a.apk)
+（约 23 MB，Android 7.0+，仅 arm64）。
+
+这是 Android 客户端的一次性发布：源码保留在
+[`packages/android/`](packages/android/README.md)，但应用已冻结，不再提供后续功能、
+兼容性维护或持续发布；F-Droid 上架暂停。APK 不含任何时刻表或站点派生数据，安装后
+需要自行配置来源明确的 `source.json`，数据来源与许可由使用者自行确认。若安装过
+其他签名的测试版，请先卸载再安装。版本、签名指纹和校验值见
+[Android 说明](packages/android/README.md)。
+
 ## 推荐用法：agent + CLI
 
 这个仓库自带项目级 skill，第一批用户不需要学命令，也不需要先启动 Web UI。克隆后
@@ -21,7 +33,8 @@ cargo build -p train-cli
 需要时同步日期快照。skill 覆盖全部 CLI 功能，包括直达、多换乘、拆段、快照盘点与同步、
 数据校验、来源盘点和时刻表更新；写入或删除数据前会先征得同意。
 
-skill 不需要安装，也不需要 Bun。Web UI 仍然是可选界面；部署方式见下文。
+skill 不需要安装，也不需要 Bun。Web UI 和 Android 客户端都是可选的图形界面；
+Android 已随这次一次性 APK 冻结，日常规划与数据维护都只需要 agent + CLI。
 
 公开仓库只包含代码、数据格式、测试，以及人工维护 / 公开知识来源的参考文件，
 不附带时刻表等上游派生数据。首次使用不需要完整数据包：配置一个返回
@@ -29,6 +42,9 @@ skill 不需要安装，也不需要 Bun。Web UI 仍然是可选界面；部署
 朋友分享的完整数据包仍然可以通过 `data import` 导入，但它只是可选的离线加速
 方式。如果还没有数据源，直接告诉 agent，它会先帮你确认数据源，再开始规划。
 
+### 可选的 Web UI
+
+如果确实需要浏览器界面，Web UI 仍可选择部署；它和 CLI 共用同一个 Rust 服务。
 把列车中转查询的思路落到 Rust 核心与本机 Axum 服务；Rust 服务是唯一后端。
 这个项目最初源于群友的讨论与灵感，在此致敬群友。浏览器只提交查询参数并渲染
 结果，不承担时刻表解析、搜索、快照同步或 12306 核验。
@@ -66,9 +82,9 @@ git clone https://gitee.com/f57ggh458d/yizhuan.git
 Gitee 镜像在 `main` 更新后自动强推，只同步代码分支和标签，不同步 Issue、
 Pull Request、Wiki 或 Release。问题与合并请求请优先提交到 GitHub。
 
-## Windows 快速开始
+## 可选：Windows 图形界面
 
-不想安装 Bun、Rust 和编译工具的话，直接到
+如果更想用浏览器界面、不想安装 Bun、Rust 和编译工具，可以直接到
 [GitHub Releases](https://github.com/mtul0729/yizhuan/releases) 下载
 `yizhuan-0.0.1-x64-setup.exe`。安装包按当前用户安装，不需要管理员权限；
 安装包没有代码签名，SmartScreen 提示“未知发布者”时点“更多信息”→“仍要运行”。
@@ -234,7 +250,7 @@ bun run smoke:web         # 浏览器冒烟：加载 → 示例查询
 bun run smoke:mobile      # 390×844 手机视口冒烟
 bun run accept:web        # 隔离数据 + 自起服务的浏览器验收（含城市出发）
 nix develop --command cargo run --release -p train-bench -- --help  # 核心搜索基准
-nix develop .#android     # Android SDK/JDK 开发环境
+nix develop .#android     # 仅在复现最后一次 Android 构建时使用（已冻结）
 ```
 
 冒烟脚本用 `CHROME_PATH` 指定的 Chromium，devShell 已设置好；也可以用同一个
@@ -371,8 +387,9 @@ yizhuan update --apply  # 写入；自动快照，校验失败回滚
 
 它不只覆盖 `search`：`direct`（只查直达）、`multi`（多换乘束搜索）、`split`
 （拆段替换）、`stations` / `stops`、`online`（余票 / 票价 / 正晚点 / 车内换座）、
-`info` / `stats`、`snapshots` 全部子命令、`update`、`data-check` 和 `provenance`
-都在 skill 里有对应的使用场景。命令输出和错误码契约见 [docs/cli.md](docs/cli.md)。
+`info` / `stats`、`snapshots` 全部子命令、`update`、`data source`、`data-check`
+和 `provenance` 都在 skill 里有对应的使用场景。命令输出和错误码契约见
+[docs/cli.md](docs/cli.md)。
 
 Codex 会从当前目录向上扫描 `.agents/skills/`，所以在仓库根目录打开 agent 即可自动
 发现，不需要安装：
@@ -392,6 +409,9 @@ skill 优先调用当前仓库构建出的 `target/debug/yizhuan`，避免误用
 仍由本仓库 CLI 给出。构建需要 Rust 工具链，不需要安装 Bun 也能查询。遇到写入或
 删除数据的命令（例如 `update --apply`、`snapshots prune`），skill 会先说明影响并
 征得同意。
+
+Web UI 和 Android 不是 skill 的运行前提，也不需要为了使用 skill 而启动或安装；
+agent 只通过 CLI 完成查询、核验和数据维护。
 
 ## 搜索算法
 
@@ -443,7 +463,7 @@ yizhuan update --apply --data-dir <数据目录>
 yizhuan update --no-temp
 ```
 
-## 部署
+## 可选：Web UI 部署
 
 本机部署只有一个 Rust 服务进程，同时提供静态文件和 `/api/*`；
 `yizhuan-web.service` 启动前会先 `cargo build --release -p train-service`。

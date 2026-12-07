@@ -1,5 +1,26 @@
 # Android 离线客户端
 
+> **状态：一次性发布，已冻结（2026-12-07）。** 这里只保留最后一次公开 APK 的
+> 源码和构建说明；F-Droid 上架暂停，不再计划功能更新、兼容性适配或持续发布。
+> 日常使用请走 CLI + agent skill，见仓库根目录的 README。
+
+公开 APK：
+[`yizhuan-0.1.23-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.23/yizhuan-0.1.23-arm64-v8a.apk)
+
+- versionName `0.1.23`，versionCode `24`；
+- 仅 `arm64-v8a`，minSdk 24（Android 7.0+）；
+- APK SHA-256：`41f8a850cd7cdf9a774c95813e1fc51c89caeb41a22e16ebf46a49ac3f9d594f`；
+- 签名证书 SHA-256：`79:07:DC:01:7A:B2:13:35:E5:21:13:34:36:A9:83:8C:07:EF:8D:4F:F5:61:4D:28:2D:10:4B:EC:BF:7B:0E:CA`。
+
+下载后可以核对哈希和签名：
+
+```bash
+sha256sum yizhuan-0.1.23-arm64-v8a.apk
+apksigner verify --print-certs yizhuan-0.1.23-arm64-v8a.apk
+```
+
+如果安装过其他签名的测试版，需要先卸载再安装本次 APK。
+
 原生 Android 壳直接调用 Rust 核心，不经过本地 HTTP 服务。应用默认不带任何
 真实时刻表数据；首次使用时由用户选择朋友分享的完整数据包目录，导入后可离线
 搜索。应用不内置任何上游数据地址，也不在后台自动拉取；只有用户保存数据源
@@ -8,7 +29,7 @@
 
 ## 构建
 
-默认构建是零数据 APK，适合分发或自建仓库：
+默认构建是零数据 APK，适合本机验证；公开分发只使用上面的一次性 release：
 
 ```bash
 nix develop .#android --command bash -lc '
@@ -54,7 +75,8 @@ PKCS12 密钥库通常不支持存储密码与密钥密码不同；遇到签名�
 或重新生成 PKCS12 时把两个密码设为相同。
 
 商店元数据位于 `fastlane/metadata/android/`，包含中英文标题、简介、完整说明
-和 versionCode 对应的更新日志。应用图标是仓库内的矢量资源，不依赖外部图片。
+和 versionCode 对应的更新日志。这些文件只保留作历史记录，Android 冻结后不再
+更新。应用图标是仓库内的矢量资源，不依赖外部图片。
 
 ## 数据
 
@@ -159,4 +181,5 @@ JVM 测试覆盖状态 reducer、DTO 解析、实际路线推导、候选匹配�
 - 覆盖离线搜索、完整数据包导入、本机数据状态，以及用户显式配置的增量或
   完整包数据源更新。
 - 不接账号、遥测、自动回流或后台自动拉取；没有用户操作时不会请求网络。
-- 后续 P1 再处理可复现 release 构建、ABI 分包和 F-Droid 自建仓库。
+- Android 客户端已冻结：不再处理新功能、兼容性适配、可复现 release 构建、
+  ABI 分包、F-Droid 自建仓库或持续发布。
