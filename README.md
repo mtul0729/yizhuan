@@ -4,7 +4,7 @@
 
 ## Android 客户端
 
-[下载 `yizhuan-0.1.23-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.23/yizhuan-0.1.23-arm64-v8a.apk)
+[下载 `yizhuan-0.1.24-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.24/yizhuan-0.1.24-arm64-v8a.apk)
 （约 23 MB，Android 7.0+，仅 arm64）。
 
 这是 Android 客户端的一次性发布：源码保留在

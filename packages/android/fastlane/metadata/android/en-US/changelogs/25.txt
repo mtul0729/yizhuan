@@ -1,0 +1,1 @@
+Collapsed journey cards now show the beginning and end of the route with a dashed connector and a prominent “expand all N segments” button, making omitted middle segments explicit.

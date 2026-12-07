@@ -5,18 +5,18 @@
 > 日常使用请走 CLI + agent skill，见仓库根目录的 README。
 
 公开 APK：
-[`yizhuan-0.1.23-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.23/yizhuan-0.1.23-arm64-v8a.apk)
+[`yizhuan-0.1.24-arm64-v8a.apk`](https://github.com/mtul0729/yizhuan/releases/download/android-v0.1.24/yizhuan-0.1.24-arm64-v8a.apk)
 
-- versionName `0.1.23`，versionCode `24`；
+- versionName `0.1.24`，versionCode `25`；
 - 仅 `arm64-v8a`，minSdk 24（Android 7.0+）；
-- APK SHA-256：`41f8a850cd7cdf9a774c95813e1fc51c89caeb41a22e16ebf46a49ac3f9d594f`；
+- APK SHA-256：`619487832d1b0a850a8846431beb367825222e900c4ed8b9ebb202b75390403e`；
 - 签名证书 SHA-256：`79:07:DC:01:7A:B2:13:35:E5:21:13:34:36:A9:83:8C:07:EF:8D:4F:F5:61:4D:28:2D:10:4B:EC:BF:7B:0E:CA`。
 
 下载后可以核对哈希和签名：
 
 ```bash
-sha256sum yizhuan-0.1.23-arm64-v8a.apk
-apksigner verify --print-certs yizhuan-0.1.23-arm64-v8a.apk
+sha256sum yizhuan-0.1.24-arm64-v8a.apk
+apksigner verify --print-certs yizhuan-0.1.24-arm64-v8a.apk
 ```
 
 如果安装过其他签名的测试版，需要先卸载再安装本次 APK。
