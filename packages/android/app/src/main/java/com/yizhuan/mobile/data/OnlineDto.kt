@@ -97,6 +97,26 @@ data class OnlinePunctualityDto(
     }
 }
 
+object TrainRunStatus {
+    const val Running = "running"
+    const val Stopped = "stopped"
+    const val Unknown = "unknown"
+}
+
+data class TrainRunStatusDto(
+    val status: String,
+) {
+    val isRunning: Boolean get() = status == TrainRunStatus.Running
+    val isStopped: Boolean get() = status == TrainRunStatus.Stopped
+
+    companion object {
+        fun parse(rawJson: String): TrainRunStatusDto {
+            val body = JSONObject(rawJson)
+            return TrainRunStatusDto(body.optString("status"))
+        }
+    }
+}
+
 private fun parseAvailability(json: JSONObject): OnlineAvailabilityDto = OnlineAvailabilityDto(
     status = json.optString("status"),
     from = json.optString("from"),

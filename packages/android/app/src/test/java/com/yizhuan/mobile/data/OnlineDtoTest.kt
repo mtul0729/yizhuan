@@ -68,6 +68,17 @@ class OnlineDtoTest {
     }
 
     @Test
+    fun `parses train run status payload`() {
+        val running = TrainRunStatusDto.parse("""{"status":"running"}""")
+        val stopped = TrainRunStatusDto.parse("""{"status":"stopped"}""")
+        val unknown = TrainRunStatusDto.parse("""{"status":"unknown"}""")
+
+        assertTrue(running.isRunning)
+        assertTrue(stopped.isStopped)
+        assertEquals(TrainRunStatus.Unknown, unknown.status)
+    }
+
+    @Test
     fun `leg key includes all query dimensions`() {
         assertEquals(
             "G1\u00012026-12-07\u0001北京南\u0001上海虹桥",

@@ -68,6 +68,7 @@ internal fun OnlineLegSection(
             } else {
                 OnlineResult(
                     result = result,
+                    runStatus = ui?.runStatus.orEmpty(),
                     collapsed = collapsed,
                     onToggleCollapsed = onToggleCollapsed,
                     onRefresh = { onQuery(leg) },
@@ -148,12 +149,13 @@ private fun OnlineFailure(message: String, onRetry: () -> Unit) {
 @Composable
 private fun OnlineResult(
     result: OnlineEnhancementDto,
+    runStatus: String,
     collapsed: Boolean,
     onToggleCollapsed: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val availability = result.availability
-    val presentation = availability.presentation()
+    val presentation = availability.presentation(runStatus)
     OnlinePanel {
         Row(
             modifier = Modifier

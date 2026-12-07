@@ -52,6 +52,7 @@ import com.yizhuan.mobile.state.candidateFilterKey
 import com.yizhuan.mobile.state.candidateFilterOptions
 import com.yizhuan.mobile.state.destinationCandidateFilterOptions
 import com.yizhuan.mobile.state.filterJourneysByAvailability
+import com.yizhuan.mobile.state.filterNotRunningJourneys
 import com.yizhuan.mobile.state.filterResultJourneys
 import com.yizhuan.mobile.state.journeyAvailabilityStats
 import com.yizhuan.mobile.state.journeyLegs
@@ -164,18 +165,22 @@ fun SearchResults(
             destinationStation = toFilter,
         )
     }
-    val availabilityStats = remember(filtered, onlineByLeg) {
-        journeyAvailabilityStats(filtered, onlineByLeg)
+    val runningJourneys = remember(filtered, onlineByLeg) {
+        filterNotRunningJourneys(filtered, onlineByLeg)
     }
-    val availabilityFiltered = remember(filtered, onlyAvailable, onlineByLeg) {
+    val removedNotRunning = filtered.size - runningJourneys.size
+    val availabilityStats = remember(runningJourneys, onlineByLeg) {
+        journeyAvailabilityStats(runningJourneys, onlineByLeg)
+    }
+    val availabilityFiltered = remember(runningJourneys, onlyAvailable, onlineByLeg) {
         if (onlyAvailable) {
-            filterJourneysByAvailability(filtered, onlineByLeg)
+            filterJourneysByAvailability(runningJourneys, onlineByLeg)
         } else {
-            filtered
+            runningJourneys
         }
     }
-    val verifyLegs = remember(filtered) {
-        filtered
+    val verifyLegs = remember(runningJourneys) {
+        runningJourneys
             .flatMap(::journeyLegs)
             .distinctBy(JourneyLegDto::onlineKey)
     }
@@ -247,7 +252,7 @@ fun SearchResults(
                 onRelaxTransfer = onRelaxTransfer,
             )
         } else {
-            if (filtered.isNotEmpty()) {
+            if (runningJourneys.isNotEmpty()) {
                 JourneySortBar(
                     field = sortField,
                     direction = sortDirection,
@@ -302,6 +307,7 @@ fun SearchResults(
             }
             AvailabilityFilterSection(
                 stats = availabilityStats,
+                removedNotRunning = removedNotRunning,
                 onlyAvailable = onlyAvailable,
                 onToggleOnlyAvailable = { onlyAvailable = it },
                 verification = onlineVerification,
@@ -312,6 +318,11 @@ fun SearchResults(
             )
             if (filtered.isEmpty()) {
                 FilterEmptyState()
+            } else if (runningJourneys.isEmpty()) {
+                NotRunningEmptyState(
+                    removedNotRunning = removedNotRunning,
+                    onOpenSettings = onOpenSettings,
+                )
             } else if (onlyAvailable && availabilityFiltered.isEmpty()) {
                 AvailabilityEmptyState(
                     stats = availabilityStats,

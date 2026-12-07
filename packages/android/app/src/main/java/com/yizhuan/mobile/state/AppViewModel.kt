@@ -13,6 +13,8 @@ import com.yizhuan.mobile.data.OnlineEnhancementDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
 import com.yizhuan.mobile.data.StationSuggestion
+import com.yizhuan.mobile.data.TrainRunStatus
+import com.yizhuan.mobile.data.TrainRunStatusDto
 import com.yizhuan.mobile.data.onlineKey
 import com.yizhuan.mobile.data.onlineLegKey
 import com.yizhuan.mobile.data.parseStationSuggestions
@@ -1069,24 +1071,7 @@ class AppViewModel(
             )
         }
         onlineExecutor.execute {
-            val next = try {
-                val raw = ffi.queryOnline(
-                    leg.trainCode,
-                    serviceDate,
-                    leg.fromStation,
-                    leg.toStation,
-                )
-                LegOnlineUi(
-                    status = OnlineStatus.Loaded,
-                    result = OnlineEnhancementDto.parse(raw),
-                )
-            } catch (error: Exception) {
-                Log.e("yizhuan", "online query failed", error)
-                LegOnlineUi(
-                    status = OnlineStatus.Failed,
-                    error = errorText(error),
-                )
-            }
+            val next = loadLegOnline(leg, serviceDate, ONLINE_QUERY_TIMEOUT_MS)
             if (epoch != onlineEpoch) return@execute
             mutableUiState.update {
                 it.copy(onlineByLeg = it.onlineByLeg + (key to next))
@@ -1154,25 +1139,11 @@ class AppViewModel(
                 val remainingMs = (deadline - System.nanoTime()) / 1_000_000
                 if (remainingMs <= 0) break
                 val key = leg.onlineKey()
-                val next = try {
-                    val raw = ffi.queryOnlineWithTimeout(
-                        leg.trainCode,
-                        leg.onlineDate.ifBlank { leg.serviceDate },
-                        leg.fromStation,
-                        leg.toStation,
-                        remainingMs.coerceIn(1, ONLINE_QUERY_TIMEOUT_MS).toInt().toUInt(),
-                    )
-                    LegOnlineUi(
-                        status = OnlineStatus.Loaded,
-                        result = OnlineEnhancementDto.parse(raw),
-                    )
-                } catch (error: Exception) {
-                    Log.e("yizhuan", "batch online query failed", error)
-                    LegOnlineUi(
-                        status = OnlineStatus.Failed,
-                        error = errorText(error),
-                    )
-                }
+                val next = loadLegOnline(
+                    leg,
+                    leg.onlineDate.ifBlank { leg.serviceDate },
+                    remainingMs.coerceIn(1, ONLINE_QUERY_TIMEOUT_MS),
+                )
                 if (epoch != onlineVerificationEpoch || searchEpoch != onlineEpoch) {
                     return@execute
                 }
@@ -1252,8 +1223,66 @@ class AppViewModel(
         }
     }
 
+    /**
+     * 取一段余票；结果不是 `ok` 时再查 12306 开行日历。
+     *
+     * 只有开行状态能确认 `stopped` 时才允许方案被剔除，网络失败或未知状态
+     * 只保留为查询失败，不能当成“未开行”。
+     */
+    private fun loadLegOnline(
+        leg: JourneyLegDto,
+        serviceDate: String,
+        timeoutMs: Long,
+    ): LegOnlineUi {
+        val ticket = try {
+            val raw = if (timeoutMs >= ONLINE_QUERY_TIMEOUT_MS) {
+                ffi.queryOnline(
+                    leg.trainCode,
+                    serviceDate,
+                    leg.fromStation,
+                    leg.toStation,
+                )
+            } else {
+                ffi.queryOnlineWithTimeout(
+                    leg.trainCode,
+                    serviceDate,
+                    leg.fromStation,
+                    leg.toStation,
+                    timeoutMs.coerceIn(1, ONLINE_QUERY_TIMEOUT_MS).toInt().toUInt(),
+                )
+            }
+            LegOnlineUi(
+                status = OnlineStatus.Loaded,
+                result = OnlineEnhancementDto.parse(raw),
+            )
+        } catch (error: Exception) {
+            Log.e("yizhuan", "online query failed", error)
+            LegOnlineUi(
+                status = OnlineStatus.Failed,
+                error = errorText(error),
+            )
+        }
+        if (ticket.status == OnlineStatus.Loaded && ticket.result?.availability?.status == "ok") {
+            return ticket
+        }
+        val runStatus = try {
+            TrainRunStatusDto.parse(
+                ffi.trainRunStatus(
+                    leg.trainCode,
+                    serviceDate,
+                    timeoutMs.coerceIn(500, ONLINE_QUERY_TIMEOUT_MS).toInt().toUInt(),
+                ),
+            ).status
+        } catch (error: Exception) {
+            Log.e("yizhuan", "train run status query failed", error)
+            TrainRunStatus.Unknown
+        }
+        return ticket.copy(runStatus = runStatus)
+    }
+
     fun setOnlineConsent(enabled: Boolean) {
         if (mutableUiState.value.busy) return
+        val wasEnabled = mutableUiState.value.onlineConsent.enabled
         executor.execute {
             val next = try {
                 parseOnlineConsent(ffi.setOnlineConsent(enabled))
@@ -1264,6 +1293,13 @@ class AppViewModel(
                 )
             }
             mutableUiState.update { it.copy(onlineConsent = next) }
+            if (!wasEnabled && next.enabled && next.error == null) {
+                val legs = mutableUiState.value.searchOutcome?.views
+                    ?.flatMap(::journeyLegs)
+                    ?.distinctBy(JourneyLegDto::onlineKey)
+                    .orEmpty()
+                if (legs.isNotEmpty()) verifyOnline(legs)
+            }
         }
     }
 

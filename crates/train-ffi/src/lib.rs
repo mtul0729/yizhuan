@@ -297,6 +297,22 @@ impl TrainFfi {
         })
     }
 
+    /// 查询单趟车在乘车日是否开行；返回 `{"status":"running|stopped|unknown"}`。
+    ///
+    /// 用于结果页在逐段核验余票后剔除 12306 已确认当日不开行的方案。
+    /// 只有用户显式开启在线查询后才联网；超时或网络失败返回 `unknown`。
+    pub fn train_run_status(
+        &self,
+        train: String,
+        date: String,
+        timeout_ms: u32,
+    ) -> Result<String, FfiError> {
+        timed("run-status", || {
+            online_consent::ensure_enabled_sync(&self.data_dir).map_err(FfiError::new)?;
+            online::train_run_status(&self.data_dir, &train, &date, timeout_ms)
+        })
+    }
+
     /// 返回在线查询开关状态；默认关闭。
     pub fn online_consent_status(&self) -> Result<String, FfiError> {
         online_consent_status(&self.data_dir)

@@ -3,6 +3,7 @@ package com.yizhuan.mobile.ui.search
 import com.yizhuan.mobile.data.OnlineAvailabilityDto
 import com.yizhuan.mobile.data.OnlinePunctualityDto
 import com.yizhuan.mobile.data.OnlineSeatDto
+import com.yizhuan.mobile.data.TrainRunStatus
 import com.yizhuan.mobile.data.isSeatAvailable
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
@@ -72,6 +73,28 @@ class OnlineFormattersTest {
     }
 
     @Test
+    fun `not found distinguishes running from stopped trains`() {
+        val notFound = availability(
+            status = "unavailable",
+            reason = "notFound",
+            message = "该日期未查到本次列车余票信息",
+        )
+
+        assertEquals(
+            AvailabilityPresentation(AvailabilityTone.Empty, "可能未开售"),
+            notFound.presentation(runStatus = TrainRunStatus.Running),
+        )
+        assertEquals(
+            AvailabilityPresentation(AvailabilityTone.Unavailable, "当日未开行"),
+            notFound.presentation(runStatus = TrainRunStatus.Stopped),
+        )
+        assertEquals(
+            AvailabilityPresentation(AvailabilityTone.Unavailable, "暂不可用"),
+            notFound.presentation(runStatus = TrainRunStatus.Unknown),
+        )
+    }
+
+    @Test
     fun `punctuality summary stays compact`() {
         assertEquals("正点", punctuality(delayMinutes = 0).compactSummary())
         assertEquals("晚点 12 分钟", punctuality(delayMinutes = 12).compactSummary())
@@ -126,12 +149,13 @@ class OnlineFormattersTest {
     private fun availability(
         status: String = "ok",
         items: List<OnlineSeatDto> = emptyList(),
+        reason: String = "",
         message: String = "",
     ): OnlineAvailabilityDto = OnlineAvailabilityDto(
         status = status,
         from = "北京南",
         to = "上海虹桥",
-        reason = "",
+        reason = reason,
         exchange = null,
         items = items,
         message = message,

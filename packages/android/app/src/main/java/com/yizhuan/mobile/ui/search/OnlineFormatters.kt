@@ -3,6 +3,7 @@ package com.yizhuan.mobile.ui.search
 import com.yizhuan.mobile.data.OnlineAvailabilityDto
 import com.yizhuan.mobile.data.OnlinePunctualityDto
 import com.yizhuan.mobile.data.OnlineSeatDto
+import com.yizhuan.mobile.data.TrainRunStatus
 import com.yizhuan.mobile.data.formatOnlineNumber
 import com.yizhuan.mobile.data.isSeatAvailable
 import java.text.ParsePosition
@@ -24,8 +25,16 @@ internal data class AvailabilityPresentation(
     val label: String,
 )
 
-internal fun OnlineAvailabilityDto.presentation(): AvailabilityPresentation {
+internal fun OnlineAvailabilityDto.presentation(
+    runStatus: String = "",
+): AvailabilityPresentation {
     if (status != "ok") {
+        if (runStatus == TrainRunStatus.Stopped) {
+            return AvailabilityPresentation(AvailabilityTone.Unavailable, "当日未开行")
+        }
+        if (runStatus == TrainRunStatus.Running && reason == "notFound") {
+            return AvailabilityPresentation(AvailabilityTone.Empty, "可能未开售")
+        }
         return AvailabilityPresentation(AvailabilityTone.Unavailable, "暂不可用")
     }
     if (items.isEmpty()) {

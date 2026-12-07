@@ -156,13 +156,24 @@ pub trait ServiceStatusStore: Send {
 
 /// 查询某趟车在服务日是否开行；网络失败或未收录返回 `Unknown`。
 pub fn check_train_running(origins: &UpstreamOrigins, code: &str, service_date: &str) -> RunStatus {
+    check_train_running_with_timeout(origins, code, service_date, REQUEST_TIMEOUT_MS)
+}
+
+/// 与 [`check_train_running`] 相同，但由调用方限定单次网络请求的等待时间。
+pub fn check_train_running_with_timeout(
+    origins: &UpstreamOrigins,
+    code: &str,
+    service_date: &str,
+    timeout_ms: u64,
+) -> RunStatus {
     let Ok(url) = origins.mobile_url(DIAGRAM_PATH) else {
         return RunStatus::Unknown;
     };
     let Ok(referer) = origins.web_referer() else {
         return RunStatus::Unknown;
     };
-    let mut post = |url: &str, body: &str| request_text(url, body, &referer);
+    let mut post =
+        |url: &str, body: &str| request_text_with_timeout(url, body, &referer, timeout_ms);
     check_train_running_with(&url, code, service_date, &mut post)
 }
 
@@ -674,10 +685,15 @@ fn json_string(value: Option<&Value>) -> String {
         .to_string()
 }
 
-fn request_text(url: &str, body: &str, referer: &str) -> Result<String, String> {
+fn request_text_with_timeout(
+    url: &str,
+    body: &str,
+    referer: &str,
+    timeout_ms: u64,
+) -> Result<String, String> {
     let response = http_client::shared()
         .post(url)
-        .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        .timeout(Duration::from_millis(timeout_ms.max(1)))
         .header(
             "Content-Type",
             "application/x-www-form-urlencoded; charset=UTF-8",

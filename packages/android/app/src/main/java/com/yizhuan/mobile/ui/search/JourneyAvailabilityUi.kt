@@ -34,8 +34,10 @@ internal fun journeyAvailabilityLabel(availability: JourneyAvailability): String
         JourneyAvailability.Available -> "全程有票"
         JourneyAvailability.Partial -> "部分有票"
         JourneyAvailability.SoldOut -> "无票"
+        JourneyAvailability.NoTickets -> "未查到余票"
         JourneyAvailability.Unverified -> "待核验"
         JourneyAvailability.Failed -> "核验失败"
+        JourneyAvailability.NotRunning -> "当日不开行"
     }
 
 @Composable
@@ -48,7 +50,9 @@ internal fun JourneyAvailabilityBadge(summary: JourneyOnlineSummary) {
         JourneyAvailability.Partial ->
             extended.dateContainer to extended.onDateContainer
 
-        JourneyAvailability.Unverified ->
+        JourneyAvailability.NoTickets,
+        JourneyAvailability.Unverified,
+        JourneyAvailability.NotRunning ->
             MaterialTheme.colorScheme.surfaceVariant to
                 MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -74,6 +78,7 @@ internal fun JourneyAvailabilityBadge(summary: JourneyOnlineSummary) {
 @Composable
 internal fun AvailabilityFilterSection(
     stats: JourneyAvailabilityStats,
+    removedNotRunning: Int,
     onlyAvailable: Boolean,
     onToggleOnlyAvailable: (Boolean) -> Unit,
     verification: OnlineVerificationUi,
@@ -115,6 +120,20 @@ internal fun AvailabilityFilterSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (stats.noTicketsJourneys > 0) {
+            Text(
+                text = "未查到余票 ${stats.noTicketsJourneys} 个方案（可能尚未开售）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (removedNotRunning > 0) {
+            Text(
+                text = "已按 12306 开行日历剔除 $removedNotRunning 个当日不开行的方案",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -202,7 +221,8 @@ internal fun AvailabilityEmptyState(
                         "才会出现在“只看有票”里。"
                 } else {
                     "其中售罄 ${stats.soldOutJourneys} 个、部分有票 " +
-                        "${stats.partialJourneys} 个、查询失败 ${stats.failedJourneys} 个。"
+                        "${stats.partialJourneys} 个、未查到余票 " +
+                        "${stats.noTicketsJourneys} 个、查询失败 ${stats.failedJourneys} 个。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -239,6 +259,39 @@ internal fun AvailabilityEmptyState(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NotRunningEmptyState(
+    removedNotRunning: Int,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "当日不开行的方案已全部剔除",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = "12306 开行日历确认 $removedNotRunning 个方案在乘车日不开行，" +
+                    "这些方案不会显示，也不计入查询失败。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            TextButton(onClick = onOpenSettings) {
+                Text("查看联网设置")
             }
         }
     }

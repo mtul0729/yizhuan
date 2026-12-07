@@ -8,6 +8,7 @@ import com.yizhuan.mobile.data.OnlineAvailabilityDto
 import com.yizhuan.mobile.data.OnlineEnhancementDto
 import com.yizhuan.mobile.data.OnlinePunctualityDto
 import com.yizhuan.mobile.data.OnlineSeatDto
+import com.yizhuan.mobile.data.TrainRunStatus
 import com.yizhuan.mobile.data.onlineLegKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,6 +143,118 @@ class JourneyAvailabilityTest {
         )
     }
 
+    @Test
+    fun `confirmed stopped leg marks the journey as not running`() {
+        val view = view(leg("C6902", "电白", "广州南"))
+        val online = mapOf(
+            online(
+                "C6902",
+                "电白",
+                "广州南",
+                count = "",
+                status = "unavailable",
+                reason = "notFound",
+                runStatus = TrainRunStatus.Stopped,
+            ),
+        )
+
+        assertEquals(
+            JourneyAvailability.NotRunning,
+            journeyOnlineSummary(view, online).availability,
+        )
+    }
+
+    @Test
+    fun `running without tickets is not counted as a query failure`() {
+        val view = view(leg("C6902", "电白", "广州南"))
+        val online = mapOf(
+            online(
+                "C6902",
+                "电白",
+                "广州南",
+                count = "",
+                status = "unavailable",
+                reason = "notFound",
+                runStatus = TrainRunStatus.Running,
+            ),
+        )
+
+        val summary = journeyOnlineSummary(view, online)
+        val stats = journeyAvailabilityStats(listOf(view), online)
+
+        assertEquals(JourneyAvailability.NoTickets, summary.availability)
+        assertFalse(summary.verified)
+        assertEquals(1, stats.noTicketsJourneys)
+        assertEquals(0, stats.failedJourneys)
+    }
+
+    @Test
+    fun `unknown run status keeps the leg as failed`() {
+        val view = view(leg("C6902", "电白", "广州南"))
+        val online = mapOf(
+            online(
+                "C6902",
+                "电白",
+                "广州南",
+                count = "",
+                status = "unavailable",
+                reason = "notFound",
+                runStatus = TrainRunStatus.Unknown,
+            ),
+        )
+
+        assertEquals(
+            JourneyAvailability.Failed,
+            journeyOnlineSummary(view, online).availability,
+        )
+    }
+
+    @Test
+    fun `filters confirmed not running journeys but keeps unknown and no tickets`() {
+        val stopped = view(leg("C6902", "电白", "广州南"))
+        val noTickets = view(leg("C6906", "电白", "广州南"))
+        val unknown = view(leg("C6914", "电白", "广州南"))
+        val online = mapOf(
+            online(
+                "C6902",
+                "电白",
+                "广州南",
+                count = "",
+                status = "unavailable",
+                reason = "notFound",
+                runStatus = TrainRunStatus.Stopped,
+            ),
+            online(
+                "C6906",
+                "电白",
+                "广州南",
+                count = "",
+                status = "unavailable",
+                reason = "notFound",
+                runStatus = TrainRunStatus.Running,
+            ),
+            online(
+                "C6914",
+                "电白",
+                "广州南",
+                count = "",
+                status = "unavailable",
+                reason = "notFound",
+                runStatus = TrainRunStatus.Unknown,
+            ),
+        )
+
+        val remaining = filterNotRunningJourneys(
+            listOf(stopped, noTickets, unknown),
+            online,
+        )
+
+        assertEquals(
+            listOf("C6906", "C6914"),
+            remaining.map { (it.lines.first() as JourneyLineDto.Leg).leg.trainCode },
+        )
+    }
+
     private fun view(vararg legs: JourneyLegDto): JourneyViewDto {
         val lines = legs.map { JourneyLineDto.Leg(it) } +
             JourneyLineDto.Arrive("终点", 600, "10:00")
@@ -200,10 +313,14 @@ class JourneyAvailabilityTest {
         count: String,
         price: Double? = 100.0,
         date: String = travelDate,
+        status: String = "ok",
+        reason: String = "",
+        runStatus: String = "",
     ): Pair<String, LegOnlineUi> = onlineLegKey(code, date, from, to) to
         LegOnlineUi(
-            OnlineStatus.Loaded,
-            result(code, from, to, count, price, date),
+            status = OnlineStatus.Loaded,
+            result = result(code, from, to, count, price, date, status, reason),
+            runStatus = runStatus,
         )
 
     private fun result(
@@ -214,6 +331,7 @@ class JourneyAvailabilityTest {
         price: Double? = 100.0,
         date: String = travelDate,
         status: String = "ok",
+        reason: String = "",
     ): OnlineEnhancementDto = OnlineEnhancementDto(
         train = code,
         date = date,
@@ -222,7 +340,7 @@ class JourneyAvailabilityTest {
             status = status,
             from = from,
             to = to,
-            reason = "",
+            reason = reason,
             exchange = null,
             items = listOf(OnlineSeatDto("二等座", count, price, null)),
             message = "",

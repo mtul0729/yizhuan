@@ -3,6 +3,7 @@ package com.yizhuan.mobile.state
 import com.yizhuan.mobile.data.JourneyLineDto
 import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.data.JourneyViewDto
+import com.yizhuan.mobile.data.TrainRunStatus
 import com.yizhuan.mobile.data.isSeatAvailable
 import com.yizhuan.mobile.data.onlineKey
 
@@ -10,8 +11,10 @@ enum class JourneyAvailability {
     Available,
     Partial,
     SoldOut,
+    NoTickets,
     Unverified,
     Failed,
+    NotRunning,
 }
 
 data class JourneyOnlineSummary(
@@ -27,6 +30,7 @@ data class JourneyAvailabilityStats(
     val pendingJourneys: Int,
     val partialJourneys: Int,
     val soldOutJourneys: Int,
+    val noTicketsJourneys: Int,
     val failedJourneys: Int,
     val pendingLegs: Int,
     val totalLegs: Int,
@@ -38,10 +42,22 @@ fun journeyLegs(view: JourneyViewDto): List<JourneyLegDto> =
     view.lines.filterIsInstance<JourneyLineDto.Leg>().map { it.leg }
 
 fun needsOnlineVerification(ui: LegOnlineUi?): Boolean =
-    ui == null ||
-        ui.status == OnlineStatus.Idle ||
-        ui.status == OnlineStatus.Failed ||
-        (ui.status == OnlineStatus.Loaded && ui.result?.availability?.status != "ok")
+    when {
+        ui == null || ui.status == OnlineStatus.Idle || ui.status == OnlineStatus.Failed -> true
+        ui.status != OnlineStatus.Loaded -> false
+        ui.runStatus == TrainRunStatus.Stopped -> false
+        else -> {
+            val availability = ui.result?.availability
+            availability == null ||
+                (
+                    availability.status != "ok" &&
+                        !(
+                            availability.reason == "notFound" &&
+                                ui.runStatus == TrainRunStatus.Running
+                            )
+                    )
+        }
+    }
 
 /**
  * 方案只有在每一段都拿到 `ok` 结果后才能判定余票。
@@ -64,6 +80,8 @@ fun journeyOnlineSummary(
     }
     var unverified = false
     var failed = false
+    var noTickets = false
+    var notRunning = false
     var availableLegs = 0
     var verifiedLegs = 0
     for (leg in legs) {
@@ -73,11 +91,21 @@ fun journeyOnlineSummary(
                 unverified = true
             }
 
+            ui.runStatus == TrainRunStatus.Stopped -> notRunning = true
             ui.status == OnlineStatus.Failed -> failed = true
             else -> {
                 val result = ui.result
-                if (result == null || result.availability.status != "ok") {
+                if (result == null) {
                     failed = true
+                } else if (result.availability.status != "ok") {
+                    if (
+                        result.availability.reason == "notFound" &&
+                        ui.runStatus == TrainRunStatus.Running
+                    ) {
+                        noTickets = true
+                    } else {
+                        failed = true
+                    }
                 } else {
                     verifiedLegs += 1
                     if (result.availability.items.any { it.isSeatAvailable() }) {
@@ -89,8 +117,10 @@ fun journeyOnlineSummary(
     }
     val verified = !unverified && !failed && verifiedLegs == legs.size
     val availability = when {
+        notRunning -> JourneyAvailability.NotRunning
         unverified -> JourneyAvailability.Unverified
         failed -> JourneyAvailability.Failed
+        noTickets -> JourneyAvailability.NoTickets
         availableLegs == legs.size -> JourneyAvailability.Available
         availableLegs > 0 -> JourneyAvailability.Partial
         else -> JourneyAvailability.SoldOut
@@ -110,6 +140,19 @@ fun filterJourneysByAvailability(
     journeyOnlineSummary(view, onlineByLeg).availability == JourneyAvailability.Available
 }
 
+/**
+ * 丢弃已确认当日不开行的方案。
+ *
+ * 只有开行日历明确返回 `stopped` 时才会得出 [JourneyAvailability.NotRunning]；
+ * 未核验、查询失败或开行状态未知的方案都会保留。
+ */
+fun filterNotRunningJourneys(
+    views: List<JourneyViewDto>,
+    onlineByLeg: Map<String, LegOnlineUi>,
+): List<JourneyViewDto> = views.filter { view ->
+    journeyOnlineSummary(view, onlineByLeg).availability != JourneyAvailability.NotRunning
+}
+
 fun journeyAvailabilityStats(
     views: List<JourneyViewDto>,
     onlineByLeg: Map<String, LegOnlineUi>,
@@ -118,6 +161,7 @@ fun journeyAvailabilityStats(
     var pending = 0
     var partial = 0
     var soldOut = 0
+    var noTickets = 0
     var failed = 0
     views.forEach { view ->
         when (journeyOnlineSummary(view, onlineByLeg).availability) {
@@ -125,7 +169,9 @@ fun journeyAvailabilityStats(
             JourneyAvailability.Unverified -> pending += 1
             JourneyAvailability.Partial -> partial += 1
             JourneyAvailability.SoldOut -> soldOut += 1
+            JourneyAvailability.NoTickets -> noTickets += 1
             JourneyAvailability.Failed -> failed += 1
+            JourneyAvailability.NotRunning -> Unit
         }
     }
     val legs = views
@@ -137,6 +183,7 @@ fun journeyAvailabilityStats(
         pendingJourneys = pending,
         partialJourneys = partial,
         soldOutJourneys = soldOut,
+        noTicketsJourneys = noTickets,
         failedJourneys = failed,
         pendingLegs = legs.count {
             needsOnlineVerification(onlineByLeg[it.onlineKey()])

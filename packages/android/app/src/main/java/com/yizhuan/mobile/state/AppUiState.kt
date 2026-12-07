@@ -71,6 +71,7 @@ data class LegOnlineUi(
     val status: OnlineStatus = OnlineStatus.Idle,
     val result: OnlineEnhancementDto? = null,
     val error: String? = null,
+    val runStatus: String = "",
 )
 
 data class OnlineVerificationUi(
