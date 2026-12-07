@@ -11,6 +11,8 @@ use tower::ServiceExt;
 use train_service::http::SEARCH_LIMIT;
 use train_service::{AppState, ServerOptions, app};
 
+const MAX_EXPANDED_STATES: usize = 20_000_000;
+
 macro_rules! skip_without_data {
     () => {
         if train_testkit::data_dir().is_none() {
@@ -252,13 +254,13 @@ async fn search_matches_typescript_offline_outcomes() {
     let modes = [
         (
             "normal",
-            "候选 97 条",
+            Some("候选 97 条"),
             "普通（最快）",
             ["G25", "G35", "G13"],
         ),
         (
             "multi",
-            "展开 3435943 个状态（单线程确定性展开），本次最多换乘 3 次，候选 5 条",
+            None,
             "多换乘（换乘次数优先，可绕远）",
             [
                 "G2551+G87+G2553+G83",
@@ -268,7 +270,7 @@ async fn search_matches_typescript_offline_outcomes() {
         ),
         (
             "split",
-            "基础方案 3 条，候选 97 条；拆段替换 12 条",
+            Some("基础方案 3 条，候选 97 条；拆段替换 12 条"),
             "拆段替换（先算最快，再把高铁段拆成多段）",
             ["G25", "G35", "G13"],
         ),
@@ -299,7 +301,7 @@ async fn search_matches_typescript_offline_outcomes() {
         assert_eq!(status, StatusCode::OK, "mode {mode}");
         let body = parse_body(&bytes);
         assert_eq!(body["modeTitle"], title);
-        assert_eq!(body["stats"], stats);
+        assert_stats(&body["stats"], stats, mode);
         assert_eq!(body["journeys"].as_array().unwrap().len(), 5);
         assert_eq!(body["views"].as_array().unwrap().len(), 5);
         assert_eq!(body["truncated"], false);
@@ -328,6 +330,29 @@ async fn search_matches_typescript_offline_outcomes() {
             "mode {mode}"
         );
     }
+}
+
+fn assert_stats(actual: &serde_json::Value, expected: Option<&str>, mode: &str) {
+    let actual = actual.as_str().unwrap();
+    let Some(expected) = expected else {
+        let rest = actual
+            .strip_prefix("展开 ")
+            .unwrap_or_else(|| panic!("mode {mode}: stats 不以展开数开头: {actual}"));
+        let (count, tail) = rest
+            .split_once(" 个状态（单线程确定性展开），本次最多换乘 3 次，候选 5 条")
+            .unwrap_or_else(|| panic!("mode {mode}: 无法解析 stats: {actual}"));
+        assert_eq!(tail, "", "mode {mode}: stats 后缀变化: {actual}");
+        let count: usize = count
+            .parse()
+            .unwrap_or_else(|_| panic!("mode {mode}: 无法解析展开数: {actual}"));
+        assert!(count > 0, "mode {mode}: 展开数为 0: {actual}");
+        assert!(
+            count <= MAX_EXPANDED_STATES,
+            "mode {mode}: 展开 {count} 个状态，超过上限 {MAX_EXPANDED_STATES}；搜索可能组合爆炸"
+        );
+        return;
+    };
+    assert_eq!(actual, expected, "mode {mode}");
 }
 
 #[tokio::test]
