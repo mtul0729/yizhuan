@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -38,6 +39,9 @@ import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.StationOption
 import com.yizhuan.mobile.data.stationFilters
 import com.yizhuan.mobile.state.CandidateFilterOption
+import com.yizhuan.mobile.state.JourneySort
+import com.yizhuan.mobile.state.JourneySortDirection
+import com.yizhuan.mobile.state.JourneySortField
 import com.yizhuan.mobile.state.LegOnlineUi
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.candidateDisplayName
@@ -45,8 +49,10 @@ import com.yizhuan.mobile.state.candidateFilterKey
 import com.yizhuan.mobile.state.candidateFilterOptions
 import com.yizhuan.mobile.state.destinationCandidateFilterOptions
 import com.yizhuan.mobile.state.filterResultJourneys
+import com.yizhuan.mobile.state.journeySortDirectionText
 import com.yizhuan.mobile.state.queryCandidateSummary
 import com.yizhuan.mobile.state.searchedCandidateSummary
+import com.yizhuan.mobile.state.sortJourneyViews
 
 @Composable
 fun SearchResults(
@@ -81,8 +87,15 @@ fun SearchResults(
     var toFilter by rememberSaveable(resultKey) {
         mutableStateOf<String?>(null)
     }
+    var sortFieldName by rememberSaveable(resultKey) {
+        mutableStateOf(JourneySortField.Duration.name)
+    }
+    var sortDirectionName by rememberSaveable(resultKey) {
+        mutableStateOf(JourneySortDirection.Asc.name)
+    }
     var showFromDialog by remember { mutableStateOf(false) }
     var showToDialog by remember { mutableStateOf(false) }
+    var showSortDialog by remember { mutableStateOf(false) }
 
     val originCandidateOptions = remember(outcome.views, originCandidates) {
         candidateFilterOptions(outcome.views, originCandidates)
@@ -119,6 +132,15 @@ fun SearchResults(
             destinationCandidate = null,
             originStation = fromFilter,
             destinationStation = toFilter,
+        )
+    }
+    val sortField = JourneySortField.fromName(sortFieldName)
+    val sortDirection = JourneySortDirection.fromName(sortDirectionName)
+    val sorted = remember(filtered, onlineByLeg, sortFieldName, sortDirectionName) {
+        sortJourneyViews(
+            views = filtered,
+            onlineByLeg = onlineByLeg,
+            sort = JourneySort(field = sortField, direction = sortDirection),
         )
     }
 
@@ -175,6 +197,20 @@ fun SearchResults(
                 onRelaxTransfer = onRelaxTransfer,
             )
         } else {
+            if (filtered.isNotEmpty()) {
+                JourneySortBar(
+                    field = sortField,
+                    direction = sortDirection,
+                    onShowFieldDialog = { showSortDialog = true },
+                    onToggleDirection = {
+                        sortDirectionName = if (sortDirection == JourneySortDirection.Asc) {
+                            JourneySortDirection.Desc.name
+                        } else {
+                            JourneySortDirection.Asc.name
+                        }
+                    },
+                )
+            }
             val showCandidateFilters =
                 originCandidates.size > 1 || destinationCandidates.size > 1
             val showStationFilters =
@@ -215,7 +251,7 @@ fun SearchResults(
             if (filtered.isEmpty()) {
                 FilterEmptyState()
             } else {
-                filtered.forEach { journey ->
+                sorted.forEach { journey ->
                     JourneyCard(
                         view = journey,
                         onlineByLeg = onlineByLeg,
@@ -250,6 +286,16 @@ fun SearchResults(
                 showToDialog = false
             },
             onDismiss = { showToDialog = false },
+        )
+    }
+    if (showSortDialog) {
+        JourneySortFieldDialog(
+            current = sortField,
+            onSelect = {
+                sortFieldName = it.name
+                showSortDialog = false
+            },
+            onDismiss = { showSortDialog = false },
         )
     }
 }
@@ -322,6 +368,83 @@ private fun ResultHeader(
             NoticeBanner(text = outcome.networkNotice, warning = false)
         }
     }
+}
+
+@Composable
+private fun JourneySortBar(
+    field: JourneySortField,
+    direction: JourneySortDirection,
+    onShowFieldDialog: () -> Unit,
+    onToggleDirection: () -> Unit,
+) {
+    val directionText = journeySortDirectionText(field, direction)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "排序",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(onClick = onShowFieldDialog) {
+                Text("排序：${field.label}")
+            }
+            OutlinedButton(
+                onClick = onToggleDirection,
+                modifier = Modifier.semantics {
+                    contentDescription = "当前按${field.label}${directionText}排序，点击切换方向"
+                },
+            ) {
+                Text(directionText)
+            }
+        }
+        Text(
+            text = buildString {
+                append("按${field.label}（$directionText）排序")
+                if (field == JourneySortField.Price) {
+                    append("，价格未知的方案在后")
+                }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+@Composable
+private fun JourneySortFieldDialog(
+    current: JourneySortField,
+    onSelect: (JourneySortField) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择排序字段") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                JourneySortField.entries.forEach { field ->
+                    TextButton(
+                        onClick = { onSelect(field) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (field == current) "✓ ${field.label}" else field.label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        },
+    )
 }
 
 @Composable
