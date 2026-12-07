@@ -1,5 +1,6 @@
 package com.yizhuan.mobile.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +35,9 @@ fun SettingsScreen(
     onConnect: () -> Unit,
     onClearSource: () -> Unit,
     onUpdateSource: () -> Unit,
+    onDone: () -> Unit,
 ) {
+    BackHandler(onBack = onDone)
     Column(
         modifier = Modifier
             .fillMaxSize()

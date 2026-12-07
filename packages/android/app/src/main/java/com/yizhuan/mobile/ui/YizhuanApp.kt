@@ -150,6 +150,7 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     },
                     onClearSource = viewModel::clearDataSource,
                     onUpdateSource = viewModel::updateFromSource,
+                    onDone = viewModel::leaveSettings,
                 )
             }
         }

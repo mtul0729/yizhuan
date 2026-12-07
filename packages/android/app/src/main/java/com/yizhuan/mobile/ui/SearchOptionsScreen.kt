@@ -1,6 +1,7 @@
 package com.yizhuan.mobile.ui
 
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,6 +44,7 @@ fun SearchOptionsScreen(
     onReset: () -> Unit,
     onDone: () -> Unit,
 ) {
+    BackHandler(onBack = onDone)
     val update = { transform: (SearchParameters) -> SearchParameters ->
         onChange(transform(parameters))
     }
