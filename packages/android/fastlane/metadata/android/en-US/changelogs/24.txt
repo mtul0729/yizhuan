@@ -1,0 +1,1 @@
+Filter results by verified availability, with per-journey states for all, some, none, unverified and failed; verify the current list with visible progress, cancel and resume. Data source config is back to schema 1 with an import confirmation and pasted source.json support; journey cards and actions are refined.
