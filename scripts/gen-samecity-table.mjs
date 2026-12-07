@@ -325,13 +325,14 @@ for (const list of groups.values()) {
 }
 // 原表中不属于前缀枚举的跨后缀站对（如 广州南-广州东）必须保留。
 for (const [k] of PRESERVED) {
-  if (!pairs.has(k)) {
+  if (!pairs.has(k) && !excluded.has(k)) {
     const [a, b] = k.split('\t');
     pairs.set(k, { a, b });
   }
 }
 // 已核实但前缀规则覆盖不到的重点同城市站对。
 for (const [a, b, minutes] of EXTRA_PAIRS) {
+  if (excluded.has(key(a, b))) continue;
   if (!names.includes(a) || !names.includes(b)) continue;
   const k = key(a, b);
   pairs.set(k, { a, b });
@@ -342,6 +343,12 @@ for (const k of CURATED.keys()) {
   if (pairs.has(k) || excluded.has(k)) continue;
   const [a, b] = k.split('\t');
   if (names.includes(a) && names.includes(b)) pairs.set(k, { a, b });
+}
+
+const leaked = [...excluded].filter((k) => pairs.has(k));
+if (leaked.length > 0) {
+  const list = leaked.map((k) => k.split('\t').join(' / ')).join('、');
+  throw new Error(`假同城车站排除未生效：${list}`);
 }
 
 // ---- 计算时间 ----
