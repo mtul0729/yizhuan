@@ -465,14 +465,16 @@ impl Runner<'_> {
             .iter()
             .filter(|leg| HIGH_SPEED_TYPES.contains(&self.data.trains[leg.train_id].type_char))
             .count();
-        Some(Journey {
+        let mut journey = Journey {
             legs,
             city_legs,
             sequence,
             first_dep,
             arrival,
             high_speed_legs,
-        })
+        };
+        journey.anchor_city_legs();
+        Some(journey)
     }
 }
 

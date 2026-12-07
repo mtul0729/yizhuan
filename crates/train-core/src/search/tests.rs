@@ -404,8 +404,12 @@ fn same_city_start_boards_at_linked_station() {
     );
     assert_eq!(journey.sequence.len(), 2);
     assert!(matches!(journey.sequence[0], SequenceItem::City(_)));
-    assert_eq!(journey.first_dep, 600);
+    assert_eq!(journey.first_dep, 580);
     assert_eq!(journey.arrival, 720);
+    assert_eq!(
+        (journey.city_legs[0].start_abs, journey.city_legs[0].end_abs,),
+        (580, 600)
+    );
 
     let journeys = run_search(&data, "甲", "丙", &SearchOptions::default());
     assert!(journeys.is_empty());

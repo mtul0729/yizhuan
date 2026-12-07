@@ -139,8 +139,12 @@ fn same_city_at_start_only_when_enabled() {
     assert_eq!(journey.city_legs.len(), 1);
     assert_eq!(journey.city_legs[0].from_station, jia);
     assert_eq!(journey.city_legs[0].to_station, jia_east);
-    assert_eq!(journey.first_dep, 600);
+    assert_eq!(journey.first_dep, 580);
     assert_eq!(journey.arrival, 720);
+    assert_eq!(
+        (journey.city_legs[0].start_abs, journey.city_legs[0].end_abs,),
+        (580, 600)
+    );
 
     let off = make_options();
     assert!(

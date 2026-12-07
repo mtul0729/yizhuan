@@ -275,6 +275,7 @@ impl<'a> SegmentSplitSearch<'a> {
                     .is_some_and(|train| is_high_speed(train.type_char))
             })
             .count();
+        journey.anchor_city_legs();
         Some(journey)
     }
 }

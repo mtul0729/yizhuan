@@ -779,14 +779,16 @@ fn build_journey(data: &Timetable, store: &LabelStore, last: LabelId) -> Option<
     if first_dep < 0 {
         return None;
     }
-    Some(Journey {
+    let mut journey = Journey {
         legs,
         city_legs,
         sequence,
         first_dep,
         arrival: store.get(last).arr,
         high_speed_legs: store.get(last).high_speed_legs as usize,
-    })
+    };
+    journey.anchor_city_legs();
+    Some(journey)
 }
 
 fn better_pick(

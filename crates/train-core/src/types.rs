@@ -187,6 +187,52 @@ impl Journey {
         self.arrival.div_euclid(1440) - self.first_dep.div_euclid(1440)
     }
 
+    /// 把前置同城接驳锚定到首段列车，并重算行程起止时间。
+    ///
+    /// 搜索阶段只保证接驳后能赶上列车，接驳标签本身从查询窗口起点计时；
+    /// 展示时必须改为“列车发车时刻减去接驳分钟”，否则会出现 00:00 接驳
+    /// 和偏短的全程耗时。尾部接驳同样以实际最后一段为准重算到达时间。
+    pub fn anchor_city_legs(&mut self) {
+        let Some(first_leg_index) = self
+            .sequence
+            .iter()
+            .position(|item| matches!(item, SequenceItem::Leg(_)))
+        else {
+            return;
+        };
+        let mut anchor = match &self.sequence[first_leg_index] {
+            SequenceItem::Leg(leg) => leg.dep_abs,
+            SequenceItem::City(_) => return,
+        };
+        for index in (0..first_leg_index).rev() {
+            if let SequenceItem::City(city) = &mut self.sequence[index] {
+                city.end_abs = anchor;
+                city.start_abs = anchor - city.minutes;
+                anchor = city.start_abs;
+            }
+        }
+        if let Some(first) = self.sequence.first() {
+            self.first_dep = match first {
+                SequenceItem::Leg(leg) => leg.dep_abs,
+                SequenceItem::City(city) => city.start_abs,
+            };
+        }
+        if let Some(last) = self.sequence.last() {
+            self.arrival = match last {
+                SequenceItem::Leg(leg) => leg.arr_abs,
+                SequenceItem::City(city) => city.end_abs,
+            };
+        }
+        self.city_legs = self
+            .sequence
+            .iter()
+            .filter_map(|item| match item {
+                SequenceItem::City(city) => Some(city.clone()),
+                SequenceItem::Leg(_) => None,
+            })
+            .collect();
+    }
+
     /// `T{train_id}@{service_date}:{from}>{to}; / C{from}>{to};`，按 sequence 顺序拼接。
     pub fn signature(&self) -> String {
         let mut out = String::new();

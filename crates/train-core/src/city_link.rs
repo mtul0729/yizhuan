@@ -42,6 +42,10 @@ pub fn build(
         let Some(minutes) = parse_positive_minutes(parts[2]) else {
             continue;
         };
+        let key = pair_key(a, b);
+        if excluded.contains(&key) {
+            continue;
+        }
         let (Some(ia), Some(ib)) = (data.find_station(a), data.find_station(b)) else {
             continue;
         };
@@ -57,7 +61,7 @@ pub fn build(
             checked_at,
             &data_version,
         );
-        explicit_pairs.insert(pair_key(a, b));
+        explicit_pairs.insert(key);
     }
 
     // 公开知识表是完整本地表的子集；完整表优先，公开表只补缺。
@@ -186,20 +190,18 @@ pub fn build(
                     continue;
                 }
                 // 显式表是权威来源；这里只兜底未来/未知站对。
-                // 占位坐标被视为无坐标：同城站对保守取 35 分钟，而非原先的 60。
-                let mut minutes = 35;
-                if a_has_coord && b_has_coord {
-                    let km = haversine(a_lon, a_lat, b_lon, b_lat);
-                    if km > 35.0 {
-                        continue;
-                    }
-                    // 经纬度被错误复用（距离≈0）同样按无坐标处理。
-                    if km >= 0.3 {
-                        // 公路距离=球面距离×1.25，城市有效车速 30km/h，+9 分钟进出站。
-                        minutes = js_round(km * 1.25 / 30.0 * 60.0 + 9.0);
-                        minutes = minutes.clamp(15, 110);
-                    }
+                // 没有有效坐标就不自动配对：公开包不含经纬度，若继续按前缀
+                // 兜底会把“清河/清河城”“西平西/西平”之类不同城市误连起来。
+                if !a_has_coord || !b_has_coord {
+                    continue;
                 }
+                let km = haversine(a_lon, a_lat, b_lon, b_lat);
+                // 经纬度被错误复用（距离≈0）或距离过远，都不适合同城接驳。
+                if !(0.3..=35.0).contains(&km) {
+                    continue;
+                }
+                // 公路距离=球面距离×1.25，城市有效车速 30km/h，+9 分钟进出站。
+                let minutes = js_round(km * 1.25 / 30.0 * 60.0 + 9.0).clamp(15, 110);
                 add_link(
                     data,
                     ia,
@@ -334,13 +336,15 @@ mod tests {
         let sample_east = data.new_station("示例东");
         let official_a = data.new_station("官方");
         let official_b = data.new_station("官方东");
+        let excluded_a = data.new_station("排除");
+        let excluded_b = data.new_station("排除东");
 
         build(
             &mut data,
-            "示例\t示例东\n",
-            "测试\t测试东\t20\n",
+            "示例\t示例东\n排除\t排除东\n",
+            "测试\t测试东\t20\n排除\t排除东\t20\n",
             "",
-            "测试\t测试东\t90\n官方\t官方东\t90\n示例\t示例东\t90\n",
+            "测试\t测试东\t90\n官方\t官方东\t90\n示例\t示例东\t90\n排除\t排除东\t90\n",
             "2026-11-30T00:00:00Z",
         );
 
@@ -358,6 +362,11 @@ mod tests {
 
         assert!(find_link(&data, sample, sample_east).is_none());
         assert!(find_link(&data, sample_east, sample).is_none());
+
+        assert!(
+            find_link(&data, excluded_a, excluded_b).is_none(),
+            "人工排除必须压过完整本地表"
+        );
     }
 
     #[test]
@@ -403,14 +412,8 @@ mod tests {
             Some(near.minutes)
         );
 
-        assert_eq!(
-            find_link(&data, no_coord_a, no_coord_b).map(|link| link.minutes),
-            Some(35)
-        );
-        assert_eq!(
-            find_link(&data, same_a, same_b).map(|link| link.minutes),
-            Some(35)
-        );
+        assert!(find_link(&data, no_coord_a, no_coord_b).is_none());
+        assert!(find_link(&data, same_a, same_b).is_none());
         assert!(find_link(&data, far_a, far_b).is_none());
     }
 }
