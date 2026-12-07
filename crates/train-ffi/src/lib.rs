@@ -275,6 +275,28 @@ impl TrainFfi {
         })
     }
 
+    /// 单段在线查询，`timeoutMs` 限制从发起到返回的总等待时间。
+    pub fn query_online_with_timeout(
+        &self,
+        train: String,
+        date: String,
+        from: String,
+        to: String,
+        timeout_ms: u32,
+    ) -> Result<String, FfiError> {
+        timed("online", || {
+            online_consent::ensure_enabled_sync(&self.data_dir).map_err(FfiError::new)?;
+            online::query_with_timeout(
+                &self.data_dir,
+                &train,
+                &date,
+                &from,
+                &to,
+                timeout_ms,
+            )
+        })
+    }
+
     /// 返回在线查询开关状态；默认关闭。
     pub fn online_consent_status(&self) -> Result<String, FfiError> {
         online_consent_status(&self.data_dir)

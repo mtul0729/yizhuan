@@ -4,6 +4,7 @@
 //! 未配置在线来源时由客户端返回 `unavailable`，不会退回隐藏 host。
 
 use std::path::Path;
+use std::time::Duration;
 
 use train_core::{dual_number_aliases, parse_online_query};
 use train_host::data::load_dual_number_aliases;
@@ -20,6 +21,17 @@ pub(crate) fn query(
     date: &str,
     from: &str,
     to: &str,
+) -> Result<String, FfiError> {
+    query_with_timeout(data_dir, train, date, from, to, 12_000)
+}
+
+pub(crate) fn query_with_timeout(
+    data_dir: &Path,
+    train: &str,
+    date: &str,
+    from: &str,
+    to: &str,
+    timeout_ms: u32,
 ) -> Result<String, FfiError> {
     let query = parse_online_query(train, date, from, to).map_err(FfiError::new)?;
     online_consent::ensure_enabled_sync(data_dir).map_err(FfiError::new)?;
@@ -40,8 +52,15 @@ pub(crate) fn query(
         client = client.with_cache(Box::new(cache));
     }
     let runtime = runtime()?;
-    let result = runtime
-        .block_on(client.query_with_aliases(&query, dual_number_aliases(&aliases, &query.train)));
+    let timeout = Duration::from_millis(u64::from(timeout_ms.clamp(100, 120_000)));
+    let result = runtime.block_on(async {
+        tokio::time::timeout(
+            timeout,
+            client.query_with_aliases(&query, dual_number_aliases(&aliases, &query.train)),
+        )
+        .await
+    });
+    let result = result.map_err(|_| FfiError::new("在线查询超时，可稍后重试"))?;
     serde_json::to_string(&result).map_err(failure)
 }
 

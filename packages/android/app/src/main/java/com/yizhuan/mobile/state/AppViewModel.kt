@@ -13,6 +13,7 @@ import com.yizhuan.mobile.data.OnlineEnhancementDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.SearchParseResult
 import com.yizhuan.mobile.data.StationSuggestion
+import com.yizhuan.mobile.data.onlineKey
 import com.yizhuan.mobile.data.onlineLegKey
 import com.yizhuan.mobile.data.parseStationSuggestions
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +29,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+
+private const val ONLINE_VERIFY_BATCH_LIMIT = 16
+private const val ONLINE_VERIFY_BUDGET_MS = 8_000L
+private const val ONLINE_QUERY_TIMEOUT_MS = 12_000L
 
 private fun SearchModeOption.toFfiMode(): SearchMode = when (this) {
     SearchModeOption.Normal -> SearchMode.NORMAL
@@ -91,6 +96,10 @@ class AppViewModel(
     )
     @Volatile
     private var onlineEpoch = 0
+    @Volatile
+    private var onlineVerificationEpoch = 0
+    @Volatile
+    private var onlineVerificationKeys: Set<String> = emptySet()
     val uiState = mutableUiState.asStateFlow()
 
     init {
@@ -867,6 +876,8 @@ class AppViewModel(
         val state = mutableUiState.value
         if (state.busy) return
         onlineEpoch += 1
+        onlineVerificationEpoch += 1
+        onlineVerificationKeys = emptySet()
         val originCandidates = state.originCandidates
         val destinationCandidates = state.destinationCandidates
         val candidateError =
@@ -912,6 +923,8 @@ class AppViewModel(
                 searchRawJson = "",
                 searchDiagnostic = null,
                 onlineByLeg = emptyMap(),
+                onlineVerification = OnlineVerificationUi(),
+                searchGeneration = it.searchGeneration + 1,
             )
         }
         val travelDate = state.date.trim().ifEmpty {
@@ -1078,6 +1091,164 @@ class AppViewModel(
             mutableUiState.update {
                 it.copy(onlineByLeg = it.onlineByLeg + (key to next))
             }
+        }
+    }
+
+    fun verifyOnline(legs: List<JourneyLegDto>) {
+        if (!mutableUiState.value.onlineConsent.enabled) {
+            mutableUiState.update {
+                it.copy(
+                    onlineVerification = it.onlineVerification.copy(
+                        message = "在线查询未开启，请先到设置页阅读提示并开启。",
+                    ),
+                )
+            }
+            return
+        }
+        if (mutableUiState.value.onlineVerification.running) return
+        val pending = legs
+            .distinctBy(JourneyLegDto::onlineKey)
+            .filter { needsOnlineVerification(mutableUiState.value.onlineByLeg[it.onlineKey()]) }
+        if (pending.isEmpty()) {
+            mutableUiState.update {
+                it.copy(
+                    onlineVerification = it.onlineVerification.copy(
+                        message = "当前列表的区间都已核验。",
+                    ),
+                )
+            }
+            return
+        }
+        val selected = pending.take(ONLINE_VERIFY_BATCH_LIMIT)
+        val overflow = pending.size - selected.size
+        val epoch = ++onlineVerificationEpoch
+        val searchEpoch = onlineEpoch
+        val keys = selected.map(JourneyLegDto::onlineKey).toSet()
+        onlineVerificationKeys = keys
+        mutableUiState.update { current ->
+            current.copy(
+                onlineByLeg = current.onlineByLeg + selected.associate { leg ->
+                    leg.onlineKey() to LegOnlineUi(OnlineStatus.Loading)
+                },
+                onlineVerification = OnlineVerificationUi(
+                    running = true,
+                    completed = 0,
+                    total = selected.size,
+                    message = if (overflow > 0) {
+                        "本轮最多核验 $ONLINE_VERIFY_BATCH_LIMIT 个区间，" +
+                            "剩余 $overflow 个下次继续。"
+                    } else {
+                        null
+                    },
+                ),
+            )
+        }
+        onlineExecutor.execute {
+            val deadline = System.nanoTime() + ONLINE_VERIFY_BUDGET_MS * 1_000_000
+            var done = 0
+            var failed = 0
+            for (leg in selected) {
+                if (epoch != onlineVerificationEpoch || searchEpoch != onlineEpoch) {
+                    return@execute
+                }
+                val remainingMs = (deadline - System.nanoTime()) / 1_000_000
+                if (remainingMs <= 0) break
+                val key = leg.onlineKey()
+                val next = try {
+                    val raw = ffi.queryOnlineWithTimeout(
+                        leg.trainCode,
+                        leg.onlineDate.ifBlank { leg.serviceDate },
+                        leg.fromStation,
+                        leg.toStation,
+                        remainingMs.coerceIn(1, ONLINE_QUERY_TIMEOUT_MS).toInt().toUInt(),
+                    )
+                    LegOnlineUi(
+                        status = OnlineStatus.Loaded,
+                        result = OnlineEnhancementDto.parse(raw),
+                    )
+                } catch (error: Exception) {
+                    Log.e("yizhuan", "batch online query failed", error)
+                    LegOnlineUi(
+                        status = OnlineStatus.Failed,
+                        error = errorText(error),
+                    )
+                }
+                if (epoch != onlineVerificationEpoch || searchEpoch != onlineEpoch) {
+                    return@execute
+                }
+                if (next.status == OnlineStatus.Failed) failed += 1
+                done += 1
+                mutableUiState.update {
+                    it.copy(
+                        onlineByLeg = it.onlineByLeg + (key to next),
+                        onlineVerification = it.onlineVerification.copy(
+                            running = true,
+                            completed = done,
+                        ),
+                    )
+                }
+            }
+            if (epoch != onlineVerificationEpoch || searchEpoch != onlineEpoch) {
+                return@execute
+            }
+            val skipped = selected.size - done
+            val notes = buildList {
+                if (failed > 0) add("$failed 个区间查询失败。")
+                if (skipped > 0) {
+                    add("8 秒预算用完，$skipped 个区间仍未核验；可再次点击继续。")
+                }
+                if (overflow > 0) {
+                    add(
+                        "本轮最多核验 $ONLINE_VERIFY_BATCH_LIMIT 个区间，" +
+                            "剩余 $overflow 个下次继续。",
+                    )
+                }
+            }
+            mutableUiState.update { current ->
+                current.copy(
+                    onlineByLeg = current.onlineByLeg.mapValues { (key, ui) ->
+                        if (key in keys && ui.status == OnlineStatus.Loading) {
+                            LegOnlineUi(OnlineStatus.Idle)
+                        } else {
+                            ui
+                        }
+                    },
+                    onlineVerification = OnlineVerificationUi(
+                        running = false,
+                        completed = done,
+                        total = selected.size,
+                        message = notes.joinToString(" ").ifBlank {
+                            "已核验 $done 个区间。"
+                        },
+                    ),
+                )
+            }
+            onlineVerificationKeys = emptySet()
+        }
+    }
+
+    fun cancelOnlineVerification() {
+        onlineVerificationEpoch += 1
+        val keys = onlineVerificationKeys
+        onlineVerificationKeys = emptySet()
+        mutableUiState.update { current ->
+            current.copy(
+                onlineByLeg = if (keys.isEmpty()) {
+                    current.onlineByLeg
+                } else {
+                    current.onlineByLeg.mapValues { (key, ui) ->
+                        if (key in keys && ui.status == OnlineStatus.Loading) {
+                            LegOnlineUi(OnlineStatus.Idle)
+                        } else {
+                            ui
+                        }
+                    }
+                },
+                onlineVerification = current.onlineVerification.copy(
+                    running = false,
+                    message = "已取消核验；未完成的区间保持未核验。",
+                ),
+            )
         }
     }
 

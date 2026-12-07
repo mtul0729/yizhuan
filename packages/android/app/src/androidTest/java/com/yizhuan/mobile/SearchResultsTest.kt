@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
@@ -430,6 +431,229 @@ class SearchResultsTest {
     }
 
     @Test
+    fun onlyAvailableFilterNeverStartsNetworkRequests() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "天津南", "南京南"), arrive("南京南"))),
+            view(lines = listOf(leg("G3", "北京西", "杭州东"), arrive("杭州东"))),
+        )
+        val online = mapOf(
+            onlineLegKey("G1", "2026-12-06", "北京南", "上海虹桥") to
+                LegOnlineUi(
+                    OnlineStatus.Loaded,
+                    onlineResult("G1", "二等座"),
+                ),
+            onlineLegKey("G3", "2026-12-06", "北京西", "杭州东") to
+                LegOnlineUi(
+                    OnlineStatus.Loaded,
+                    onlineResult("G3", "二等座", count = "无"),
+                ),
+        )
+        var queries = 0
+        var verifications = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "杭州",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineByLeg = online,
+                        onQueryOnline = { queries += 1 },
+                        onlineConsentEnabled = true,
+                        onVerifyOnline = { verifications += 1 },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("G1").assertExists()
+        composeRule.onNodeWithText("G2").assertExists()
+        composeRule.onNodeWithText("G3").assertExists()
+
+        composeRule.onNodeWithText("只看有票").performScrollTo().performClick()
+
+        composeRule.onNodeWithText("显示 1 / 3 个全程有票方案")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("G1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("G2").assertDoesNotExist()
+        composeRule.onNodeWithText("G3").assertDoesNotExist()
+        assertEquals(0, queries)
+        assertEquals(0, verifications)
+    }
+
+    @Test
+    fun verificationIsExplicitAndUsesPreAvailabilityResults() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "天津南", "南京南"), arrive("南京南"))),
+        )
+        var verifications = 0
+        var verifiedTrains: List<String> = emptyList()
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "南京",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineConsentEnabled = true,
+                        onVerifyOnline = { legs ->
+                            verifications += 1
+                            verifiedTrains = legs.map { it.trainCode }
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("只看有票").performScrollTo().performClick()
+        assertEquals(0, verifications)
+        composeRule.onNodeWithText("还有 2 个方案待核验")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onAllNodesWithText("核验当前结果")[0].performClick()
+
+        assertEquals(1, verifications)
+        assertEquals(listOf("G1", "G2"), verifiedTrains)
+    }
+
+    @Test
+    fun availabilityEmptyStatesExplainPendingAndVerifiedOutcomes() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "天津南", "南京南"), arrive("南京南"))),
+        )
+        var settingsOpened = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "南京",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineConsentEnabled = false,
+                        onOpenSettings = { settingsOpened += 1 },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("只看有票").performScrollTo().performClick()
+        composeRule.onNodeWithText("还有 2 个方案待核验")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("去设置")[0].performScrollTo().performClick()
+        assertEquals(1, settingsOpened)
+    }
+
+    @Test
+    fun verifiedButUnavailableEmptyStateReportsCounts() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "天津南", "南京南"), arrive("南京南"))),
+        )
+        val online = mapOf(
+            onlineLegKey("G1", "2026-12-06", "北京南", "上海虹桥") to
+                LegOnlineUi(
+                    OnlineStatus.Loaded,
+                    onlineResult("G1", "二等座", count = "无"),
+                ),
+            onlineLegKey("G2", "2026-12-06", "天津南", "南京南") to
+                LegOnlineUi(
+                    OnlineStatus.Loaded,
+                    onlineResult("G2", "二等座", count = "0"),
+                ),
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "南京",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineByLeg = online,
+                        onlineConsentEnabled = true,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("只看有票").performScrollTo().performClick()
+        composeRule.onNodeWithText("已核验的 2 个方案没有全程有票")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "其中售罄 2 个、部分有票 0 个、查询失败 0 个。",
+        ).assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun onlyAvailableSurvivesRestoreAndResetsForNewSearch() {
+        val outcome = parseOutcome(
+            view(lines = listOf(leg("G1", "北京南", "上海虹桥"), arrive("上海虹桥"))),
+            view(lines = listOf(leg("G2", "天津南", "南京南"), arrive("南京南"))),
+        )
+        val online = mapOf(
+            onlineLegKey("G1", "2026-12-06", "北京南", "上海虹桥") to
+                LegOnlineUi(OnlineStatus.Loaded, onlineResult("G1", "二等座")),
+        )
+        val restoration = StateRestorationTester(composeRule)
+        val generation = mutableStateOf(1)
+
+        restoration.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SearchResults(
+                        outcome = outcome,
+                        queryFrom = "北京",
+                        queryTo = "南京",
+                        canRelaxTransfer = true,
+                        onEditDate = {},
+                        onEditStations = {},
+                        onRelaxTransfer = {},
+                        onlineByLeg = online,
+                        searchGeneration = generation.value,
+                        onlineConsentEnabled = true,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("只看有票").performScrollTo().performClick()
+        composeRule.onNodeWithText("G2").assertDoesNotExist()
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("G2").assertDoesNotExist()
+
+        composeRule.runOnIdle { generation.value = 2 }
+        composeRule.onNodeWithText("G2").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun emptyResultShowsHubSuggestions() {
         val outcome = parseOutcome()
 
@@ -594,9 +818,11 @@ class SearchResultsTest {
             }
         }
 
+        composeRule.onNodeWithText("到达候选").performScrollTo()
         composeRule.onNodeWithText("北京（2 站） · 2 个")
             .performScrollTo()
             .performClick()
+        composeRule.onNodeWithText("北京（2 站） · 2 个").assertIsSelected()
         composeRule.onNodeWithText("筛选后显示 2 / 共 2 个方案")
             .performScrollTo()
             .assertIsDisplayed()
@@ -700,14 +926,18 @@ class SearchResultsTest {
     private fun arrive(station: String): String =
         """{"kind":"arrive","station":"$station","arriveMinutes":600,"arriveText":"10:00"}"""
 
-    private fun onlineResult(train: String, seat: String): OnlineEnhancementDto {
+    private fun onlineResult(
+        train: String,
+        seat: String,
+        count: String = "12",
+    ): OnlineEnhancementDto {
         return OnlineEnhancementDto.parse(
             """
             {
               "train": "$train",
               "date": "2026-12-06",
               "fetchedAt": "2026-12-07 10:30:00",
-              "availability": {"status": "ok", "items": [{"seat": "$seat", "count": "12", "price": 553}]},
+              "availability": {"status": "ok", "items": [{"seat": "$seat", "count": "$count", "price": 553}]},
               "punctuality": {"status": "ok", "delayMinutes": 0},
               "warnings": []
             }

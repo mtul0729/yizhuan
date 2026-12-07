@@ -154,6 +154,22 @@ internal fun formatOnlineNumber(value: Double): String {
     return value.toString()
 }
 
+internal fun OnlineSeatDto.isSeatAvailable(): Boolean {
+    val text = count.trim()
+    if (text.isEmpty() || text == "无" || text == "--") return false
+    if (text.all { it in '0'..'9' }) {
+        return text.trimStart('0').isNotEmpty()
+    }
+    return text == "有" || text == "充足"
+}
+
+internal fun JourneyLegDto.onlineKey(): String = onlineLegKey(
+    trainCode = trainCode,
+    serviceDate = onlineDate.ifBlank { serviceDate },
+    fromStation = fromStation,
+    toStation = toStation,
+)
+
 internal fun onlineLegKey(
     trainCode: String,
     serviceDate: String,

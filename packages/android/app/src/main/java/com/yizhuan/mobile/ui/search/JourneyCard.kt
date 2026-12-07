@@ -55,6 +55,8 @@ import com.yizhuan.mobile.data.journeyCopyText
 import com.yizhuan.mobile.data.onlineLegKey
 import com.yizhuan.mobile.state.LegOnlineUi
 import com.yizhuan.mobile.state.OnlineStatus
+import com.yizhuan.mobile.state.journeyOnlineSummary
+import com.yizhuan.mobile.state.JourneyOnlineSummary
 import com.yizhuan.mobile.ui.theme.LocalYizhuanExtendedColors
 
 private const val COLLAPSED_LINE_LIMIT = 5
@@ -77,6 +79,9 @@ fun JourneyCard(
         view.lines.count { it is JourneyLineDto.Leg } == 1
     val context = LocalContext.current
     val actions = remember(context) { journeyActions(context) }
+    val availability = remember(view, onlineByLeg) {
+        journeyOnlineSummary(view, onlineByLeg)
+    }
 
     OutlinedCard(
         modifier = modifier.fillMaxWidth(),
@@ -90,7 +95,7 @@ fun JourneyCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            JourneyHeader(view = view, route = route)
+            JourneyHeader(view = view, route = route, availability = availability)
             view.tight?.let { tight ->
                 TightTransferBanner(
                     gapMinutes = tight.gapMinutes,
@@ -157,6 +162,7 @@ fun JourneyCard(
 private fun JourneyHeader(
     view: JourneyViewDto,
     route: ActualRoute,
+    availability: JourneyOnlineSummary,
 ) {
     val extended = LocalYizhuanExtendedColors.current
     val direct = view.transferCount == 0
@@ -185,14 +191,20 @@ private fun JourneyHeader(
         }
         ScheduleBlock(view = view, route = route)
         val statistics = statisticsText(view)
-        if (statistics.isNotBlank()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = statistics,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            JourneyAvailabilityBadge(availability)
         }
     }
 }

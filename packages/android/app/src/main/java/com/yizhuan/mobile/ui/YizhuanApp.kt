@@ -127,6 +127,9 @@ fun YizhuanApp(viewModel: AppViewModel = viewModel()) {
                     onSearch = viewModel::runSearch,
                     onRelaxTransfer = viewModel::relaxTransfer,
                     onQueryOnline = viewModel::queryOnline,
+                    onVerifyOnline = viewModel::verifyOnline,
+                    onCancelOnlineVerification = viewModel::cancelOnlineVerification,
+                    onOpenSettings = viewModel::openSettings,
                 )
                 AppScreen.SearchOptions -> SearchOptionsScreen(
                     parameters = state.searchParameters,

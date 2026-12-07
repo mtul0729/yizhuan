@@ -22,8 +22,8 @@ pub use parsing::{
     parse_ticket_price_payload, parse_ticket_row, parse_train_status_payload,
 };
 
-/// 一条行程最多 4 段；留一倍余量，批量接口最多接受 8 段。
-pub const ONLINE_BATCH_MAX_SEGMENTS: usize = 8;
+/// 一条行程最多 4 段；结果页按唯一区间批量核验时留出更多余量。
+pub const ONLINE_BATCH_MAX_SEGMENTS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OnlineQuery {
@@ -311,9 +311,6 @@ pub fn parse_online_batch_payload(payload: &serde_json::Value) -> Result<Vec<Onl
     if segments.is_empty() {
         return Err("segments 需要非空数组".to_string());
     }
-    if segments.len() > ONLINE_BATCH_MAX_SEGMENTS {
-        return Err(format!("segments 最多 {ONLINE_BATCH_MAX_SEGMENTS} 段"));
-    }
     let mut queries = Vec::with_capacity(segments.len());
     for (index, segment) in segments.iter().enumerate() {
         let Some(record) = segment.as_object() else {
@@ -331,7 +328,13 @@ pub fn parse_online_batch_payload(payload: &serde_json::Value) -> Result<Vec<Onl
             .map_err(|error| format!("segments[{index}]: {error}"))?;
         queries.push(query);
     }
-    Ok(dedupe_online_queries(&queries))
+    let queries = dedupe_online_queries(&queries);
+    if queries.len() > ONLINE_BATCH_MAX_SEGMENTS {
+        return Err(format!(
+            "segments 最多 {ONLINE_BATCH_MAX_SEGMENTS} 个唯一区间"
+        ));
+    }
+    Ok(queries)
 }
 
 /// 与 TypeScript `seatAvailable` 一致：空值、无、-- 与 0 都不可售。

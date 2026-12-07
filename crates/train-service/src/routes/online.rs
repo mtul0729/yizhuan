@@ -18,6 +18,7 @@ use crate::http::{self, HttpError};
 
 const ONLINE_BATCH_MAX_BYTES: usize = 64 * 1024;
 const ONLINE_BATCH_CONCURRENCY: usize = 4;
+const ONLINE_BATCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
 const CONSENT_MAX_BYTES: usize = 4 * 1024;
 
 #[derive(Serialize)]
@@ -145,10 +146,13 @@ pub(crate) async fn journey(ctx: &Ctx<'_>, body: Body) -> Response {
         return http::ok(&OnlineBatchResponse { segments });
     }
     let count = queries.len();
+    let fallback_queries = queries.clone();
     let mut slots: Vec<Option<OnlineBatchSegment>> = (0..count).map(|_| None).collect();
     let mut indexed = queries.into_iter().enumerate();
     let mut tasks = tokio::task::JoinSet::new();
     let mut inflight = 0usize;
+    let deadline = tokio::time::Instant::now() + ONLINE_BATCH_BUDGET;
+    let mut timed_out = false;
     loop {
         while inflight < ONLINE_BATCH_CONCURRENCY {
             let Some((index, query)) = indexed.next() else {
@@ -168,17 +172,49 @@ pub(crate) async fn journey(ctx: &Ctx<'_>, body: Body) -> Response {
             });
             inflight += 1;
         }
-        let Some(joined) = tasks.join_next().await else {
+        if inflight == 0 {
             break;
-        };
-        inflight -= 1;
-        match joined {
-            Ok((index, segment)) => slots[index] = Some(segment),
-            Err(error) => eprintln!("yizhuan online batch task: {error}"),
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            timed_out = true;
+            break;
+        }
+        tokio::select! {
+            joined = tasks.join_next() => {
+                let Some(joined) = joined else {
+                    break;
+                };
+                inflight -= 1;
+                match joined {
+                    Ok((index, segment)) => slots[index] = Some(segment),
+                    Err(error) => eprintln!("yizhuan online batch task: {error}"),
+                }
+            }
+            _ = tokio::time::sleep(remaining) => {
+                timed_out = true;
+                break;
+            }
         }
     }
+    if timed_out {
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+    }
     let mut segments = Vec::with_capacity(count);
-    for segment in slots.into_iter().flatten() {
+    for (index, slot) in slots.into_iter().enumerate() {
+        let segment = slot.unwrap_or_else(|| {
+            let query = fallback_queries[index].clone();
+            let message = if timed_out {
+                "在线批量核验超时，可稍后重试"
+            } else {
+                "在线增强暂时不可用"
+            };
+            OnlineBatchSegment {
+                result: degraded_online(&query, message),
+                query,
+            }
+        });
         segments.push(segment);
     }
     http::ok(&OnlineBatchResponse { segments })

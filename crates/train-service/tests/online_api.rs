@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use axum::body::Body;
@@ -109,6 +110,35 @@ impl OnlineRunner for FakeRunner {
     ) -> Result<SeatChangeResult, String> {
         self.seat_calls.lock().unwrap().push((query.clone(), stops));
         self.seat_result.lock().unwrap().take().unwrap()
+    }
+}
+
+struct SlowRunner {
+    started: AtomicUsize,
+}
+
+impl SlowRunner {
+    fn new() -> Self {
+        Self {
+            started: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl OnlineRunner for SlowRunner {
+    async fn query(&self, _query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        Err("上游异常".to_string())
+    }
+
+    async fn seat_change(
+        &self,
+        _query: &OnlineQuery,
+        _stops: SeatStops,
+    ) -> Result<SeatChangeResult, String> {
+        panic!("seat_change 不应被调用")
     }
 }
 
@@ -543,10 +573,45 @@ async fn journey_degrades_only_the_failed_segment() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn journey_times_out_and_fills_every_missing_segment() {
+    skip_without_data!();
+    let runner = Arc::new(SlowRunner::new());
+    let (state, _temp) = test_state("journey-timeout", runner.clone());
+    let payload = serde_json::json!({
+        "segments": [
+            {"train": "G1", "date": "2026-12-05", "from": "北京南", "to": "上海虹桥"},
+            {"train": "G2", "date": "2026-12-05", "from": "上海虹桥", "to": "杭州东"},
+        ]
+    });
+    let (status, body) =
+        send_json(state, "POST", "/api/online/journey", &payload.to_string()).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let segments = body["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0]["query"]["train"], "G1");
+    assert_eq!(segments[1]["query"]["train"], "G2");
+    for segment in segments {
+        assert_eq!(segment["result"]["availability"]["status"], "unavailable");
+        assert_eq!(
+            segment["result"]["availability"]["message"],
+            "在线批量核验超时，可稍后重试"
+        );
+    }
+    assert_eq!(runner.started.load(Ordering::SeqCst), 2);
+}
+
 #[tokio::test]
 async fn journey_validates_payload_method_and_size() {
     skip_without_data!();
-    let runner = FakeRunner::by_query(Vec::new());
+    let g1 = OnlineQuery {
+        train: "G1".to_string(),
+        date: "2026-12-05".to_string(),
+        from: "北京南".to_string(),
+        to: "上海虹桥".to_string(),
+    };
+    let runner = FakeRunner::by_query(vec![(g1, Ok(sample_result_for("G1")))]);
     let (state, _temp) = test_state("journey-invalid", runner.clone());
 
     let (status, _) = send_json(
@@ -572,7 +637,7 @@ async fn journey_validates_payload_method_and_size() {
         assert_eq!(body["error"], message);
     }
 
-    let nine = serde_json::json!({
+    let duplicated = serde_json::json!({
         "segments": (0..9).map(|_| serde_json::json!({
             "train": "G1", "date": "2026-12-05", "from": "北京南", "to": "上海虹桥"
         })).collect::<Vec<_>>()
@@ -581,11 +646,29 @@ async fn journey_validates_payload_method_and_size() {
         state.clone(),
         "POST",
         "/api/online/journey",
-        &nine.to_string(),
+        &duplicated.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["segments"].as_array().unwrap().len(), 1);
+
+    let seventeen = serde_json::json!({
+        "segments": (1..=17).map(|index| serde_json::json!({
+            "train": format!("G{index}"),
+            "date": "2026-12-05",
+            "from": "北京南",
+            "to": "上海虹桥"
+        })).collect::<Vec<_>>()
+    });
+    let (status, body) = send_json(
+        state.clone(),
+        "POST",
+        "/api/online/journey",
+        &seventeen.to_string(),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "segments 最多 8 段");
+    assert_eq!(body["error"], "segments 最多 16 个唯一区间");
 
     let request = Request::builder()
         .method("POST")
@@ -603,5 +686,5 @@ async fn journey_validates_payload_method_and_size() {
     let (status, body) = send_json(state, "POST", "/api/online/journey", &large).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(body["error"], "请求体过大");
-    assert!(runner.calls().is_empty());
+    assert_eq!(runner.calls().len(), 1);
 }

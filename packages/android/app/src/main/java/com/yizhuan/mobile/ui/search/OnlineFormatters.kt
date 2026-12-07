@@ -4,6 +4,7 @@ import com.yizhuan.mobile.data.OnlineAvailabilityDto
 import com.yizhuan.mobile.data.OnlinePunctualityDto
 import com.yizhuan.mobile.data.OnlineSeatDto
 import com.yizhuan.mobile.data.formatOnlineNumber
+import com.yizhuan.mobile.data.isSeatAvailable
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,15 +37,6 @@ internal fun OnlineAvailabilityDto.presentation(): AvailabilityPresentation {
         available < items.size -> AvailabilityPresentation(AvailabilityTone.Partial, "部分有票")
         else -> AvailabilityPresentation(AvailabilityTone.Available, "有票")
     }
-}
-
-internal fun OnlineSeatDto.isSeatAvailable(): Boolean {
-    val text = count.trim()
-    if (text.isEmpty() || text == "无" || text == "--") return false
-    if (text.all { it in '0'..'9' }) {
-        return text.trimStart('0').isNotEmpty()
-    }
-    return text == "有" || text == "充足"
 }
 
 internal fun OnlineSeatDto.countLabel(): String {

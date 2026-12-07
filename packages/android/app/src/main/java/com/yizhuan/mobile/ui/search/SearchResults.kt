@@ -38,18 +38,23 @@ import com.yizhuan.mobile.data.HubRecommendationDto
 import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.data.SearchOutcomeDto
 import com.yizhuan.mobile.data.StationOption
+import com.yizhuan.mobile.data.onlineKey
 import com.yizhuan.mobile.data.stationFilters
 import com.yizhuan.mobile.state.CandidateFilterOption
 import com.yizhuan.mobile.state.JourneySort
 import com.yizhuan.mobile.state.JourneySortDirection
 import com.yizhuan.mobile.state.JourneySortField
 import com.yizhuan.mobile.state.LegOnlineUi
+import com.yizhuan.mobile.state.OnlineVerificationUi
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.candidateDisplayName
 import com.yizhuan.mobile.state.candidateFilterKey
 import com.yizhuan.mobile.state.candidateFilterOptions
 import com.yizhuan.mobile.state.destinationCandidateFilterOptions
+import com.yizhuan.mobile.state.filterJourneysByAvailability
 import com.yizhuan.mobile.state.filterResultJourneys
+import com.yizhuan.mobile.state.journeyAvailabilityStats
+import com.yizhuan.mobile.state.journeyLegs
 import com.yizhuan.mobile.state.journeySortDirectionText
 import com.yizhuan.mobile.state.queryCandidateSummary
 import com.yizhuan.mobile.state.searchedCandidateSummary
@@ -76,9 +81,16 @@ fun SearchResults(
     onRelaxTransfer: () -> Unit,
     onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
     onQueryOnline: (JourneyLegDto) -> Unit = {},
+    searchGeneration: Int = 0,
+    onlineVerification: OnlineVerificationUi = OnlineVerificationUi(),
+    onlineConsentEnabled: Boolean = false,
+    onVerifyOnline: (List<JourneyLegDto>) -> Unit = {},
+    onCancelOnlineVerification: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val resultKey = listOf(
+        searchGeneration.toString(),
         outcome.travelDate,
         outcome.views.firstOrNull()?.signature.orEmpty(),
         originCandidates.joinToString("|", transform = ::candidateFilterKey),
@@ -111,6 +123,9 @@ fun SearchResults(
     var showFromDialog by remember { mutableStateOf(false) }
     var showToDialog by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
+    var onlyAvailable by rememberSaveable(resultKey) {
+        mutableStateOf(false)
+    }
 
     val originCandidateOptions = remember(outcome.views, originCandidates) {
         candidateFilterOptions(outcome.views, originCandidates)
@@ -149,11 +164,31 @@ fun SearchResults(
             destinationStation = toFilter,
         )
     }
+    val availabilityStats = remember(filtered, onlineByLeg) {
+        journeyAvailabilityStats(filtered, onlineByLeg)
+    }
+    val availabilityFiltered = remember(filtered, onlyAvailable, onlineByLeg) {
+        if (onlyAvailable) {
+            filterJourneysByAvailability(filtered, onlineByLeg)
+        } else {
+            filtered
+        }
+    }
+    val verifyLegs = remember(filtered) {
+        filtered
+            .flatMap(::journeyLegs)
+            .distinctBy(JourneyLegDto::onlineKey)
+    }
     val sortField = JourneySortField.fromName(sortFieldName)
     val sortDirection = JourneySortDirection.fromName(sortDirectionName)
-    val sorted = remember(filtered, onlineByLeg, sortFieldName, sortDirectionName) {
+    val sorted = remember(
+        availabilityFiltered,
+        onlineByLeg,
+        sortFieldName,
+        sortDirectionName,
+    ) {
         sortJourneyViews(
-            views = filtered,
+            views = availabilityFiltered,
             onlineByLeg = onlineByLeg,
             sort = JourneySort(field = sortField, direction = sortDirection),
         )
@@ -234,7 +269,7 @@ fun SearchResults(
                 FilterControls(
                     candidateTotal = outcome.views.size,
                     stationTotal = candidateFiltered.size,
-                    visibleTotal = filtered.size,
+                    visibleTotal = availabilityFiltered.size,
                     showCandidateFilters = showCandidateFilters,
                     showStationFilters = showStationFilters,
                     originCandidateOptions = originCandidateOptions,
@@ -248,7 +283,8 @@ fun SearchResults(
                     hasActiveFilter = originCandidateKey != null ||
                         destinationCandidateKey != null ||
                         fromFilter != null ||
-                        toFilter != null,
+                        toFilter != null ||
+                        onlyAvailable,
                     onOriginCandidateSelected = { originCandidateKey = it },
                     onDestinationCandidateSelected = { destinationCandidateKey = it },
                     onFromSelected = { fromFilter = it },
@@ -260,11 +296,32 @@ fun SearchResults(
                         destinationCandidateKey = null
                         fromFilter = null
                         toFilter = null
+                        onlyAvailable = false
                     },
                 )
             }
+            AvailabilityFilterSection(
+                stats = availabilityStats,
+                onlyAvailable = onlyAvailable,
+                onToggleOnlyAvailable = { onlyAvailable = it },
+                verification = onlineVerification,
+                consentEnabled = onlineConsentEnabled,
+                onVerify = { onVerifyOnline(verifyLegs) },
+                onCancel = onCancelOnlineVerification,
+                onOpenSettings = onOpenSettings,
+            )
             if (filtered.isEmpty()) {
                 FilterEmptyState()
+            } else if (onlyAvailable && availabilityFiltered.isEmpty()) {
+                AvailabilityEmptyState(
+                    stats = availabilityStats,
+                    verification = onlineVerification,
+                    consentEnabled = onlineConsentEnabled,
+                    onVerify = { onVerifyOnline(verifyLegs) },
+                    onCancel = onCancelOnlineVerification,
+                    onOpenSettings = onOpenSettings,
+                    onToggleOnlyAvailable = { onlyAvailable = it },
+                )
             } else {
                 sorted.forEach { journey ->
                     JourneyCard(

@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yizhuan.mobile.data.isSeatAvailable
 import com.yizhuan.mobile.data.JourneyLegDto
 import com.yizhuan.mobile.data.OnlineAvailabilityDto
 import com.yizhuan.mobile.data.OnlineEnhancementDto

@@ -119,15 +119,35 @@ fn rejects_invalid_batch_payloads_with_typescript_messages() {
         .unwrap_err(),
         "segments[0]: date 需要 YYYY-MM-DD"
     );
-    let nine = serde_json::json!({
-        "segments": (0..9).map(|_| serde_json::json!({
-            "train": "G1", "date": "2026-12-05", "from": "北京南", "to": "上海虹桥"
+}
+
+#[test]
+fn rejects_more_than_sixteen_unique_queries() {
+    let seventeen = serde_json::json!({
+        "segments": (1..=17).map(|index| serde_json::json!({
+            "train": format!("G{index}"),
+            "date": "2026-12-05",
+            "from": "北京南",
+            "to": "上海虹桥"
         })).collect::<Vec<_>>()
     });
     assert_eq!(
-        parse_online_batch_payload(&nine).unwrap_err(),
-        "segments 最多 8 段"
+        parse_online_batch_payload(&seventeen).unwrap_err(),
+        "segments 最多 16 个唯一区间"
     );
+}
+
+#[test]
+fn accepts_duplicate_queries_beyond_the_unique_limit() {
+    let payload = serde_json::json!({
+        "segments": (0..20).map(|index| serde_json::json!({
+            "train": format!("G{}", index % 16 + 1),
+            "date": "2026-12-05",
+            "from": "北京南",
+            "to": "上海虹桥"
+        })).collect::<Vec<_>>()
+    });
+    assert_eq!(parse_online_batch_payload(&payload).unwrap().len(), 16);
 }
 
 #[test]

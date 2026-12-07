@@ -2,8 +2,8 @@ package com.yizhuan.mobile.state
 
 import com.yizhuan.mobile.data.JourneyLineDto
 import com.yizhuan.mobile.data.JourneyViewDto
-import com.yizhuan.mobile.data.OnlineSeatDto
-import com.yizhuan.mobile.data.onlineLegKey
+import com.yizhuan.mobile.data.isSeatAvailable
+import com.yizhuan.mobile.data.onlineKey
 
 enum class JourneySortField(val label: String) {
     Depart("出发时间"),
@@ -125,12 +125,7 @@ fun planTotalPrice(
     if (legs.isEmpty()) return 0.0
     var total = 0.0
     for (leg in legs) {
-        val key = onlineLegKey(
-            trainCode = leg.trainCode,
-            serviceDate = leg.onlineDate.ifBlank { leg.serviceDate },
-            fromStation = leg.fromStation,
-            toStation = leg.toStation,
-        )
+        val key = leg.onlineKey()
         val price = lowestPrice(onlineByLeg[key]) ?: return null
         total += price
     }
@@ -142,14 +137,7 @@ private fun lowestPrice(ui: LegOnlineUi?): Double? {
     val availability = result.availability
     if (availability.status != "ok") return null
     return availability.items
-        .filter(::hasAvailableSeat)
-        .mapNotNull(OnlineSeatDto::price)
+        .filter { it.isSeatAvailable() }
+        .mapNotNull { it.price }
         .minOrNull()
-}
-
-private fun hasAvailableSeat(item: OnlineSeatDto): Boolean {
-    val count = item.count.trim()
-    if (count.isEmpty() || count == "无" || count == "--") return false
-    count.toIntOrNull()?.let { return it > 0 }
-    return count == "有" || count == "充足"
 }

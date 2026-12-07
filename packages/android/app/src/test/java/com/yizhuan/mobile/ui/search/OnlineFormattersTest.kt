@@ -3,6 +3,7 @@ package com.yizhuan.mobile.ui.search
 import com.yizhuan.mobile.data.OnlineAvailabilityDto
 import com.yizhuan.mobile.data.OnlinePunctualityDto
 import com.yizhuan.mobile.data.OnlineSeatDto
+import com.yizhuan.mobile.data.isSeatAvailable
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

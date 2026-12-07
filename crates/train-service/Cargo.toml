@@ -33,3 +33,4 @@ train-host = { path = "../train-host" }
 train-testkit = { path = "../train-testkit" }
 http-body-util = "0.1"
 tower.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

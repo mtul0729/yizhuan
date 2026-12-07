@@ -73,6 +73,13 @@ data class LegOnlineUi(
     val error: String? = null,
 )
 
+data class OnlineVerificationUi(
+    val running: Boolean = false,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val message: String? = null,
+)
+
 enum class StationTarget {
     From,
     To,
@@ -136,6 +143,8 @@ data class AppUiState(
     val stationPicker: StationPickerUi = StationPickerUi(),
     val onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
     val onlineConsent: OnlineConsentUi = OnlineConsentUi(),
+    val onlineVerification: OnlineVerificationUi = OnlineVerificationUi(),
+    val searchGeneration: Int = 0,
 ) {
     val from: String get() = originCandidates.firstOrNull()?.name.orEmpty()
     val to: String get() = destinationCandidates.firstOrNull()?.name.orEmpty()

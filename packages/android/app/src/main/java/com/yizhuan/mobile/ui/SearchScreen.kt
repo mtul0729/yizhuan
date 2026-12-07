@@ -88,6 +88,9 @@ fun SearchScreen(
     onSearch: () -> Unit,
     onRelaxTransfer: () -> Unit,
     onQueryOnline: (JourneyLegDto) -> Unit = {},
+    onVerifyOnline: (List<JourneyLegDto>) -> Unit = {},
+    onCancelOnlineVerification: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
     val outcome = state.searchOutcome
@@ -213,6 +216,12 @@ fun SearchScreen(
                 onRelaxTransfer = onRelaxTransfer,
                 onlineByLeg = state.onlineByLeg,
                 onQueryOnline = onQueryOnline,
+                searchGeneration = state.searchGeneration,
+                onlineVerification = state.onlineVerification,
+                onlineConsentEnabled = state.onlineConsent.enabled,
+                onVerifyOnline = onVerifyOnline,
+                onCancelOnlineVerification = onCancelOnlineVerification,
+                onOpenSettings = onOpenSettings,
             )
 
             state.resultText.isNotBlank() -> {
