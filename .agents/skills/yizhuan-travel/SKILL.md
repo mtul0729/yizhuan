@@ -15,6 +15,9 @@ Codex 会自动发现，不需要另外安装。
 人工整理的完整数据包：保存用户自己提供的 `source.json` 地址后，`lulutong` 数据源
 可以从空数据目录生成时刻表。没有数据时先处理数据，再开始规划。
 
+Web UI 和 Android 客户端是可选且已冻结的界面；不要要求用户先启动 Web 服务或安装
+APK，所有查询、核验和数据维护都通过 CLI 完成。
+
 ## 找到 CLI
 
 优先用当前仓库里的 CLI，避免误用系统里的旧版本。按顺序试，取第一个可用的入口：
@@ -76,6 +79,7 @@ yizhuan snapshots list --json
 | 查某站在日期区间内的发车 | `snapshots station <站名> --from ... --to ...` |
 | 核验某站某日开行状态 | `snapshots status --date ... --station ...` |
 | 更新时刻表 | `update`（默认 dry-run） |
+| 配置或探测数据源 | `data source show`、`data source set`、`data source check` |
 | 导出 / 导入完整数据包 | `data export --with-base`、`data import` |
 | 审核 / 合并候选数据（维护者） | `data diff`、`data merge` |
 | 校验数据、查来源 | `data-check`、`provenance` |
@@ -106,6 +110,7 @@ yizhuan snapshots list --json
 - 必须经过某地：`--must-pass 站名`
 - 指定换乘站：`--transfer-station 站名`
 - 到达必须当天 / 次日：`--same-day` / `--next-day`
+- 排除全卧铺 / 全软卧：`--exclude-no-hard-seat` / `--exclude-soft-sleeper`
 
 ## 站点消歧
 
@@ -243,6 +248,17 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
 加 `--seat-change` 会查同车分段（车内换座）：CLI 先从本地停站枚举切分点，再逐段
 查余票，两段都有票才返回。它需要本地停站数据；缺数据时先查 `stops` 或同步快照。
 
+### 只看有票
+
+用户要求“只看有票”时，先离线筛出候选，再对候选的每一段运行 `online`：
+
+- 只有明确返回有票的区间才算已确认；上游失败、超时或还没查询的区间都标“未核验”，
+  不能当成无票，也不能因为没查到就丢掉方案。
+- 一个方案有多段时，每段都有票才算“全程有票”；部分有票要说明是哪一段。
+- 查询成本高时先查最可能入选的 2–4 个方案，并说明还有哪些没有核验，不要假装已经
+  筛选完整。
+- 余票会变化；给结论时写清查询时间，并建议出发前再查一次。
+
 ## 数据、快照与运维
 
 这些命令不是每次规划都要跑。用户问“数据新不新”“为什么查不到”“帮我同步/更新”
@@ -290,9 +306,10 @@ yizhuan online G35 --date 2026-12-12 --from 北京南 --to 上海虹桥 --json
   yizhuan data source set https://example.com/source.json
   ```
 
-  保存前 CLI 会联网读取并校验 `source.json`；失败不会覆盖旧设置。设置的常用命令是
-  `yizhuan data source show` 和 `yizhuan data source clear`。不要猜测或拼接上游
-  地址。保存后运行 `yizhuan update --apply`，即可从空目录初始化。
+  保存前 CLI 会联网读取并校验 `source.json`；失败不会覆盖旧设置。常用命令是
+  `yizhuan data source show`、`data source check`、`data source set --file <本地文件>`
+  和 `data source clear`。`check` 只探测版本地址与镜像，不保存设置。不要猜测或拼接
+  上游地址。保存后运行 `yizhuan update --apply`，即可从空目录初始化。
 - 用户没有数据源、但有朋友分享的完整数据包时，可以用 `data import`。导入会写入
   本机 state，先说明再执行：
 
