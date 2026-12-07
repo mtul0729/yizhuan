@@ -1,8 +1,9 @@
 use anyhow::{Result, bail};
 use train_core::{
-    is_iso_date, normalize_online_train_code, online_stops_from_train, pick_online_train,
+    dual_number_aliases, is_iso_date, normalize_online_train_code, online_stops_from_train,
+    pick_online_train_with_aliases,
 };
-use train_host::data::{current_local_date, load_search_data};
+use train_host::data::{current_local_date, load_dual_number_aliases, load_search_data};
 use train_host::data_source::load_cached_origins;
 use train_host::{online, snapshots};
 
@@ -22,12 +23,21 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
     if from.is_empty() || to.is_empty() {
         bail!("online 需要 --from 与 --to");
     }
+    let alias_map = load_dual_number_aliases(&args.data_dir);
+    let aliases = dual_number_aliases(&alias_map, &train).to_vec();
     let stops = args.seat_change.then(|| {
         match load_search_data(&args.data_dir, Some(&date), args.db.as_deref(), 1) {
             Ok(data) => {
-                let stops = pick_online_train(&data.timetable, &train, &date, from, to)
-                    .map(|candidate| online_stops_from_train(&data.timetable, candidate))
-                    .unwrap_or_default();
+                let stops = pick_online_train_with_aliases(
+                    &data.timetable,
+                    &train,
+                    &aliases,
+                    &date,
+                    from,
+                    to,
+                )
+                .map(|candidate| online_stops_from_train(&data.timetable, candidate))
+                .unwrap_or_default();
                 online::SeatStops::Loaded(stops)
             }
             Err(error) => online::SeatStops::Failed(error.to_string()),
@@ -56,6 +66,7 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
         to,
         seat_change: args.seat_change,
         stops,
+        aliases,
         cache,
         origins,
         json: args.json,

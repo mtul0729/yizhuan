@@ -6,6 +6,7 @@
 pub mod account;
 pub mod city_link;
 pub mod dated_snapshots;
+pub mod dual_numbers;
 pub mod hub_recommend;
 pub mod journey_filter;
 pub mod journey_view;
@@ -48,6 +49,7 @@ pub use dated_snapshots::{
     load_window_with_manual_stops, materialize_snapshot_text, nearest_snapshot_date,
     parse_snapshot_schedules,
 };
+pub use dual_numbers::{dual_number_aliases, parse_dual_numbers_text};
 pub use hub_recommend::{
     HUB_RECOMMEND_LIMIT, HubRecommendOptions, HubRecommendation, HubRecommender,
     hub_recommendation_text,
@@ -79,9 +81,9 @@ pub use online::{
     normalize_left_ticket_path, normalize_online_station_name, normalize_online_train_code,
     online_query_key, online_stops_from_train, parse_left_ticket_init, parse_online_batch_payload,
     parse_online_query, parse_price_value, parse_punctuality_value, parse_seat_discounts,
-    parse_station_name_script, parse_ticket_payload, parse_ticket_price_payload, parse_ticket_row,
-    parse_train_status_payload, pick_online_train, seat_available, split_stop_candidates,
-    stop_day_offset,
+    parse_station_name_script, parse_ticket_payload, parse_ticket_payload_with_aliases,
+    parse_ticket_price_payload, parse_ticket_row, parse_train_status_payload, pick_online_train,
+    pick_online_train_with_aliases, seat_available, split_stop_candidates, stop_day_offset,
 };
 pub use platform::{PLATFORM_HEADER_LINES, parse_platform_dat};
 pub use product_search::{

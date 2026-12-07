@@ -152,6 +152,16 @@ fn ticket_payload_without_available_seats() -> String {
     serde_json::json!({ "data": { "result": [fields.join("|")] } }).to_string()
 }
 
+fn ticket_payload_for(train: &str, train_no: &str, hard_seat: &str) -> String {
+    let payload: serde_json::Value = serde_json::from_str(TICKET_FIXTURE).unwrap();
+    let row = payload["data"]["result"][0].as_str().unwrap();
+    let mut fields = row.split('|').map(str::to_string).collect::<Vec<_>>();
+    fields[2] = train_no.to_string();
+    fields[3] = train.to_string();
+    fields[29] = hard_seat.to_string();
+    serde_json::json!({ "data": { "result": [fields.join("|")] } }).to_string()
+}
+
 fn stops(list: &[(&str, i32)]) -> Vec<OnlineSeatStop> {
     list.iter()
         .map(|(station, day_offset)| OnlineSeatStop {
@@ -159,6 +169,55 @@ fn stops(list: &[(&str, i32)]) -> Vec<OnlineSeatStop> {
             day_offset: *day_offset,
         })
         .collect()
+}
+
+#[tokio::test]
+async fn dual_number_query_matches_alias_in_both_directions() {
+    let v232 = ticket_payload_for("V232", "800000V23200", "17");
+    let (client, _) = mock_client(move |request| {
+        if request.url.contains("leftTicket/query") {
+            return Ok(response(200, &v232));
+        }
+        fixture_handler(request)
+    });
+    let mut v229 = query("2026-12-10");
+    v229.train = "V229".to_string();
+    let result = client
+        .query_with_aliases(&v229, &["V232".to_string()])
+        .await;
+
+    assert_eq!(result.train, "V229");
+    assert_eq!(result.availability.status, "ok");
+    let hard_seat = result
+        .availability
+        .items
+        .iter()
+        .find(|item| item.seat == "硬座")
+        .unwrap();
+    assert_eq!(hard_seat.count, "17");
+
+    let v229_payload = ticket_payload_for("V229", "800000V22900", "21");
+    let (client, _) = mock_client(move |request| {
+        if request.url.contains("leftTicket/query") {
+            return Ok(response(200, &v229_payload));
+        }
+        fixture_handler(request)
+    });
+    let mut v232 = query("2026-12-10");
+    v232.train = "V232".to_string();
+    let result = client
+        .query_with_aliases(&v232, &["V229".to_string()])
+        .await;
+
+    assert_eq!(result.train, "V232");
+    assert_eq!(result.availability.status, "ok");
+    assert!(
+        result
+            .availability
+            .items
+            .iter()
+            .any(|item| item.seat == "硬座" && item.count == "21")
+    );
 }
 
 #[tokio::test]
@@ -457,6 +516,31 @@ async fn persisted_cache_avoids_upstream_requests() {
         .await;
     assert_eq!(first, second);
     assert!(offline_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn seat_change_uses_dual_number_alias() {
+    let v232 = ticket_payload_for("V232", "800000V23200", "17");
+    let (client, _) = mock_client(move |request| {
+        if request.url.contains("leftTicket/query") {
+            return Ok(response(200, &v232));
+        }
+        fixture_handler(request)
+    });
+    let mut v229 = query("2026-12-10");
+    v229.train = "V229".to_string();
+    let result = client
+        .seat_change_with_aliases(
+            &v229,
+            &["V232".to_string()],
+            SeatStops::Loaded(stops(&[("北京南", 0), ("郑州", 0), ("上海虹桥", 0)])),
+        )
+        .await;
+
+    assert_eq!(result.train, "V229");
+    assert_eq!(result.status, "ok");
+    assert_eq!(result.options.len(), 1);
+    assert_eq!(result.options[0].change_station, "郑州");
 }
 
 #[tokio::test]

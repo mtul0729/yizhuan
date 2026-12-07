@@ -12,6 +12,7 @@ pub struct OnlineRunOptions<'a> {
     pub to: &'a str,
     pub seat_change: bool,
     pub stops: Option<SeatStops>,
+    pub aliases: Vec<String>,
     pub cache: Option<Box<dyn OnlineCache>>,
     pub origins: UpstreamOrigins,
     pub json: bool,
@@ -33,8 +34,9 @@ pub async fn run(options: OnlineRunOptions<'_>) -> Result<()> {
     }
     if options.seat_change {
         let result = client
-            .seat_change(
+            .seat_change_with_aliases(
                 &query,
+                &options.aliases,
                 options
                     .stops
                     .unwrap_or_else(|| SeatStops::Loaded(Vec::new())),
@@ -54,7 +56,7 @@ pub async fn run(options: OnlineRunOptions<'_>) -> Result<()> {
             }
         }
     } else {
-        let result = client.query(&query).await;
+        let result = client.query_with_aliases(&query, &options.aliases).await;
         if options.json {
             println!("{}", serde_json::to_string_pretty(&result)?);
         } else {

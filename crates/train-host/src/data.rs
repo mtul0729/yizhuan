@@ -1,6 +1,6 @@
 //! 数据目录解析与时刻表装载：文件读取留在宿主层，核心只接收文本。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,7 @@ use train_core::{Timetable, load_window_from_source_with_manual_stops};
 use crate::snapshots::{SqliteSnapshotSource, resolve_snapshot_db, state_data_dir};
 
 pub const TIMETABLE_FILE: &str = "列车时刻表.txt";
+pub const DUAL_NUMBERS_FILE: &str = "车次双编号.txt";
 
 const APP_DIR: &str = "yizhuan";
 const LEGACY_APP_DIR: &str = "train-transfer";
@@ -45,6 +46,13 @@ pub fn load_reference(path: &Path) -> Result<Timetable> {
 
 pub fn load_data(path: &Path) -> Result<LoadedData> {
     build_loaded_data(path, read_inputs_sync(path)?)
+}
+
+/// 读取双编号别名；缺失或不可读时返回空表，在线查询仍可按精确车次工作。
+pub fn load_dual_number_aliases(path: &Path) -> HashMap<String, Vec<String>> {
+    fs::read_to_string(path.join(DUAL_NUMBERS_FILE))
+        .map(|text| train_core::dual_numbers::parse_dual_numbers_text(&text))
+        .unwrap_or_default()
 }
 
 pub async fn load_data_async(path: &Path) -> Result<LoadedData> {

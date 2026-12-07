@@ -5,7 +5,8 @@
 
 use std::path::Path;
 
-use train_core::parse_online_query;
+use train_core::{dual_number_aliases, parse_online_query};
+use train_host::data::load_dual_number_aliases;
 use train_host::data_source;
 use train_host::online::{ClientOptions, HttpTransport, OnlineClient, SqliteOnlineCache};
 use train_host::snapshots::resolve_snapshot_db;
@@ -20,6 +21,7 @@ pub(crate) fn query(
     to: &str,
 ) -> Result<String, FfiError> {
     let query = parse_online_query(train, date, from, to).map_err(FfiError::new)?;
+    let aliases = load_dual_number_aliases(data_dir);
     let origins = data_source::load_cached_origins(data_dir).unwrap_or_default();
     let mut client = OnlineClient::new(
         HttpTransport,
@@ -36,7 +38,8 @@ pub(crate) fn query(
         client = client.with_cache(Box::new(cache));
     }
     let runtime = runtime()?;
-    let result = runtime.block_on(client.query(&query));
+    let result = runtime
+        .block_on(client.query_with_aliases(&query, dual_number_aliases(&aliases, &query.train)));
     serde_json::to_string(&result).map_err(failure)
 }
 

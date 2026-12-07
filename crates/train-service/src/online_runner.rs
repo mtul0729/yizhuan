@@ -1,9 +1,10 @@
 //! 在线增强执行器：路由只做校验，12306 访问与缓存留在本执行器。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use train_core::{OnlineEnhancementResult, OnlineQuery, SeatChangeResult};
+use train_core::{OnlineEnhancementResult, OnlineQuery, SeatChangeResult, dual_number_aliases};
+use train_host::data::load_dual_number_aliases;
 use train_host::data_source::UpstreamOrigins;
 use train_host::online::{
     ClientOptions, HttpTransport, OnlineClient, SeatStops, SqliteOnlineCache,
@@ -23,6 +24,7 @@ pub trait OnlineRunner: Send + Sync {
 
 pub struct LocalOnlineRunner {
     client: OnlineClient<HttpTransport>,
+    data_dir: PathBuf,
 }
 
 impl LocalOnlineRunner {
@@ -41,14 +43,23 @@ impl LocalOnlineRunner {
         {
             client = client.with_cache(Box::new(cache));
         }
-        Self { client }
+        Self {
+            client,
+            data_dir: data_dir.to_path_buf(),
+        }
+    }
+
+    fn aliases_for(&self, train: &str) -> Vec<String> {
+        let aliases = load_dual_number_aliases(&self.data_dir);
+        dual_number_aliases(&aliases, train).to_vec()
     }
 }
 
 #[async_trait]
 impl OnlineRunner for LocalOnlineRunner {
     async fn query(&self, query: &OnlineQuery) -> Result<OnlineEnhancementResult, String> {
-        Ok(self.client.query(query).await)
+        let aliases = self.aliases_for(&query.train);
+        Ok(self.client.query_with_aliases(query, &aliases).await)
     }
 
     async fn seat_change(
@@ -56,6 +67,10 @@ impl OnlineRunner for LocalOnlineRunner {
         query: &OnlineQuery,
         stops: SeatStops,
     ) -> Result<SeatChangeResult, String> {
-        Ok(self.client.seat_change(query, stops).await)
+        let aliases = self.aliases_for(&query.train);
+        Ok(self
+            .client
+            .seat_change_with_aliases(query, &aliases, stops)
+            .await)
     }
 }

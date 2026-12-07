@@ -1,5 +1,6 @@
 use super::parsing::parse_delay_text;
 use super::*;
+use crate::types::Stop;
 
 fn seat(seat: &str, count: &str, price: Option<f64>, discount: Option<f64>) -> TicketSeat {
     TicketSeat {
@@ -407,6 +408,82 @@ fn parses_left_ticket_fixture_like_typescript() {
         parse_ticket_payload(&serde_json::json!({}), "G531").unwrap_err(),
         "12306 余票接口没有返回 data.result"
     );
+}
+
+fn ticket_payload_for(train: &str, train_no: &str) -> serde_json::Value {
+    let payload: serde_json::Value = serde_json::from_str(include_str!(
+        "../../test/fixtures/12306/left_ticket_query.json"
+    ))
+    .unwrap();
+    let row = payload["data"]["result"][0].as_str().unwrap();
+    let mut fields = row.split('|').map(str::to_string).collect::<Vec<_>>();
+    fields[2] = train_no.to_string();
+    fields[3] = train.to_string();
+    fields[29] = "17".to_string();
+    serde_json::json!({ "data": { "result": [fields.join("|")] } })
+}
+
+#[test]
+fn matches_dual_number_alias_in_both_directions() {
+    let v232 = ticket_payload_for("V232", "800000V23200");
+    let parsed = parse_ticket_payload_with_aliases(&v232, "V229", &["V232".to_string()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.train, "V232");
+    assert_eq!(parsed.train_no, "800000V23200");
+    assert!(
+        parsed
+            .seats
+            .iter()
+            .any(|seat| seat.seat == "硬座" && seat.count == "17")
+    );
+
+    let v229 = ticket_payload_for("V229", "800000V22900");
+    let parsed = parse_ticket_payload_with_aliases(&v229, "V232", &["V229".to_string()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.train, "V229");
+}
+
+#[test]
+fn picks_dual_number_alias_for_stops() {
+    let mut timetable = Timetable::default();
+    let from = timetable.new_station("茂名");
+    let to = timetable.new_station("肇庆");
+    timetable.trains.push(Train {
+        code: "V232".to_string(),
+        type_char: 'V',
+        stops: vec![
+            Stop {
+                station: from,
+                arr: 821,
+                dep: 821,
+            },
+            Stop {
+                station: to,
+                arr: 1016,
+                dep: 1016,
+            },
+        ],
+        number_value: 232,
+        tail: String::new(),
+        service_date: "2026-12-10".to_string(),
+        schedule_key: String::new(),
+        train_no: String::new(),
+        cancelled: false,
+        group_id: 0,
+    });
+
+    let picked = pick_online_train_with_aliases(
+        &timetable,
+        "V229",
+        &["V232".to_string()],
+        "2026-12-10",
+        "茂名",
+        "肇庆",
+    )
+    .unwrap();
+    assert_eq!(picked.code, "V232");
 }
 
 #[test]

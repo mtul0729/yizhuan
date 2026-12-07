@@ -11,7 +11,7 @@ use train_core::{
     SeatChangeOption, SeatChangeResult, SeatChangeSegment, SeatDiscount, TicketPrice, TicketSeat,
     add_days_iso, attach_discounts, attach_prices, find_station_code, normalize_left_ticket_path,
     normalize_online_station_name, online_query_key, parse_left_ticket_init,
-    parse_station_name_script, parse_ticket_payload, parse_ticket_price_payload,
+    parse_station_name_script, parse_ticket_payload_with_aliases, parse_ticket_price_payload,
     parse_train_status_payload, seat_available, split_stop_candidates,
 };
 
@@ -283,7 +283,11 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Ok(session)
     }
 
-    async fn lookup(&self, query: &OnlineQuery) -> Result<Option<TicketLookup>, String> {
+    async fn lookup(
+        &self,
+        query: &OnlineQuery,
+        aliases: &[String],
+    ) -> Result<Option<TicketLookup>, String> {
         let from_code = self.station_code(&query.from).await?;
         let to_code = self.station_code(&query.to).await?;
         let mut session = self.session().await?;
@@ -291,7 +295,8 @@ impl<T: OnlineTransport> OnlineClient<T> {
             .fetch_left_ticket_payload(&mut session, &query.date, &from_code, &to_code, true)
             .await?;
         *lock(&self.session) = Some(session);
-        let Some(parsed) = parse_ticket_payload(&payload, &query.train)? else {
+        let Some(parsed) = parse_ticket_payload_with_aliases(&payload, &query.train, aliases)?
+        else {
             return Ok(None);
         };
         Ok(Some(TicketLookup {
@@ -459,19 +464,33 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Ok(prices)
     }
 
-    async fn punctuality(&self, query: &OnlineQuery) -> OnlinePunctuality {
-        match self.query_punctuality(query).await {
-            Ok(punctuality) => punctuality,
-            Err(message) => unavailable_punctuality(&safe_message(&message)),
+    async fn punctuality(&self, query: &OnlineQuery, aliases: &[String]) -> OnlinePunctuality {
+        let mut last = unavailable_punctuality("12306 未返回可识别的正晚点信息");
+        let mut tried = std::collections::HashSet::new();
+        for train in std::iter::once(query.train.as_str()).chain(aliases.iter().map(String::as_str))
+        {
+            if !tried.insert(train.trim().to_ascii_uppercase()) {
+                continue;
+            }
+            match self.query_punctuality(query, train).await {
+                Ok(punctuality) if punctuality.status == "ok" => return punctuality,
+                Ok(punctuality) => last = punctuality,
+                Err(message) => last = unavailable_punctuality(&safe_message(&message)),
+            }
         }
+        last
     }
 
-    async fn query_punctuality(&self, query: &OnlineQuery) -> Result<OnlinePunctuality, String> {
+    async fn query_punctuality(
+        &self,
+        query: &OnlineQuery,
+        train: &str,
+    ) -> Result<OnlinePunctuality, String> {
         let station = query.from.trim();
         let body = format!(
             "cxlx=1&cz={}&cc={}&czEn={}&randCode=",
             form_encode(station),
-            form_encode(&query.train),
+            form_encode(train),
             encode_uri(station).replace('%', "-")
         );
         let timeout = Duration::from_millis(self.options.timeout_ms.min(8_000));
@@ -495,9 +514,13 @@ impl<T: OnlineTransport> OnlineClient<T> {
         Ok(parse_train_status_payload(&payload))
     }
 
-    async fn lookup_availability(&self, query: &OnlineQuery) -> TicketLookupResult {
+    async fn lookup_availability(
+        &self,
+        query: &OnlineQuery,
+        aliases: &[String],
+    ) -> TicketLookupResult {
         let mut warnings = Vec::new();
-        let lookup = match self.lookup(query).await {
+        let lookup = match self.lookup(query, aliases).await {
             Ok(Some(lookup)) => lookup,
             Ok(None) => {
                 return TicketLookupResult {
@@ -551,7 +574,16 @@ impl<T: OnlineTransport> OnlineClient<T> {
     }
 
     pub async fn query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
-        let key = online_query_key(query);
+        self.query_with_aliases(query, &[]).await
+    }
+
+    /// 带双编号别名的在线查询；返回仍以用户查询的车次呈现。
+    pub async fn query_with_aliases(
+        &self,
+        query: &OnlineQuery,
+        aliases: &[String],
+    ) -> OnlineEnhancementResult {
+        let key = online_cache_key(query, aliases);
         let cached = {
             let query_cache = lock(&self.query_cache);
             query_cache
@@ -574,7 +606,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             return result;
         }
-        let result = self.run_query(query).await;
+        let result = self.run_query(query, aliases).await;
         lock(&self.query_cache).insert(
             key.clone(),
             CacheEntry {
@@ -590,9 +622,11 @@ impl<T: OnlineTransport> OnlineClient<T> {
         result
     }
 
-    async fn run_query(&self, query: &OnlineQuery) -> OnlineEnhancementResult {
-        let (lookup, punctuality) =
-            tokio::join!(self.lookup_availability(query), self.punctuality(query));
+    async fn run_query(&self, query: &OnlineQuery, aliases: &[String]) -> OnlineEnhancementResult {
+        let (lookup, punctuality) = tokio::join!(
+            self.lookup_availability(query, aliases),
+            self.punctuality(query, aliases)
+        );
         OnlineEnhancementResult {
             train: query.train.clone(),
             date: query.date.clone(),
@@ -604,7 +638,17 @@ impl<T: OnlineTransport> OnlineClient<T> {
     }
 
     pub async fn seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
-        let key = online_query_key(query);
+        self.seat_change_with_aliases(query, &[], stops).await
+    }
+
+    /// 带双编号别名的车内换座查询。
+    pub async fn seat_change_with_aliases(
+        &self,
+        query: &OnlineQuery,
+        aliases: &[String],
+        stops: SeatStops,
+    ) -> SeatChangeResult {
+        let key = online_cache_key(query, aliases);
         let cached = {
             let seat_cache = lock(&self.seat_cache);
             seat_cache
@@ -627,7 +671,7 @@ impl<T: OnlineTransport> OnlineClient<T> {
             );
             return result;
         }
-        let result = self.run_seat_change(query, stops).await;
+        let result = self.run_seat_change(query, aliases, stops).await;
         lock(&self.seat_cache).insert(
             key.clone(),
             CacheEntry {
@@ -648,7 +692,12 @@ impl<T: OnlineTransport> OnlineClient<T> {
         result
     }
 
-    async fn run_seat_change(&self, query: &OnlineQuery, stops: SeatStops) -> SeatChangeResult {
+    async fn run_seat_change(
+        &self,
+        query: &OnlineQuery,
+        aliases: &[String],
+        stops: SeatStops,
+    ) -> SeatChangeResult {
         let base = SeatChangeResult {
             train: query.train.clone(),
             date: query.date.clone(),
@@ -702,12 +751,15 @@ impl<T: OnlineTransport> OnlineClient<T> {
                 break;
             }
             let first = self
-                .lookup_availability(&OnlineQuery {
-                    train: query.train.clone(),
-                    date: query.date.clone(),
-                    from: query.from.clone(),
-                    to: change.station.clone(),
-                })
+                .lookup_availability(
+                    &OnlineQuery {
+                        train: query.train.clone(),
+                        date: query.date.clone(),
+                        from: query.from.clone(),
+                        to: change.station.clone(),
+                    },
+                    aliases,
+                )
                 .await;
             queries += 1;
             if first.availability.status != "ok" {
@@ -719,12 +771,15 @@ impl<T: OnlineTransport> OnlineClient<T> {
                 continue;
             }
             let second = self
-                .lookup_availability(&OnlineQuery {
-                    train: query.train.clone(),
-                    date: second_date.clone(),
-                    from: change.station.clone(),
-                    to: query.to.clone(),
-                })
+                .lookup_availability(
+                    &OnlineQuery {
+                        train: query.train.clone(),
+                        date: second_date.clone(),
+                        from: change.station.clone(),
+                        to: query.to.clone(),
+                    },
+                    aliases,
+                )
                 .await;
             queries += 1;
             if second.availability.status != "ok" {
@@ -817,6 +872,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn online_cache_key(query: &OnlineQuery, aliases: &[String]) -> String {
+    let mut key = online_query_key(query);
+    if !aliases.is_empty() {
+        key.push('|');
+        key.push_str(&aliases.join(","));
+    }
+    key
 }
 
 #[cfg(test)]

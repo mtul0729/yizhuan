@@ -6,8 +6,10 @@ use axum::response::Response;
 use serde::Serialize;
 use train_core::{
     OnlineAvailability, OnlineEnhancementResult, OnlinePunctuality, OnlineQuery, SeatChangeResult,
-    online_stops_from_train, parse_online_batch_payload, parse_online_query, pick_online_train,
+    dual_number_aliases, online_stops_from_train, parse_online_batch_payload, parse_online_query,
+    pick_online_train_with_aliases,
 };
+use train_host::data::load_dual_number_aliases;
 use train_host::online::SeatStops;
 
 use super::{Ctx, api_error};
@@ -128,9 +130,11 @@ pub(crate) async fn seat_change(ctx: &Ctx<'_>) -> Response {
     let fallback = query.clone();
     let stops = match ctx.state.ensure_data().await {
         Ok(data) => {
-            let stops = pick_online_train(
+            let aliases = load_dual_number_aliases(&ctx.state.options.data_dir);
+            let stops = pick_online_train_with_aliases(
                 &data.timetable,
                 &query.train,
+                dual_number_aliases(&aliases, &query.train),
                 &query.date,
                 &query.from,
                 &query.to,

@@ -125,6 +125,15 @@ pub fn parse_ticket_payload(
     payload: &serde_json::Value,
     train: &str,
 ) -> Result<Option<ParsedTicketRow>, String> {
+    parse_ticket_payload_with_aliases(payload, train, &[])
+}
+
+/// 同 `parse_ticket_payload`，但接受双编号别名；返回 12306 实际行。
+pub fn parse_ticket_payload_with_aliases(
+    payload: &serde_json::Value,
+    train: &str,
+    aliases: &[String],
+) -> Result<Option<ParsedTicketRow>, String> {
     let Some(rows) = payload
         .get("data")
         .and_then(|data| data.get("result"))
@@ -132,13 +141,17 @@ pub fn parse_ticket_payload(
     else {
         return Err("12306 余票接口没有返回 data.result".to_string());
     };
-    let wanted = normalize_online_compare_train_code(train);
+    let mut wanted = HashSet::new();
+    wanted.insert(normalize_online_compare_train_code(train));
+    for alias in aliases {
+        wanted.insert(normalize_online_compare_train_code(alias));
+    }
     for row in rows {
         let Some(row) = row.as_str() else {
             continue;
         };
         if let Some(parsed) = parse_ticket_row(row)
-            && normalize_online_compare_train_code(&parsed.train) == wanted
+            && wanted.contains(&normalize_online_compare_train_code(&parsed.train))
         {
             return Ok(Some(parsed));
         }

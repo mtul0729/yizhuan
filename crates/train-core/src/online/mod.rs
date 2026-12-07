@@ -18,8 +18,8 @@ mod tests;
 pub use format::{format_online_result, format_seat_change_result};
 pub use parsing::{
     attach_discounts, attach_prices, parse_price_value, parse_punctuality_value,
-    parse_seat_discounts, parse_ticket_payload, parse_ticket_price_payload, parse_ticket_row,
-    parse_train_status_payload,
+    parse_seat_discounts, parse_ticket_payload, parse_ticket_payload_with_aliases,
+    parse_ticket_price_payload, parse_ticket_row, parse_train_status_payload,
 };
 
 /// 一条行程最多 4 段；留一倍余量，批量接口最多接受 8 段。
@@ -412,12 +412,35 @@ pub fn pick_online_train<'a>(
     from: &str,
     to: &str,
 ) -> Option<&'a Train> {
-    let code = code.trim().to_ascii_uppercase();
+    pick_online_train_with_aliases(timetable, code, &[], date, from, to)
+}
+
+/// 同 `pick_online_train`，但把双编号别名也视为同一趟车。
+pub fn pick_online_train_with_aliases<'a>(
+    timetable: &'a Timetable,
+    code: &str,
+    aliases: &[String],
+    date: &str,
+    from: &str,
+    to: &str,
+) -> Option<&'a Train> {
+    let mut codes = std::collections::HashSet::new();
+    codes.insert(code.trim().to_ascii_uppercase());
+    for alias in aliases {
+        let alias = alias.trim().to_ascii_uppercase();
+        if !alias.is_empty() {
+            codes.insert(alias);
+        }
+    }
     let target_from = normalize_online_station_name(from);
     let target_to = normalize_online_station_name(to);
     let previous_date = crate::dated_snapshots::add_days_iso(date, -1);
     let mut best: Option<(&Train, u8)> = None;
-    for train in timetable.trains.iter().filter(|train| train.code == code) {
+    for train in timetable
+        .trains
+        .iter()
+        .filter(|train| codes.contains(&train.code.to_ascii_uppercase()))
+    {
         if !target_from.is_empty() && !target_to.is_empty() {
             let from_index = train.stops.iter().position(|stop| {
                 normalize_online_station_name(timetable.station_name(stop.station)) == target_from
