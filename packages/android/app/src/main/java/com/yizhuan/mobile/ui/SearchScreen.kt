@@ -1,30 +1,38 @@
 package com.yizhuan.mobile.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,12 +94,30 @@ fun SearchScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(
-            text = dataSummary(state),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(
+                        color = if (state.dataStatus.ready) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        shape = CircleShape,
+                    ),
+            )
+            Text(
+                text = dataSummary(state),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         CandidateSection(
+            direction = StationDirection.Origin,
             label = "出发站",
             candidates = state.originCandidates,
             placeholder = "点击选择出发站，可添加多个候选",
@@ -103,11 +129,13 @@ fun SearchScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
-            TextButton(
+            FilledTonalButton(
                 onClick = onSwapStations,
                 enabled = !state.busy &&
                     (state.originCandidates.isNotEmpty() ||
                         state.destinationCandidates.isNotEmpty()),
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             ) {
                 Text("⇅", modifier = Modifier.clearAndSetSemantics {})
                 Spacer(Modifier.width(4.dp))
@@ -115,6 +143,7 @@ fun SearchScreen(
             }
         }
         CandidateSection(
+            direction = StationDirection.Destination,
             label = "目的站",
             candidates = state.destinationCandidates,
             placeholder = "点击选择目的站，可添加多个候选",
@@ -143,7 +172,10 @@ fun SearchScreen(
             enabled = !state.busy &&
                 state.originCandidates.isNotEmpty() &&
                 state.destinationCandidates.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp),
+            shape = RoundedCornerShape(18.dp),
         ) {
             Text("查询")
         }
@@ -201,6 +233,7 @@ fun SearchScreen(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun CandidateSection(
+    direction: StationDirection,
     label: String,
     candidates: List<StationCandidate>,
     placeholder: String,
@@ -208,65 +241,74 @@ private fun CandidateSection(
     onAdd: () -> Unit,
     onRemove: (String) -> Unit,
 ) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = candidateCountText(candidates.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (candidates.size >= MAX_CANDIDATE_NAMES) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+    val tone = stationTone(direction)
+    val glyph = when (direction) {
+        StationDirection.Origin -> FeatureGlyph.Departure
+        StationDirection.Destination -> FeatureGlyph.Arrival
+    }
+    val tag = when (direction) {
+        StationDirection.Origin -> "origin-card"
+        StationDirection.Destination -> "destination-card"
+    }
+    FeatureCard(
+        tone = tone,
+        modifier = Modifier.testTag(tag),
+    ) {
+        FeatureHeader(
+            glyph = glyph,
+            tone = tone,
+            title = label,
+            subtitle = candidateCountText(candidates.size),
+            subtitleColor = if (candidates.size >= MAX_CANDIDATE_NAMES) {
+                MaterialTheme.colorScheme.error
+            } else {
+                tone.content.copy(alpha = 0.72f)
+            },
+            trailing = {
                 TextButton(
                     onClick = onAdd,
                     enabled = enabled,
+                    colors = ButtonDefaults.textButtonColors(contentColor = tone.accent),
                 ) {
                     Text(if (candidates.isEmpty()) "选择" else "管理")
                 }
-            }
-            if (candidates.isEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = onAdd,
-                        enabled = enabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(if (label == "出发站") "选择出发站" else "选择目的站")
-                    }
-                }
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+            },
+        )
+        if (candidates.isEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tone.content.copy(alpha = 0.78f),
+                )
+                OutlinedButton(
+                    onClick = onAdd,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, tone.accent.copy(alpha = 0.42f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = tone.accent,
+                    ),
                 ) {
-                    candidates.forEach { candidate ->
-                        CandidateChip(
-                            candidate = candidate,
-                            candidates = candidates,
-                            enabled = enabled,
-                            onRemove = { onRemove(candidate.name) },
-                        )
-                    }
+                    Text(if (direction == StationDirection.Origin) "选择出发站" else "选择目的站")
+                }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                candidates.forEach { candidate ->
+                    CandidateChip(
+                        candidate = candidate,
+                        candidates = candidates,
+                        tone = tone,
+                        enabled = enabled,
+                        onRemove = { onRemove(candidate.name) },
+                    )
                 }
             }
         }
@@ -277,15 +319,17 @@ private fun CandidateSection(
 private fun CandidateChip(
     candidate: StationCandidate,
     candidates: List<StationCandidate>,
+    tone: FeatureTone,
     enabled: Boolean,
     onRemove: () -> Unit,
 ) {
     val note = candidateNote(candidate, candidates)
     Surface(
         modifier = Modifier.widthIn(max = 280.dp),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        color = tone.accent.copy(alpha = 0.10f),
+        contentColor = tone.content,
+        border = BorderStroke(1.dp, tone.accent.copy(alpha = 0.20f)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(
@@ -304,7 +348,7 @@ private fun CandidateChip(
                     Text(
                         text = note,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = tone.accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -338,44 +382,47 @@ private fun TravelDateField(
     onPick: () -> Unit,
     onClear: () -> Unit,
 ) {
-    OutlinedCard(
+    val tone = dateTone()
+    FeatureCard(
+        tone = tone,
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onPick)
             .semantics { role = Role.Button }
             .testTag("travel-date-card"),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = "乘车日期",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = date.ifBlank { "不填则按今天" },
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (date.isNotBlank() && enabled) {
-                    TextButton(onClick = onClear) {
-                        Text("清除")
+        FeatureHeader(
+            glyph = FeatureGlyph.Date,
+            tone = tone,
+            title = "乘车日期",
+            subtitle = if (date.isBlank()) {
+                "未指定日期，查询时按今天"
+            } else {
+                "已指定日期"
+            },
+            trailing = {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = if (date.isBlank()) "选择" else "修改",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tone.accent,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                    if (date.isNotBlank() && enabled) {
+                        TextButton(
+                            onClick = onClear,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text("清除")
+                        }
                     }
                 }
-                Text(
-                    text = if (date.isBlank()) "选择" else "修改",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-            }
-        }
+            },
+        )
+        Text(
+            text = date.ifBlank { "今天" },
+            style = MaterialTheme.typography.headlineSmall,
+            color = tone.content,
+        )
     }
 }
 
@@ -385,41 +432,47 @@ private fun SearchParametersCard(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    OutlinedCard(
+    val tone = parametersTone()
+    val customized = parameters != SearchParameters()
+    FeatureCard(
+        tone = tone,
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { role = Role.Button }
             .testTag("search-parameters-card"),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "搜索参数",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "调整",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-            }
-            Text(
-                text = searchParameterSummary(parameters),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Text(
-                text = searchParameterDetails(parameters),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        FeatureHeader(
+            glyph = FeatureGlyph.Parameters,
+            tone = tone,
+            title = "搜索参数",
+            subtitle = if (customized) "已自定义本次查询" else "使用默认搜索设置",
+            trailing = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (customized) {
+                        FeatureBadge(text = "已调整", tone = tone)
+                    }
+                    Text(
+                        text = "调整",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tone.accent,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            },
+        )
+        Text(
+            text = searchParameterSummary(parameters),
+            style = MaterialTheme.typography.bodyLarge,
+            color = tone.content,
+        )
+        Text(
+            text = searchParameterDetails(parameters),
+            style = MaterialTheme.typography.bodySmall,
+            color = tone.content.copy(alpha = 0.68f),
+        )
     }
 }
 

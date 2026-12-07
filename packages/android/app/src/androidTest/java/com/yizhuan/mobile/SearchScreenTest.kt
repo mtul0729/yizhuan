@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yizhuan.mobile.state.ActionMessage
 import com.yizhuan.mobile.state.AppUiState
 import com.yizhuan.mobile.state.RecentQuery
+import com.yizhuan.mobile.state.SearchParameters
 import com.yizhuan.mobile.state.StationCandidate
 import com.yizhuan.mobile.state.StationTarget
 import com.yizhuan.mobile.state.StatusTone
@@ -204,5 +205,20 @@ class SearchScreenTest {
         composeRule.onNodeWithTag("travel-date-card").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button),
         )
+    }
+
+    @Test
+    fun functionalCardsHaveDistinctIdentitiesAndShowCustomizedParameters() {
+        screen(
+            state = AppUiState(
+                searchParameters = SearchParameters(maxTransfers = 2),
+            ),
+        )
+
+        composeRule.onNodeWithTag("origin-card").assertExists()
+        composeRule.onNodeWithTag("destination-card").assertExists()
+        composeRule.onNodeWithTag("travel-date-card").assertExists()
+        composeRule.onNodeWithTag("search-parameters-card").assertExists()
+        composeRule.onNodeWithText("已调整").assertIsDisplayed()
     }
 }

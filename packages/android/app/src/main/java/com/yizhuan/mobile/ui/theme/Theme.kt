@@ -5,7 +5,56 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+
+data class YizhuanExtendedColors(
+    val departureContainer: Color,
+    val onDepartureContainer: Color,
+    val departureAccent: Color,
+    val arrivalContainer: Color,
+    val onArrivalContainer: Color,
+    val arrivalAccent: Color,
+    val dateContainer: Color,
+    val onDateContainer: Color,
+    val dateAccent: Color,
+    val parametersContainer: Color,
+    val onParametersContainer: Color,
+    val parametersAccent: Color,
+)
+
+private val LightExtendedColors = YizhuanExtendedColors(
+    departureContainer = Color(0xFFE5F7F1),
+    onDepartureContainer = Color(0xFF073A31),
+    departureAccent = Color(0xFF176B5B),
+    arrivalContainer = Color(0xFFE8F1FA),
+    onArrivalContainer = Color(0xFF12344A),
+    arrivalAccent = Color(0xFF2F6690),
+    dateContainer = Color(0xFFFFF4DF),
+    onDateContainer = Color(0xFF4A3500),
+    dateAccent = Color(0xFF9A6700),
+    parametersContainer = Color(0xFFF1EEF7),
+    onParametersContainer = Color(0xFF322B45),
+    parametersAccent = Color(0xFF65558F),
+)
+
+private val DarkExtendedColors = YizhuanExtendedColors(
+    departureContainer = Color(0xFF0D2B25),
+    onDepartureContainer = Color(0xFFC9F2E6),
+    departureAccent = Color(0xFF8CD5C1),
+    arrivalContainer = Color(0xFF102A3A),
+    onArrivalContainer = Color(0xFFCDE5F5),
+    arrivalAccent = Color(0xFF8CC8E8),
+    dateContainer = Color(0xFF32270D),
+    onDateContainer = Color(0xFFFFE2A8),
+    dateAccent = Color(0xFFFFC85C),
+    parametersContainer = Color(0xFF272236),
+    onParametersContainer = Color(0xFFE5DDF7),
+    parametersAccent = Color(0xFFC9B8F0),
+)
+
+val LocalYizhuanExtendedColors = staticCompositionLocalOf { LightExtendedColors }
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF176B5B),
@@ -60,8 +109,16 @@ fun YizhuanTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalYizhuanExtendedColors provides if (darkTheme) {
+            DarkExtendedColors
+        } else {
+            LightExtendedColors
+        },
+    ) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            content = content,
+        )
+    }
 }
