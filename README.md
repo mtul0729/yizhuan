@@ -10,8 +10,8 @@
 这是 Android 客户端的一次性发布：源码保留在
 [`packages/android/`](packages/android/README.md)，但应用已冻结，不再提供后续功能、
 兼容性维护或持续发布；F-Droid 上架暂停。APK 不含任何时刻表或站点派生数据，安装后
-需要自行配置来源明确的 `source.json`，数据来源与许可由使用者自行确认。若安装过
-其他签名的测试版，请先卸载再安装。版本、签名指纹和校验值见
+可以粘贴本文“数据源”一节的 `source.json`，或使用你自己的来源；数据来源与许可由
+使用者自行确认。若安装过其他签名的测试版，请先卸载再安装。版本、签名指纹和校验值见
 [Android 说明](packages/android/README.md)。
 
 ## 推荐用法：agent + CLI
@@ -24,7 +24,8 @@
 git clone https://github.com/mtul0729/yizhuan.git
 cd yizhuan
 cargo build -p train-cli
-./target/debug/yizhuan data source set <你的 source.json 地址>
+# 把下面“数据源”一节的 JSON 保存为 source.json，然后：
+./target/debug/yizhuan data source set --file ./source.json
 ./target/debug/yizhuan update --apply
 ```
 
@@ -37,10 +38,34 @@ skill 不需要安装，也不需要 Bun。Web UI 和 Android 客户端都是可
 Android 已随这次一次性 APK 冻结，日常规划与数据维护都只需要 agent + CLI。
 
 公开仓库只包含代码、数据格式、测试，以及人工维护 / 公开知识来源的参考文件，
-不附带时刻表等上游派生数据。首次使用不需要完整数据包：配置一个返回
-`source.json` 的数据源地址，`yizhuan update --apply` 会从空数据目录初始化。
-朋友分享的完整数据包仍然可以通过 `data import` 导入，但它只是可选的离线加速
-方式。如果还没有数据源，直接告诉 agent，它会先帮你确认数据源，再开始规划。
+不附带时刻表等上游派生数据。首次使用不需要完整数据包：使用下面的 `source.json`
+或你自己的数据源，`yizhuan update --apply` 会从空数据目录初始化。朋友分享的
+完整数据包仍然可以通过 `data import` 导入，但它只是可选的离线加速方式。
+
+## 数据源
+
+下面这份 `source.json` 可以直接保存成文件，或粘贴到 Web UI / Android 的
+“配置数据源”：
+
+```json
+{
+  "schema": 1,
+  "lulutong": {
+    "versionUrl": "http://down.lltskb.com/android.ver"
+  }
+}
+```
+
+```bash
+# 保存为仓库根目录的 source.json 后
+./target/debug/yizhuan data source set --file ./source.json
+./target/debug/yizhuan update --apply
+```
+
+它只负责定位路路通的版本文件，不含 12306 账号、Cookie 或查询接口。数据由第三方
+提供，来源、许可和使用范围由使用者自行确认；项目不担保数据正确性或持续可用。
+版本入口是明文 HTTP，更新流程会做包体上限、结构校验和原子替换，但无法独立验证
+发布方。若权利人提出要求，会移除这个地址。
 
 ### 可选的 Web UI
 
@@ -146,12 +171,13 @@ Windows PowerShell 5.1。
 站名、经纬度、完整同城表和 12306 relay 时间属于 `source-required`，不随公开
 仓库或公开构建分发。导入后的可写数据在
 `~/.local/state/yizhuan/data`（Windows 为 `%LOCALAPPDATA%\yizhuan\data`）。
-公开构建不内置任何上游时刻表数据地址。首次使用时填写自己的数据源地址，
-从空数据目录初始化；朋友分享的完整数据包是可选的离线导入方式：
+代码和 APK 不内置任何上游时刻表数据地址。首次使用时可以保存上面的
+`source.json`，或填写自己的数据源地址，从空数据目录初始化；朋友分享的完整
+数据包是可选的离线导入方式：
 
 ```bash
+yizhuan data source set --file ./source.json
 yizhuan data source set https://example.com/source.json
-yizhuan data source set --file /path/to/source.json
 yizhuan update --apply
 ```
 
