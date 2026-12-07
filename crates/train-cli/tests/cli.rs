@@ -203,7 +203,7 @@ fn data_source_show_uses_state_root_and_redacts_url() {
 
     fs::write(
         temp.0.join("数据源.json"),
-        r#"{"schema":2,"url":"https://example.test/path/source.json","config":{"schema":2,"lulutong":{"versionUrl":"https://example.test/android.ver","dataUrls":[]}}}"#,
+        r#"{"schema":1,"url":"https://example.test/path/source.json","config":{"schema":1,"lulutong":{"versionUrl":"https://example.test/android.ver"}}}"#,
     )
     .unwrap();
     let output = Command::new(binary())
@@ -253,7 +253,7 @@ fn data_source_set_accepts_local_source_file() {
     let source = temp.0.join("source.json");
     fs::write(
         &source,
-        r#"{"schema":2,"lulutong":{"versionUrl":"https://example.test/android.ver","dataUrls":["https://example.test/an.db"]}}"#,
+        r#"{"schema":1,"lulutong":{"versionUrl":"https://example.test/android.ver"}}"#,
     )
     .unwrap();
     let output = Command::new(binary())
@@ -458,9 +458,7 @@ fn empty_data_dir_initializes_from_lulutong_source() {
     let cache_dir = temp.0.join("cache");
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let source = format!(
-        r#"{{"schema":2,"lulutong":{{"versionUrl":"{base}/android.ver","dataUrls":["{base}/an.db.zip"]}}}}"#
-    );
+    let source = format!(r#"{{"schema":1,"lulutong":{{"versionUrl":"{base}/android.ver"}}}}"#);
     let version = format!(r#"{{"version":{{"data":"20261205"}},"dataUrl":["{base}/an.db.zip"]}}"#);
     let mut routes = std::collections::BTreeMap::new();
     routes.insert("/source.json".to_string(), source.into_bytes());

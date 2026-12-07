@@ -119,9 +119,8 @@ async fn data_source_config_roundtrip_and_origin_guard() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("http/https"));
 
-    let url = serve_source_json(
-        r#"{"schema":2,"package":{"url":"https://example.test/data.zip","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}"#,
-    );
+    let url =
+        serve_source_json(r#"{"schema":1,"package":{"url":"https://example.test/data.zip"}}"#);
     let payload = serde_json::json!({ "url": url }).to_string();
     let (status, _, body) = send(
         state.clone(),

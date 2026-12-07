@@ -292,20 +292,48 @@ yizhuan provenance --kind manual-stop --all
 
 ## 数据源描述文件（`source.json`）
 
-公开构建不内置上游地址。用户可以保存一个 `source.json` 地址、用本地文件注册
-来源，或直接粘贴 `source.json` 内容。设置文件是状态根的 `数据源.json`，与
-`data/` 同级：
+`source.json` 只负责定位离线数据。`schema` 固定为 `1`，只允许两种形状，
+且至少存在一种：
 
 ```json
 {
-  "schema": 2,
+  "schema": 1,
+  "lulutong": {
+    "versionUrl": "https://example.com/android.ver"
+  }
+}
+```
+
+```json
+{
+  "schema": 1,
+  "package": {
+    "url": "https://example.com/data.zip"
+  }
+}
+```
+
+不写 `origins`、`sha256`、`mirrors`、`dataUrls`，也不接受 schema 2 或未知
+字段。`lulutong` 由版本文件的 `dataUrl` 指向当前增量包，`sha256` 由版本文件
+按候选包提供；`package.url` 直接指向完整数据包 zip。两者同时存在时默认走
+增量更新，完整包只作为唯一来源或显式导入。
+
+12306 在线查询不属于数据源：它是应用内置能力，默认关闭，用户在设置页显式
+开启后才访问 12306。公开代码内置 12306 默认入口，私有部署可用
+`YIZHUAN_12306_KYFW_ORIGIN`、`YIZHUAN_12306_MOBILE_ORIGIN`、
+`YIZHUAN_12306_SEARCH_ORIGIN` 和 `YIZHUAN_12306_WEB_ORIGIN` 覆盖。
+
+用户可以保存一个 `source.json` 地址、用本地文件注册来源，或直接粘贴内容。
+设置文件是状态根的 `数据源.json`，与 `data/` 同级：
+
+```json
+{
+  "schema": 1,
   "url": "https://example.com/source.json",
   "config": {
-    "schema": 2,
-    "origins": { "kyfw": "https://example.com" },
+    "schema": 1,
     "lulutong": {
-      "versionUrl": "https://example.com/version.json",
-      "dataUrls": ["https://example.com/an.db.zip"]
+      "versionUrl": "https://example.com/android.ver"
     }
   }
 }
@@ -315,41 +343,14 @@ yizhuan provenance --kind manual-stop --all
 绝对路径。两者也可以都省略，只保存 `config`，表示客户端直接粘贴了
 `source.json` 内容；这种内联来源不访问远端配置。读取本地文件时不联网，且每次
 更新都重新读取，编辑地址后立即生效；其余情况下 `config` 保存最近一次校验成功
-的完整配置。
+的完整配置。地址只接受 `http/https`。
 
-`source.json` 用 `origins`、`lulutong`、`package` 三段描述能力，至少存在一段：
-
-```json
-{
-  "schema": 2,
-  "origins": {
-    "kyfw": "https://example.com",
-    "mobile": "https://mobile.example.com",
-    "search": "https://search.example.com",
-    "web": "https://www.example.com"
-  },
-  "lulutong": {
-    "versionUrl": "https://example.com/version.json",
-    "dataUrls": ["https://example.com/an.db.zip"],
-    "sha256": "64 位十六进制（可选）"
-  },
-  "package": {
-    "url": "https://example.com/data.zip",
-    "sha256": "64 位十六进制",
-    "mirrors": ["https://mirror.example.com/data.zip"]
-  }
-}
-```
-
-`schema` 当前只接受 `2`，读到 schema 1 会直接报错。地址只接受 `http/https`；
-`origins` 的每个值只能是 scheme + host + port，不能带路径、query 或 fragment。
-`web` 可省略，需要 Referer 时从 `kyfw` 推导。`lulutong` 下载增量包后走原有
-物化流程；`lulutong.sha256` 可选，存在时校验下载包，缺省时在更新日志记录
-实际哈希。`package` 下载整包、校验 SHA-256、解包后调用 `data import --force`
-的同一实现。两者同时存在时默认走增量更新，完整包只作为唯一来源或显式导入。
-在线能力按已配置的 origin 分别启用，缺少某项时只降级对应功能，不影响离线搜索。
-日志只输出协议与主机，不输出可能带令牌的完整路径。所有来源都允许数据目录为
-空：首次更新会把空目录当作初始化，而不是要求用户先准备一份整理好的完整数据包。
+`lulutong` 下载增量包后走原有物化流程；版本文件缺少 `sha256` 时在更新日志
+记录实际哈希。`package` 下载整包、计算 SHA-256、解包后调用
+`data import --force` 的同一实现，并在本机记录首次导入的指纹，后续内容变化
+会提示用户。日志只输出协议与主机，不输出可能带令牌的完整路径。所有来源都
+允许数据目录为空：首次更新会把空目录当作初始化，而不是要求用户先准备一份
+整理好的完整数据包。
 
 ## 完整数据包（本地导出，私下分享）
 

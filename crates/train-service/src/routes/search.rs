@@ -75,12 +75,12 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     let failures = ctx.state.sync_failures.clone();
     let ports = ctx.state.search_ports.clone();
     let settings = ctx.state.search_settings.clone();
-    let data_dir = ctx.state.options.data_dir.clone();
-    let cache_dir = ctx.state.options.cache_dir.clone();
-    let result = run_search(
-        payload, snapshot, failures, ports, &settings, data_dir, cache_dir,
-    )
-    .await;
+    let runtime = SearchRuntime {
+        online_enabled: ctx.state.online_active(),
+        data_dir: ctx.state.options.data_dir.clone(),
+        cache_dir: ctx.state.options.cache_dir.clone(),
+    };
+    let result = run_search(payload, snapshot, failures, ports, &settings, runtime).await;
     match result {
         Ok(response) => http::ok(&response),
         Err(error) => match error.downcast_ref::<CandidateInputError>() {
@@ -90,15 +90,25 @@ pub(crate) async fn handle(ctx: &Ctx<'_>, body: Body) -> Response {
     }
 }
 
+struct SearchRuntime {
+    online_enabled: bool,
+    data_dir: std::path::PathBuf,
+    cache_dir: std::path::PathBuf,
+}
+
 async fn run_search(
     payload: SearchPayload,
     snapshot: std::sync::Arc<dyn AsyncSnapshotSyncRunner>,
     failures: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     ports: std::sync::Arc<dyn SearchPorts>,
     settings: &SearchSettings,
-    data_dir: std::path::PathBuf,
-    cache_dir: std::path::PathBuf,
+    runtime: SearchRuntime,
 ) -> anyhow::Result<SearchResponse> {
+    let SearchRuntime {
+        online_enabled,
+        data_dir,
+        cache_dir,
+    } = runtime;
     let max_arrival_days = SearchRequest::from_json(&payload.options)?.max_arrival_days;
     let service_date = (!payload.travel_date.is_empty()).then(|| payload.travel_date.clone());
     let profile = if payload.mobile {
@@ -110,8 +120,8 @@ async fn run_search(
         mode: payload.mode,
         slack: payload.slack,
         travel_date: payload.travel_date.clone(),
-        can_network: true,
-        verify_online: true,
+        can_network: online_enabled,
+        verify_online: online_enabled,
     };
     let payload = std::sync::Arc::new(payload);
     let prepare_payload = std::sync::Arc::clone(&payload);

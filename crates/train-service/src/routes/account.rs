@@ -13,6 +13,7 @@ use train_core::{
     trip_check_key,
 };
 use train_host::account::AccountError;
+use train_host::online_consent;
 
 use super::Ctx;
 use crate::account_runner::AccountRunner;
@@ -77,7 +78,7 @@ pub(crate) async fn trips(ctx: &Ctx<'_>, method: &Method) -> Response {
 
     let account = ctx.state.account.clone();
     let online = ctx.state.online.clone();
-    match analyze_trips(account.as_ref(), online.as_ref()).await {
+    match analyze_trips(account.as_ref(), online.as_ref(), ctx.state.online_active()).await {
         Ok(risk) => {
             let message = if risk.trips.is_empty() {
                 Some("没有查到未出行行程".to_string())
@@ -284,6 +285,7 @@ fn now_iso() -> String {
 async fn analyze_trips(
     account: &dyn AccountRunner,
     online: &dyn OnlineRunner,
+    online_enabled: bool,
 ) -> Result<TripRiskResult, AccountError> {
     let parsed = account.upcoming_trips().await?;
     let mut warnings = parsed.warnings.clone();
@@ -296,7 +298,10 @@ async fn analyze_trips(
     let max_online_checks = ACCOUNT_TRIP_MAX_ONLINE_CHECKS;
     let mut failed = 0usize;
     let mut checked: HashSet<String> = HashSet::new();
-    for trip in &parsed.trips {
+    if !online_enabled {
+        warnings.push(online_consent::CONSENT_REQUIRED_MESSAGE.to_string());
+    }
+    for trip in parsed.trips.iter().filter(|_| online_enabled) {
         let key = trip_check_key(trip);
         if checked.contains(&key) {
             continue;
@@ -357,7 +362,7 @@ async fn analyze_trips(
         reminders,
         warnings,
         coverage: AccountTripCoverage {
-            online: true,
+            online: online_enabled,
             trips: trips_len,
             unique_checks,
             checked: checked_count,

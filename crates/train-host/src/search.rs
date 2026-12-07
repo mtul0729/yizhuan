@@ -9,7 +9,7 @@ use train_core::{
 };
 
 use crate::data::LoadedData;
-use crate::data_source::load_cached_origins;
+use crate::data_source::default_origins;
 use crate::search_discovery::{QueryDiscovery, QueryDiscoveryPort};
 use crate::snapshots::resolve_snapshot_db;
 
@@ -39,10 +39,11 @@ pub fn open_query_discovery(
     }
     let runtime_dir = crate::data::resolve_snapshot_cache_dir(None).join("runtime");
     let now_ms = jiff::Timestamp::now().as_millisecond();
-    let origins = load_cached_origins(data_dir).unwrap_or_else(|error| {
-        eprintln!("读取在线入口失败，按查询补全将不访问 12306：{error}");
+    let origins = if crate::online_consent::is_enabled_sync(data_dir) {
+        default_origins()
+    } else {
         Default::default()
-    });
+    };
     match QueryDiscovery::open(&db_path, &runtime_dir, budget, now_ms, origins) {
         Ok(discovery) => Some(discovery),
         Err(error) => {

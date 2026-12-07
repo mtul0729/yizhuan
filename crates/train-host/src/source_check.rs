@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::data_source::{DataSourceConfig, LulutongSource, redact_url};
+use crate::data_source::{DataSourceConfig, redact_url};
 use crate::http_client;
 use crate::lulutong_update::{RemoteInfo, parse_remote_info};
 
@@ -90,7 +90,7 @@ pub async fn check_config(config: &DataSourceConfig) -> Vec<UrlProbe> {
     probes
 }
 
-/// 版本之后的探测顺序：优先远端下发的镜像，再补配置里的回退地址与完整包。
+/// 版本之后的探测顺序：版本文件下发的数据地址，最后是完整包地址。
 fn remaining_targets(config: &DataSourceConfig, remote: Option<&RemoteInfo>) -> Vec<ProbeTarget> {
     let mut targets = Vec::new();
     let mut seen = BTreeSet::new();
@@ -102,23 +102,14 @@ fn remaining_targets(config: &DataSourceConfig, remote: Option<&RemoteInfo>) -> 
             });
         }
     };
-    if let Some(lulutong) = &config.lulutong {
-        push_lulutong_urls(&mut push, lulutong, remote);
-    }
+    push_lulutong_urls(&mut push, remote);
     if let Some(package) = &config.package {
         push(ProbeKind::Package, &package.url);
-        for mirror in &package.mirrors {
-            push(ProbeKind::Package, mirror);
-        }
     }
     targets
 }
 
-fn push_lulutong_urls(
-    push: &mut impl FnMut(ProbeKind, &str),
-    lulutong: &LulutongSource,
-    remote: Option<&RemoteInfo>,
-) {
+fn push_lulutong_urls(push: &mut impl FnMut(ProbeKind, &str), remote: Option<&RemoteInfo>) {
     if let Some(info) = remote {
         for url in &info.data_urls {
             push(ProbeKind::Data, url);
@@ -126,9 +117,6 @@ fn push_lulutong_urls(
         for url in &info.temp_urls {
             push(ProbeKind::Temp, url);
         }
-    }
-    for url in &lulutong.data_urls {
-        push(ProbeKind::Data, url);
     }
 }
 
@@ -263,8 +251,7 @@ mod tests {
         package: Option<PackageSource>,
     ) -> DataSourceConfig {
         DataSourceConfig {
-            schema: 2,
-            origins: Default::default(),
+            schema: crate::data_source::DATA_SOURCE_SCHEMA,
             lulutong,
             package,
         }
@@ -274,11 +261,6 @@ mod tests {
     fn keeps_remote_first_then_fallbacks_without_duplicates() {
         let lulutong = LulutongSource {
             version_url: "https://example.test/android.ver".to_string(),
-            data_urls: vec![
-                "https://fallback.test/an.db".to_string(),
-                "https://shared.test/an.db".to_string(),
-            ],
-            sha256: None,
         };
         let remote = RemoteInfo {
             data: "20261205".to_string(),
@@ -288,6 +270,7 @@ mod tests {
                 "https://first.test/an.db".to_string(),
             ],
             temp_urls: vec!["https://temp.test/t.db".to_string()],
+            sha256: None,
         };
         let targets = remaining_targets(&config(Some(lulutong), None), Some(&remote));
         let pairs: Vec<(&str, &str)> = targets
@@ -300,7 +283,6 @@ mod tests {
                 ("data", "https://shared.test/an.db"),
                 ("data", "https://first.test/an.db"),
                 ("temp", "https://temp.test/t.db"),
-                ("data", "https://fallback.test/an.db"),
             ]
         );
     }
@@ -309,21 +291,13 @@ mod tests {
     fn includes_package_urls_after_lulutong() {
         let package = PackageSource {
             url: "https://example.test/package.zip".to_string(),
-            sha256: "a".repeat(64),
-            mirrors: vec!["https://mirror.test/package.zip".to_string()],
         };
         let targets = remaining_targets(&config(None, Some(package)), None);
         let pairs: Vec<(&str, &str)> = targets
             .iter()
             .map(|target| (target.kind.as_str(), target.url.as_str()))
             .collect();
-        assert_eq!(
-            pairs,
-            vec![
-                ("package", "https://example.test/package.zip"),
-                ("package", "https://mirror.test/package.zip"),
-            ]
-        );
+        assert_eq!(pairs, vec![("package", "https://example.test/package.zip")]);
     }
 
     #[test]

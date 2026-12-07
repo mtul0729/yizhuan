@@ -50,7 +50,12 @@ fn test_state(label: &str) -> (Arc<AppState>, TempTree) {
         backup_dir: root.join("backup"),
         settings_path: root.join("设置.ini"),
     };
-    let state = Arc::new(AppState::new(options).unwrap());
+    let state = Arc::new(
+        AppState::builder(options)
+            .online_enabled(false)
+            .build()
+            .unwrap(),
+    );
     (state, TempTree(root))
 }
 
@@ -170,7 +175,7 @@ async fn meta_reports_data_paths_and_capabilities() {
     assert_eq!(body["capabilities"]["canNetwork"], true);
     assert_eq!(body["capabilities"]["canUpdate"], true);
     assert_eq!(body["capabilities"]["canImportFile"], true);
-    assert_eq!(body["capabilities"]["canOnline"], true);
+    assert_eq!(body["capabilities"]["canOnline"], false);
     assert_eq!(body["capabilities"]["canAccount"], true);
     assert_eq!(body["settings"], "");
 }

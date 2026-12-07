@@ -321,7 +321,7 @@ async fn missing_origins_degrades_without_touching_upstream() {
     assert_eq!(result.availability.reason.as_deref(), Some("error"));
     assert_eq!(
         result.availability.message.as_deref(),
-        Some("未配置 12306 在线入口 `kyfw`。请更新数据源配置。")
+        Some("缺少 12306 在线入口 `kyfw`。请检查部署环境变量。")
     );
     assert!(calls.lock().unwrap().is_empty());
 }

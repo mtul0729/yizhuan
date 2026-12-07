@@ -53,6 +53,7 @@ class ComposeSmokeTest {
                     onConnect = {},
                     onClearSource = {},
                     onUpdateSource = {},
+                    onOnlineConsentChanged = {},
                     onDone = {},
                 )
             }

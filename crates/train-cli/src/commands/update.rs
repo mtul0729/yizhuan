@@ -242,8 +242,6 @@ fn update_work_dir(
         &AsyncNetworkBridge,
         cache_dir,
         &lulutong.version_url,
-        &lulutong.data_urls,
-        lulutong.sha256.as_deref(),
         &|line| log(line),
     ))
     .map_err(|error| anyhow::anyhow!("更新失败：{error}"))?;

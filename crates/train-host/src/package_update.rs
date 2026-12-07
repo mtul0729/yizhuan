@@ -4,15 +4,56 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::data_source::{PackageSource, validate_sha256};
+use crate::data_source::PackageSource;
 use crate::lulutong_update::AsyncUpdateBridge;
 use crate::snapshots::{BundleManifest, ImportOptions, PackageImportSummary, import_package};
 
 const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
+const PACKAGE_FINGERPRINT_FILE: &str = "数据包指纹.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PackageFingerprint {
+    sha256: String,
+    source: String,
+    recorded_at: String,
+}
+
+fn fingerprint_path(data_dir: &Path) -> PathBuf {
+    data_dir
+        .parent()
+        .unwrap_or(data_dir)
+        .join(PACKAGE_FINGERPRINT_FILE)
+}
+
+async fn read_fingerprint(data_dir: &Path) -> Option<PackageFingerprint> {
+    let text = tokio::fs::read_to_string(fingerprint_path(data_dir))
+        .await
+        .ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+async fn write_fingerprint(
+    data_dir: &Path,
+    fingerprint: &PackageFingerprint,
+) -> Result<(), String> {
+    let path = fingerprint_path(data_dir);
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|error| format!("创建数据包指纹目录失败：{error}"))?;
+    }
+    let text = serde_json::to_string_pretty(fingerprint)
+        .map_err(|error| format!("序列化数据包指纹失败：{error}"))?;
+    tokio::fs::write(&path, text.as_bytes())
+        .await
+        .map_err(|error| format!("写入数据包指纹失败：{error}"))
+}
 
 /// 下载并导入完整数据包，返回导入摘要。
 pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
@@ -22,72 +63,49 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
     source: &PackageSource,
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PackageImportSummary, String> {
-    let PackageSource {
-        url: package,
-        sha256,
-        mirrors,
-    } = source;
-    validate_sha256(sha256)?;
+    let PackageSource { url: package } = source;
     tokio::fs::create_dir_all(cache_root)
         .await
         .map_err(|error| format!("创建缓存目录失败：{error}"))?;
 
     let zip = cache_root.join("yizhuan-package.zip");
     let _ = tokio::fs::remove_file(&zip).await;
-    let mut urls: Vec<&str> = vec![package.as_str()];
-    urls.extend(mirrors.iter().map(String::as_str));
-
     log("正在下载完整数据包 ...");
-    let mut downloaded = false;
-    for (index, url) in urls.iter().enumerate() {
-        match bridge.download(url, &zip).await {
-            Ok(_) => {}
-            Err(error) => {
-                log(&format!("下载失败（来源 {}）：{error}", index + 1));
-                continue;
-            }
-        }
-        let size = tokio::fs::metadata(&zip)
-            .await
-            .map(|metadata| metadata.len())
-            .unwrap_or(0);
-        if size == 0 {
-            log(&format!("下载失败（来源 {}）：没有生成文件", index + 1));
-            continue;
-        }
-        if size > MAX_PACKAGE_BYTES {
-            log(&format!(
-                "下载失败（来源 {}）：数据包超过 {} MB",
-                index + 1,
-                MAX_PACKAGE_BYTES / 1024 / 1024
-            ));
-            let _ = tokio::fs::remove_file(&zip).await;
-            continue;
-        }
-        let actual = match sha256_file_async(zip.clone()).await {
-            Ok(actual) => actual,
-            Err(error) => {
-                log(&format!("校验失败（来源 {}）：{error}", index + 1));
-                continue;
-            }
-        };
-        if !actual.eq_ignore_ascii_case(sha256) {
-            log(&format!(
-                "校验失败（来源 {}）：SHA-256 不匹配，已丢弃",
-                index + 1
-            ));
-            let _ = tokio::fs::remove_file(&zip).await;
-            continue;
-        }
-        downloaded = true;
-        break;
-    }
-    if !downloaded {
+    if let Err(error) = bridge.download(package, &zip).await {
         let _ = tokio::fs::remove_file(&zip).await;
-        return Err("完整数据包下载或校验失败，请检查数据源后重试".to_string());
+        return Err(format!("完整数据包下载失败，请检查数据源后重试：{error}"));
+    }
+    let size = tokio::fs::metadata(&zip)
+        .await
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if size == 0 {
+        let _ = tokio::fs::remove_file(&zip).await;
+        return Err("完整数据包下载失败：没有生成文件".to_string());
+    }
+    if size > MAX_PACKAGE_BYTES {
+        let _ = tokio::fs::remove_file(&zip).await;
+        return Err(format!(
+            "完整数据包超过 {} MB，已中止",
+            MAX_PACKAGE_BYTES / 1024 / 1024
+        ));
+    }
+    let actual = sha256_file_async(zip.clone()).await?;
+    let previous = read_fingerprint(data_dir).await;
+    match previous.as_ref() {
+        Some(previous) if !previous.sha256.eq_ignore_ascii_case(&actual) => {
+            log(&format!(
+                "注意：完整数据包内容与上次导入不同（上次 {}，本次 {actual}）。如果这不是你选择的来源更新，请停止使用。",
+                previous.sha256
+            ));
+        }
+        Some(_) => log(&format!("完整数据包 SHA-256 未变化：{actual}")),
+        None => log(&format!(
+            "完整数据包 SHA-256：{actual}（首次导入，将记录本机指纹）"
+        )),
     }
 
-    log("数据包校验通过，正在解包 ...");
+    log("数据包已下载，正在解包 ...");
     let (extract_root, package_root) = match extract_package(&zip, cache_root).await {
         Ok(found) => found,
         Err(error) => {
@@ -102,6 +120,14 @@ pub async fn install_package_source_async<B: AsyncUpdateBridge + ?Sized>(
     let _ = tokio::fs::remove_dir_all(&extract_root).await;
     let _ = tokio::fs::remove_file(&zip).await;
     let summary = summary?;
+    let fingerprint = PackageFingerprint {
+        sha256: actual,
+        source: package.clone(),
+        recorded_at: jiff::Timestamp::now().to_string(),
+    };
+    if let Err(error) = write_fingerprint(data_dir, &fingerprint).await {
+        log(&format!("警告：数据包指纹未保存：{error}"));
+    }
     log(&format!(
         "已导入完整数据包：服务日 {}，数据版本 {}",
         summary.manifest.service_date, summary.manifest.data_version

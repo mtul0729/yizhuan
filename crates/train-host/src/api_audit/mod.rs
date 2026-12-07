@@ -487,7 +487,7 @@ mod tests {
             check
                 .issues
                 .iter()
-                .any(|issue| issue.message.contains("未配置 12306 在线入口 `kyfw`"))
+                .any(|issue| issue.message.contains("缺少 12306 在线入口 `kyfw`"))
         }));
         assert!(!outcome.report.ok);
         assert!(

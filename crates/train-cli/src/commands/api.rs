@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use train_host::api_audit::{self, AuditOptions};
 use train_host::data::resolve_writable_data_dir;
-use train_host::data_source::load_cached_origins;
+use train_host::data_source::default_origins;
 use train_host::online::HttpTransport;
 
 use crate::args::{ApiArgs, ApiCommand};
@@ -13,8 +13,8 @@ pub(crate) fn run_api(args: ApiArgs) -> Result<ExitCode> {
     match args.command {
         ApiCommand::Check(args) => {
             let defaults = AuditOptions::default();
-            let data_dir = resolve_writable_data_dir(None)?;
-            let origins = load_cached_origins(&data_dir).map_err(anyhow::Error::msg)?;
+            resolve_writable_data_dir(None)?;
+            let origins = default_origins();
             let options = AuditOptions {
                 train: args.train,
                 date: args.date.unwrap_or(defaults.date),

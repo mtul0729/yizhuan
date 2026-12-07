@@ -219,12 +219,6 @@ fn capability_summary(capabilities: &DataSourceCapabilities) -> String {
     if capabilities.package_import {
         parts.push("完整包导入".to_string());
     }
-    if !capabilities.online_origins.is_empty() {
-        parts.push(format!(
-            "在线入口 {}",
-            capabilities.online_origins.join("、")
-        ));
-    }
     if parts.is_empty() {
         "暂不可用（保存后更新时校验）".to_string()
     } else {

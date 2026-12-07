@@ -137,7 +137,13 @@ fn test_state(label: &str, runner: Arc<dyn OnlineRunner>) -> (Arc<AppState>, Tem
         backup_dir: root.join("backup"),
         settings_path: root.join("设置.ini"),
     };
-    let state = Arc::new(AppState::builder(options).online(runner).build().unwrap());
+    let state = Arc::new(
+        AppState::builder(options)
+            .online(runner)
+            .online_enabled(true)
+            .build()
+            .unwrap(),
+    );
     (state, TempTree(root))
 }
 

@@ -10,12 +10,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::lulutong_update::AsyncUpdateBridge;
 
-pub const DATA_SOURCE_SCHEMA: u32 = 2;
+pub const DATA_SOURCE_SCHEMA: u32 = 1;
 pub const DATA_SOURCE_FILE: &str = "数据源.json";
 pub const DATA_SOURCE_URL_ENV: &str = "YIZHUAN_DATA_SOURCE_URL";
 pub const LULUTONG_VERSION_URL_ENV: &str = "YIZHUAN_LULUTONG_VERSION_URL";
-pub const LULUTONG_DATA_URLS_ENV: &str = "YIZHUAN_LULUTONG_DATA_URLS";
-pub const SOURCE_HINT: &str = "未配置数据源。请先在设置中填写数据源地址，或运行 `yizhuan data source set <url>`；也可以直接导入数据包。";
+pub const KYFW_ORIGIN_ENV: &str = "YIZHUAN_12306_KYFW_ORIGIN";
+pub const MOBILE_ORIGIN_ENV: &str = "YIZHUAN_12306_MOBILE_ORIGIN";
+pub const SEARCH_ORIGIN_ENV: &str = "YIZHUAN_12306_SEARCH_ORIGIN";
+pub const WEB_ORIGIN_ENV: &str = "YIZHUAN_12306_WEB_ORIGIN";
+pub const DEFAULT_KYFW_ORIGIN: &str = "https://kyfw.12306.cn";
+pub const DEFAULT_MOBILE_ORIGIN: &str = "https://mobile.12306.cn";
+pub const DEFAULT_SEARCH_ORIGIN: &str = "https://search.12306.cn";
+pub const SOURCE_HINT: &str = "未配置数据源。请先在设置中填写 `source.json` 地址，或运行 `yizhuan data source set <url>`；也可以直接导入数据包。";
 
 /// 12306 在线入口；所有值只允许 scheme、host 和端口。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -120,7 +126,7 @@ impl UpstreamOrigins {
 }
 
 fn missing_origin(name: &str) -> String {
-    format!("未配置 12306 在线入口 `{name}`。请更新数据源配置。")
+    format!("缺少 12306 在线入口 `{name}`。请检查部署环境变量。")
 }
 
 fn join_origin(origin: &str, path: &str) -> Result<String, String> {
@@ -134,20 +140,12 @@ fn join_origin(origin: &str, path: &str) -> Result<String, String> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LulutongSource {
     pub version_url: String,
-    #[serde(default)]
-    pub data_urls: Vec<String>,
-    /// 可选的离线包 SHA-256；缺省时更新日志记录实际哈希，不阻断下载。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackageSource {
     pub url: String,
-    pub sha256: String,
-    #[serde(default)]
-    pub mirrors: Vec<String>,
 }
 
 /// 校验后的远端数据源配置；同时也是本地设置文件缓存的结构。
@@ -155,8 +153,6 @@ pub struct PackageSource {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataSourceConfig {
     pub schema: u32,
-    #[serde(default)]
-    pub origins: UpstreamOrigins,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lulutong: Option<LulutongSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,10 +160,6 @@ pub struct DataSourceConfig {
 }
 
 impl DataSourceConfig {
-    pub fn normalize(&mut self) -> Result<(), String> {
-        self.origins.normalize()
-    }
-
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != DATA_SOURCE_SCHEMA {
             return Err(format!(
@@ -175,25 +167,14 @@ impl DataSourceConfig {
                 self.schema
             ));
         }
-        if self.origins.is_empty() && self.lulutong.is_none() && self.package.is_none() {
-            return Err("数据源至少需要 origins、lulutong 或 package 之一".to_string());
+        if self.lulutong.is_none() && self.package.is_none() {
+            return Err("数据源至少需要 lulutong 或 package 之一".to_string());
         }
-        self.origins.validate()?;
         if let Some(lulutong) = &self.lulutong {
             validate_url(&lulutong.version_url)?;
-            for url in &lulutong.data_urls {
-                validate_url(url)?;
-            }
-            if let Some(sha256) = &lulutong.sha256 {
-                validate_sha256(sha256)?;
-            }
         }
         if let Some(package) = &self.package {
             validate_url(&package.url)?;
-            validate_sha256(&package.sha256)?;
-            for url in &package.mirrors {
-                validate_url(url)?;
-            }
         }
         Ok(())
     }
@@ -202,31 +183,30 @@ impl DataSourceConfig {
         DataSourceCapabilities {
             incremental_update: self.lulutong.is_some(),
             package_import: self.package.is_some(),
-            online_origins: self
-                .origins
-                .configured_names()
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
         }
     }
 
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
-        if let Some(lulutong) = &self.lulutong {
-            parts.push(format!(
-                "路路通增量更新（{} 个地址）",
-                lulutong.data_urls.len().max(1)
-            ));
+        if self.lulutong.is_some() {
+            parts.push("离线增量更新".to_string());
         }
         if self.package.is_some() {
             parts.push("完整数据包导入".to_string());
         }
-        let names = self.origins.configured_names();
-        if !names.is_empty() {
-            parts.push(format!("在线入口：{}", names.join("、")));
-        }
         parts.join("；")
+    }
+
+    /// 用户文件里出现的来源主机；界面只展示这些值，不显示完整路径。
+    pub fn hosts(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
+        if let Some(lulutong) = &self.lulutong {
+            push_host(&mut hosts, &lulutong.version_url);
+        }
+        if let Some(package) = &self.package {
+            push_host(&mut hosts, &package.url);
+        }
+        hosts
     }
 
     /// 默认更新计划：增量优先，完整包只作为唯一来源或显式导入。
@@ -249,7 +229,6 @@ pub enum PreferredUpdate<'a> {
 pub struct DataSourceCapabilities {
     pub incremental_update: bool,
     pub package_import: bool,
-    pub online_origins: Vec<String>,
 }
 
 /// 本地设置文件；来源是远端地址、本地 `source.json`，或用户直接粘贴的内联
@@ -293,7 +272,6 @@ impl DataSourceFile {
             }
         }
         if let Some(config) = &mut self.config {
-            config.normalize()?;
             config.validate()?;
         }
         Ok(())
@@ -309,6 +287,7 @@ pub struct DataSourceStatus {
     pub url: Option<String>,
     pub capabilities: DataSourceCapabilities,
     pub summary: String,
+    pub hosts: Vec<String>,
     pub path: String,
 }
 
@@ -389,14 +368,6 @@ pub fn validate_origin(value: &str) -> Result<String, String> {
     Ok(origin.ascii_serialization())
 }
 
-pub fn validate_sha256(value: &str) -> Result<(), String> {
-    let value = value.trim();
-    if value.len() != 64 || !value.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err("sha256 需要 64 位十六进制字符串".to_string());
-    }
-    Ok(())
-}
-
 /// 日志里只保留协议与主机，避免把路径中的 token 写出去。
 pub fn redact_url(url: &str) -> String {
     let Ok(parsed) = reqwest::Url::parse(url) else {
@@ -414,11 +385,26 @@ pub fn parse_source_document(text: &str) -> Result<DataSourceConfig, String> {
         .trim_start()
         .trim_start_matches('\u{feff}')
         .trim_start();
-    let mut config: DataSourceConfig =
+    let config: DataSourceConfig =
         serde_json::from_str(text).map_err(|error| format!("数据源 JSON 解析失败：{error}"))?;
-    config.normalize()?;
     config.validate()?;
     Ok(config)
+}
+
+fn push_host(hosts: &mut Vec<String>, url: &str) {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return;
+    };
+    let Some(host) = parsed.host_str() else {
+        return;
+    };
+    let display = match parsed.port() {
+        Some(port) => format!("{}://{host}:{port}", parsed.scheme()),
+        None => format!("{}://{host}", parsed.scheme()),
+    };
+    if !hosts.contains(&display) {
+        hosts.push(display);
+    }
 }
 
 pub async fn load_file(path: &Path) -> Result<Option<DataSourceFile>, String> {
@@ -444,8 +430,9 @@ fn parse_file(text: &str) -> Result<Option<DataSourceFile>, String> {
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let mut file: DataSourceFile = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|error| format!("数据源设置解析失败：{error}"))?;
+    let text = text.trim_start_matches('\u{feff}');
+    let mut file: DataSourceFile =
+        serde_json::from_str(text).map_err(|error| format!("数据源设置解析失败：{error}"))?;
     file.validate()?;
     Ok(Some(file))
 }
@@ -472,16 +459,33 @@ fn load_document_sync(path: &Path) -> Result<DataSourceConfig, String> {
     parse_source_document(&text)
 }
 
-/// 读取与 `data_dir` 同级的数据源设置中缓存的在线入口；缺失时返回空集合。
-pub fn load_cached_origins(data_dir: &Path) -> Result<UpstreamOrigins, String> {
-    let path = path_for_data_dir(data_dir);
-    Ok(load_config_sync(&path)?
-        .map(|config| config.origins)
-        .unwrap_or_default())
+/// 应用自带的 12306 入口；不来自用户数据源。部署时可用环境变量覆盖。
+pub fn default_origins() -> UpstreamOrigins {
+    let mut origins = UpstreamOrigins {
+        kyfw: Some(origin_env(KYFW_ORIGIN_ENV, DEFAULT_KYFW_ORIGIN)),
+        mobile: Some(origin_env(MOBILE_ORIGIN_ENV, DEFAULT_MOBILE_ORIGIN)),
+        search: Some(origin_env(SEARCH_ORIGIN_ENV, DEFAULT_SEARCH_ORIGIN)),
+        web: env_nonempty(WEB_ORIGIN_ENV),
+    };
+    if let Err(error) = origins.normalize() {
+        eprintln!("在线入口环境变量无效，改用内置入口：{error}");
+        return UpstreamOrigins {
+            kyfw: Some(DEFAULT_KYFW_ORIGIN.to_string()),
+            mobile: Some(DEFAULT_MOBILE_ORIGIN.to_string()),
+            search: Some(DEFAULT_SEARCH_ORIGIN.to_string()),
+            web: None,
+        };
+    }
+    origins
+}
+
+fn origin_env(name: &str, default: &str) -> String {
+    env_nonempty(name).unwrap_or_else(|| default.to_string())
 }
 
 pub async fn save_file(path: &Path, file: &DataSourceFile) -> Result<(), String> {
     let mut file = file.clone();
+    file.schema = DATA_SOURCE_SCHEMA;
     file.validate()?;
     if let Some(parent) = path.parent()
         && let Err(error) = tokio::fs::create_dir_all(parent).await
@@ -606,24 +610,9 @@ pub fn env_direct_lulutong() -> Result<Option<DataSourceConfig>, String> {
         return Ok(None);
     };
     validate_url(&version_url)?;
-    let data_urls: Vec<String> = std::env::var(LULUTONG_DATA_URLS_ENV)
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .collect();
-    for url in &data_urls {
-        validate_url(url)?;
-    }
     let config = DataSourceConfig {
         schema: DATA_SOURCE_SCHEMA,
-        origins: UpstreamOrigins::default(),
-        lulutong: Some(LulutongSource {
-            version_url,
-            data_urls,
-            sha256: None,
-        }),
+        lulutong: Some(LulutongSource { version_url }),
         package: None,
     };
     config.validate()?;
@@ -640,12 +629,14 @@ fn status_for(
     let capabilities = config
         .map(DataSourceConfig::capabilities)
         .unwrap_or_default();
+    let hosts = config.map(DataSourceConfig::hosts).unwrap_or_default();
     DataSourceStatus {
         configured: true,
         origin: origin.as_str().to_string(),
         url,
         capabilities,
         summary,
+        hosts,
         path: path.display().to_string(),
     }
 }
@@ -713,6 +704,7 @@ pub async fn status(data_dir: &Path) -> Result<DataSourceStatus, String> {
             url: None,
             capabilities: DataSourceCapabilities::default(),
             summary: "未配置，可导入数据包或填写数据源地址".to_string(),
+            hosts: Vec::new(),
             path: path.display().to_string(),
         }),
     }
@@ -796,80 +788,49 @@ mod tests {
     fn sample() -> DataSourceConfig {
         DataSourceConfig {
             schema: DATA_SOURCE_SCHEMA,
-            origins: UpstreamOrigins {
-                kyfw: Some("https://kyfw.example.com".to_string()),
-                mobile: Some("https://mobile.example.com".to_string()),
-                search: Some("https://search.example.com".to_string()),
-                web: None,
-            },
             lulutong: Some(LulutongSource {
                 version_url: "https://example.com/android.ver".to_string(),
-                data_urls: vec!["https://example.com/an.db.zip".to_string()],
-                sha256: None,
             }),
             package: Some(PackageSource {
                 url: "https://example.com/data.zip".to_string(),
-                sha256: "a".repeat(64),
-                mirrors: vec!["https://mirror.example.com/data.zip".to_string()],
             }),
         }
     }
 
     #[test]
-    fn parses_full_v2_source() {
+    fn parses_lulutong_and_package() {
         let config = parse_source_document(
-            r#"{
-              "schema": 2,
-              "origins": {
-                "kyfw": "https://kyfw.example.com/",
-                "mobile": "https://mobile.example.com",
-                "search": "https://search.example.com"
-              },
-              "lulutong": {
-                "versionUrl": "https://example.com/android.ver",
-                "dataUrls": ["https://example.com/an.db.zip"]
-              },
-              "package": {
-                "url": "https://example.com/data.zip",
-                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "mirrors": []
-              }
-            }"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"https://example.com/android.ver"}}"#,
         )
         .unwrap();
-        assert_eq!(
-            config.origins.kyfw.as_deref(),
-            Some("https://kyfw.example.com")
-        );
         assert!(config.capabilities().incremental_update);
+        assert!(!config.capabilities().package_import);
+        assert_eq!(config.hosts(), vec!["https://example.com"]);
+
+        let config = parse_source_document(
+            r#"{"schema":1,"package":{"url":"https://files.example.com/data.zip"}}"#,
+        )
+        .unwrap();
+        assert!(!config.capabilities().incremental_update);
         assert!(config.capabilities().package_import);
-        assert_eq!(
-            config.capabilities().online_origins,
-            vec!["kyfw", "mobile", "search"]
-        );
+        assert_eq!(config.hosts(), vec!["https://files.example.com"]);
     }
 
     #[test]
-    fn parses_origins_only_and_package_only() {
-        let origins =
-            parse_source_document(r#"{"schema":2,"origins":{"kyfw":"https://example.com"}}"#)
-                .unwrap();
-        assert!(origins.lulutong.is_none());
-        assert!(origins.package.is_none());
-        assert_eq!(
-            origins.origins.kyfw_url("/otn/leftTicket/init").unwrap(),
-            "https://example.com/otn/leftTicket/init"
-        );
-
-        let package = parse_source_document(&format!(
-            r#"{{"schema":2,"package":{{"url":"https://example.com/data.zip","sha256":"{}"}}}}"#,
-            "b".repeat(64)
-        ))
-        .unwrap();
-        assert!(matches!(
-            package.preferred_update(),
-            Some(PreferredUpdate::Package(_))
-        ));
+    fn rejects_online_and_transport_fields() {
+        for document in [
+            r#"{"schema":1,"origins":{"kyfw":"https://example.com"},"package":{"url":"https://example.com/data.zip"}}"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"https://example.com/android.ver","dataUrls":["https://example.com/an.db"]}}"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"https://example.com/android.ver","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#,
+            r#"{"schema":1,"package":{"url":"https://example.com/data.zip","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#,
+            r#"{"schema":1,"package":{"url":"https://example.com/data.zip","mirrors":["https://mirror.example.com/data.zip"]}}"#,
+        ] {
+            let error = parse_source_document(document).unwrap_err();
+            assert!(
+                error.contains("unknown field"),
+                "unexpected error for {document}: {error}"
+            );
+        }
     }
 
     #[test]
@@ -881,14 +842,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_schema_one_and_empty_document() {
+    fn rejects_old_schema_and_empty_document() {
         let error = parse_source_document(
-            r#"{"schema":1,"kind":"lulutong","versionUrl":"https://example.com/v"}"#,
+            r#"{"schema":2,"kind":"lulutong","versionUrl":"https://example.com/v"}"#,
         )
         .unwrap_err();
-        assert!(error.contains("schema"));
+        assert!(error.contains("schema"), "unexpected error: {error}");
 
-        let error = parse_source_document(r#"{"schema":2}"#).unwrap_err();
+        let error = parse_source_document(r#"{"schema":1}"#).unwrap_err();
         assert!(error.contains("至少需要"));
     }
 
@@ -905,45 +866,24 @@ mod tests {
     #[test]
     fn rejects_origin_with_path_and_unknown_key() {
         let error =
-            parse_source_document(r#"{"schema":2,"origins":{"kyfw":"https://example.com/otn"}}"#)
-                .unwrap_err();
-        assert!(error.contains("路径"));
-
-        let error =
-            parse_source_document(r#"{"schema":2,"origins":{"unknown":"https://example.com"}}"#)
+            parse_source_document(r#"{"schema":1,"lulutong":{"unknown":"https://example.com"}}"#)
                 .unwrap_err();
         assert!(error.contains("unknown"));
     }
 
     #[test]
-    fn rejects_non_http_source_and_bad_hash() {
+    fn rejects_non_http_source() {
         let error = parse_source_document(
-            r#"{"schema":2,"lulutong":{"versionUrl":"file:///tmp/version.json"}}"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"file:///tmp/version.json"}}"#,
         )
         .unwrap_err();
         assert!(error.contains("http/https"));
 
         let error = parse_source_document(
-            r#"{"schema":2,"package":{"url":"https://example.com/data.zip","sha256":"abc"}}"#,
+            r#"{"schema":1,"package":{"url":"https://example.com/data.zip","sha256":"abc"}}"#,
         )
         .unwrap_err();
-        assert!(error.contains("sha256"));
-
-        let error = parse_source_document(
-            r#"{"schema":2,"lulutong":{"versionUrl":"https://example.com/android.ver","sha256":"abc"}}"#,
-        )
-        .unwrap_err();
-        assert!(error.contains("sha256"));
-
-        let hash = "a".repeat(64);
-        let config = parse_source_document(&format!(
-            r#"{{"schema":2,"lulutong":{{"versionUrl":"https://example.com/android.ver","sha256":"{hash}"}}}}"#
-        ))
-        .unwrap();
-        assert_eq!(
-            config.lulutong.unwrap().sha256.as_deref(),
-            Some(hash.as_str())
-        );
+        assert!(error.contains("unknown field"));
     }
 
     #[test]
@@ -1018,7 +958,7 @@ mod tests {
         let data_dir = root.join("data");
         let settings = path_for_data_dir(&data_dir);
         let config = parse_source_document(
-            r#"{"schema":2,"lulutong":{"versionUrl":"https://example.com/android.ver","dataUrls":[]}}"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"https://example.com/android.ver"}}"#,
         )
         .unwrap();
         save_inline_async(&settings, &config).await.unwrap();
@@ -1037,34 +977,6 @@ mod tests {
         assert_eq!(status.origin, "file");
         assert_eq!(status.url, None);
         assert!(status.capabilities.incremental_update);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn loads_cached_origins_without_network() {
-        let root = std::env::temp_dir().join(format!(
-            "yizhuan-origin-cache-test-{}-{}",
-            std::process::id(),
-            jiff::Timestamp::now().as_millisecond()
-        ));
-        let data_dir = root.join("data");
-        let path = path_for_data_dir(&data_dir);
-        std::fs::create_dir_all(&root).unwrap();
-        let file = DataSourceFile {
-            schema: DATA_SOURCE_SCHEMA,
-            url: Some("https://example.com/source.json".to_string()),
-            path: None,
-            config: Some(sample()),
-        };
-        std::fs::write(&path, serde_json::to_string(&file).unwrap()).unwrap();
-
-        let origins = load_cached_origins(&data_dir).unwrap();
-        assert_eq!(origins.kyfw.as_deref(), Some("https://kyfw.example.com"));
-        assert_eq!(
-            origins.mobile.as_deref(),
-            Some("https://mobile.example.com")
-        );
-        assert_eq!(origins.web_referer().unwrap(), "https://kyfw.example.com/");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1098,7 +1010,7 @@ mod tests {
         tokio::fs::create_dir_all(&root).await.unwrap();
         tokio::fs::write(
             &source_path,
-            r#"{"schema":2,"lulutong":{"versionUrl":"https://example.com/android.ver","dataUrls":[]}}"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"https://example.com/android.ver"}}"#,
         )
         .await
         .unwrap();
@@ -1113,7 +1025,7 @@ mod tests {
 
         tokio::fs::write(
             &source_path,
-            r#"{"schema":2,"lulutong":{"versionUrl":"https://changed.example.com/android.ver","dataUrls":[]}}"#,
+            r#"{"schema":1,"lulutong":{"versionUrl":"https://changed.example.com/android.ver"}}"#,
         )
         .await
         .unwrap();
@@ -1136,14 +1048,14 @@ mod tests {
         tokio::fs::create_dir_all(&root).await.unwrap();
         tokio::fs::write(
             &path,
-            r#"{"schema":2,"url":"https://example.com/source.json","path":"/tmp/source.json"}"#,
+            r#"{"schema":1,"url":"https://example.com/source.json","path":"/tmp/source.json"}"#,
         )
         .await
         .unwrap();
         let error = load_file(&path).await.unwrap_err();
         assert!(error.contains("不能同时存在"));
 
-        tokio::fs::write(&path, r#"{"schema":2}"#).await.unwrap();
+        tokio::fs::write(&path, r#"{"schema":1}"#).await.unwrap();
         let error = load_file(&path).await.unwrap_err();
         assert!(error.contains("必须包含"));
         let _ = std::fs::remove_dir_all(root);

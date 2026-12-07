@@ -22,6 +22,7 @@ use train_host::data::{
 use train_host::data_source::{self, PreferredUpdate};
 use train_host::lulutong_update::AsyncNetworkBridge;
 use train_host::manifest::read_timetable_header_blocking;
+use train_host::online_consent;
 use train_host::package_update::{
     import_package_zip_with_log, inspect_package_zip, install_package_source_async,
 };
@@ -233,10 +234,11 @@ impl TrainFfi {
         })
     }
 
-    /// 离线产品搜索；返回与 `POST /api/search` 相同的 `SearchOutcome` JSON。
+    /// 产品搜索；返回与 `POST /api/search` 相同的 `SearchOutcome` JSON。
     ///
     /// `options_json` 是搜索参数对象，`mode` 为 `normal` / `multi` / `split`；
-    /// `mobile` 选择移动端性能档位。当前 FFI 明确不联网，也不做快照自动同步。
+    /// `mobile` 选择移动端性能档位。在线停运核验只在用户显式开启在线查询后
+    /// 才启用；FFI 不做快照自动同步。
     pub fn search(&self, input: SearchInput) -> Result<String, FfiError> {
         timed("search", || search(&self.data_dir, input))
     }
@@ -258,8 +260,8 @@ impl TrainFfi {
 
     /// 主动查询单段余票、票价与正晚点；返回与 `GET /api/online/train` 相同的 JSON。
     ///
-    /// 只有外壳显式调用才联网；未配置在线来源或上游失败时返回降级结果，
-    /// 不影响离线搜索。
+    /// 只有用户在设置里显式开启在线查询后才联网；未开启时直接返回错误，
+    /// 不发起任何请求，也不影响离线搜索。
     pub fn query_online(
         &self,
         train: String,
@@ -268,8 +270,23 @@ impl TrainFfi {
         to: String,
     ) -> Result<String, FfiError> {
         timed("online", || {
+            online_consent::ensure_enabled_sync(&self.data_dir).map_err(FfiError::new)?;
             online::query(&self.data_dir, &train, &date, &from, &to)
         })
+    }
+
+    /// 返回在线查询开关状态；默认关闭。
+    pub fn online_consent_status(&self) -> Result<String, FfiError> {
+        online_consent_status(&self.data_dir)
+    }
+
+    /// 显式开启或关闭在线查询；开启时记录同意版本与时间。
+    pub fn set_online_consent(&self, enabled: bool) -> Result<String, FfiError> {
+        let runtime = runtime()?;
+        runtime
+            .block_on(online_consent::set_enabled(&self.data_dir, enabled))
+            .map_err(FfiError::new)?;
+        online_consent_status(&self.data_dir)
     }
 
     /// 按站名或城市名联想；最多返回 8 条，城市会带出已知站点。
@@ -723,7 +740,20 @@ fn data_source_status(data_dir: &Path) -> Result<String, FfiError> {
         "url": status.url.as_deref().map(data_source::redact_url),
         "capabilities": status.capabilities,
         "summary": status.summary,
+        "hosts": status.hosts,
         "path": status.path,
+    })
+    .to_string())
+}
+
+fn online_consent_status(data_dir: &Path) -> Result<String, FfiError> {
+    let consent = online_consent::load_sync(data_dir).map_err(FfiError::new)?;
+    Ok(serde_json::json!({
+        "enabled": consent.active(),
+        "consentVersion": consent.consent_version,
+        "consentedAt": consent.consented_at,
+        "currentVersion": online_consent::CURRENT_CONSENT_VERSION,
+        "message": online_consent::CONSENT_REQUIRED_MESSAGE,
     })
     .to_string())
 }
@@ -883,8 +913,8 @@ fn search(data_dir: &Path, input: SearchInput) -> Result<String, FfiError> {
         &input.options_json
     })
     .map_err(failure)?;
-    let origins = data_source::load_cached_origins(data_dir).unwrap_or_default();
-    let online_ready = !origins.is_empty() && !travel_date.is_empty();
+    let origins = data_source::default_origins();
+    let online_ready = online_consent::is_enabled_sync(data_dir) && !travel_date.is_empty();
     let extras = SearchExtras {
         mode: input.mode.into(),
         slack: input.slack.clamp(0, 1440),

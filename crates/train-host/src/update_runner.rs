@@ -105,8 +105,6 @@ impl UpdateRunner for LocalUpdateRunner {
                     self.network.as_ref(),
                     &self.cache_dir,
                     &lulutong.version_url,
-                    &lulutong.data_urls,
-                    lulutong.sha256.as_deref(),
                     &log,
                 )
                 .await
@@ -382,10 +380,9 @@ mod tests {
 
         let network = Arc::new(ScriptedNetwork {
             source: r#"{
-              "schema": 2,
+              "schema": 1,
               "lulutong": {
-                "versionUrl": "http://example.test/android.ver",
-                "dataUrls": ["http://example.test/an.db.zip"]
+                "versionUrl": "http://example.test/android.ver"
               }
             }"#
             .to_string(),

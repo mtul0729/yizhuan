@@ -16,6 +16,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ fun SettingsScreen(
     onConnect: () -> Unit,
     onClearSource: () -> Unit,
     onUpdateSource: () -> Unit,
+    onOnlineConsentChanged: (Boolean) -> Unit,
     onDone: () -> Unit,
 ) {
     BackHandler(onBack = onDone)
@@ -139,6 +141,54 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        Text(
+            text = "在线查询",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "启用 12306 在线查询",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            text = state.onlineConsent.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.onlineConsent.enabled,
+                        onCheckedChange = onOnlineConsentChanged,
+                        enabled = !state.busy,
+                    )
+                }
+                Text(
+                    text = "开启后会访问 12306 的非免费服务，可能受其条款约束；" +
+                        "只查询本人需要的信息，可随时关闭。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.onlineConsent.error?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
         BusyMessage(state.busyMessage, Modifier.fillMaxWidth())
     }
 }

@@ -130,8 +130,8 @@ Windows PowerShell 5.1。
 站名、经纬度、完整同城表和 12306 relay 时间属于 `source-required`，不随公开
 仓库或公开构建分发。导入后的可写数据在
 `~/.local/state/yizhuan/data`（Windows 为 `%LOCALAPPDATA%\yizhuan\data`）。
-公开构建不内置任何上游数据地址。首次使用时填写自己的数据源地址，从空数据目录
-初始化；朋友分享的完整数据包是可选的离线导入方式：
+公开构建不内置任何上游时刻表数据地址。首次使用时填写自己的数据源地址，
+从空数据目录初始化；朋友分享的完整数据包是可选的离线导入方式：
 
 ```bash
 yizhuan data source set https://example.com/source.json
@@ -139,13 +139,39 @@ yizhuan data source set --file /path/to/source.json
 yizhuan update --apply
 ```
 
-数据源地址返回一个 `source.json`，用 `origins`、`lulutong`、`package` 三段
-分别描述在线入口、增量来源和可选完整包。设置保存在
+数据源地址返回 schema 1 的 `source.json`，只用 `lulutong` 或 `package`
+描述数据在哪里；两段至少存在一段，可以同时存在：
+
+```json
+{
+  "schema": 1,
+  "lulutong": {
+    "versionUrl": "https://example.com/android.ver"
+  }
+}
+```
+
+```json
+{
+  "schema": 1,
+  "package": {
+    "url": "https://example.com/data.zip"
+  }
+}
+```
+
+`source.json` 不写 12306 入口、哈希、镜像或 `dataUrls`。设置保存在
 `~/.local/state/yizhuan/数据源.json`，删除或替换 `data/` 不会丢。配置后，页面
 按钮或 `yizhuan update --apply` 会按需拉取；没有配置时只提示配置数据源，不会
-静默联网。`lulutong` 段会生成时刻表、站台和站点清单等主数据；`package` 段
-则导入完整数据包，两者都能从空目录开始。两份都存在时默认走增量更新。私有部署仍可用 `YIZHUAN_DATA_SOURCE_URL`、
-`YIZHUAN_LULUTONG_VERSION_URL` 和 `YIZHUAN_LULUTONG_DATA_URLS` 预置来源。
+静默联网。`lulutong` 段会从版本文件取得当前增量包并生成时刻表、站台和站点
+清单等主数据；`package` 段则导入完整数据包，两者都能从空目录开始。两份都
+存在时默认走增量更新。
+
+12306 在线余票查询不属于数据源：默认关闭，在设置页阅读提示后显式开启。
+公开代码内置 12306 默认入口，私有部署可用 `YIZHUAN_12306_KYFW_ORIGIN`、
+`YIZHUAN_12306_MOBILE_ORIGIN`、`YIZHUAN_12306_SEARCH_ORIGIN` 和
+`YIZHUAN_12306_WEB_ORIGIN` 覆盖。数据源本身仍可用
+`YIZHUAN_DATA_SOURCE_URL` 或 `YIZHUAN_LULUTONG_VERSION_URL` 预置。
 
 ## 结构
 

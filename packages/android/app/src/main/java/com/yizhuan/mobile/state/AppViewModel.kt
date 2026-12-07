@@ -957,6 +957,17 @@ class AppViewModel(
     }
 
     fun queryOnline(leg: JourneyLegDto) {
+        if (!mutableUiState.value.onlineConsent.enabled) {
+            mutableUiState.update {
+                it.copy(
+                    searchMessage = ActionMessage(
+                        "在线查询未开启，请先到设置页阅读提示并开启。",
+                        StatusTone.Error,
+                    ),
+                )
+            }
+            return
+        }
         val serviceDate = leg.onlineDate.ifBlank { leg.serviceDate }
         val key = onlineLegKey(
             trainCode = leg.trainCode,
@@ -1007,9 +1018,25 @@ class AppViewModel(
         }
     }
 
+    fun setOnlineConsent(enabled: Boolean) {
+        if (mutableUiState.value.busy) return
+        executor.execute {
+            val next = try {
+                parseOnlineConsent(ffi.setOnlineConsent(enabled))
+            } catch (error: Exception) {
+                Log.e("yizhuan", "online consent update failed", error)
+                mutableUiState.value.onlineConsent.copy(
+                    error = "无法保存在线查询设置：${errorText(error)}",
+                )
+            }
+            mutableUiState.update { it.copy(onlineConsent = next) }
+        }
+    }
+
     private fun loadStatuses() {
         val dataStatus = readDataStatus(ffi)
         val sourceStatus = readSourceStatus(ffi)
+        val onlineConsent = readOnlineConsent(ffi)
         mutableUiState.update {
             val screen = when (it.screen) {
                 AppScreen.Loading -> if (dataStatus.ready) AppScreen.Search else AppScreen.Guide
@@ -1018,6 +1045,7 @@ class AppViewModel(
             it.copy(
                 dataStatus = dataStatus,
                 sourceStatus = sourceStatus,
+                onlineConsent = onlineConsent,
                 screen = screen,
             )
         }

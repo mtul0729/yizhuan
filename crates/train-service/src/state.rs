@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 use tokio::sync::{Mutex, RwLock};
 use train_host::data::{LoadedData, load_data_async};
-use train_host::data_source::load_cached_origins;
+use train_host::data_source::default_origins;
+use train_host::online_consent;
 
 use crate::account_runner::{AccountRunner, LocalAccountRunner};
 use crate::online_runner::{LocalOnlineRunner, OnlineRunner};
@@ -85,6 +86,8 @@ pub struct AppState {
     pub search_ports: Arc<dyn SearchPorts>,
     pub search_settings: SearchSettings,
     pub sync_failures: Arc<StdMutex<HashMap<String, i64>>>,
+    /// 在线查询开关；启动时读取本机同意状态，设置页修改后立即生效。
+    online_enabled: AtomicBool,
 }
 
 impl AppState {
@@ -104,6 +107,7 @@ impl AppState {
             search_ports: None,
             search_settings: None,
             snapshot_write: None,
+            online_enabled: None,
         }
     }
 }
@@ -117,6 +121,7 @@ pub struct AppStateBuilder {
     search_ports: Option<Arc<dyn SearchPorts>>,
     search_settings: Option<SearchSettings>,
     snapshot_write: Option<bool>,
+    online_enabled: Option<bool>,
 }
 
 impl AppStateBuilder {
@@ -156,12 +161,18 @@ impl AppStateBuilder {
         self
     }
 
+    /// 覆盖在线查询开关；默认读取本机同意状态，未开启时为 `false`。
+    pub fn online_enabled(mut self, enabled: bool) -> Self {
+        self.online_enabled = Some(enabled);
+        self
+    }
+
     pub fn build(self) -> Result<AppState> {
         let options = self.options;
-        let origins = load_cached_origins(&options.data_dir).unwrap_or_else(|error| {
-            eprintln!("读取在线入口失败，12306 增强将不可用：{error}");
-            Default::default()
-        });
+        let origins = default_origins();
+        let online_enabled = self
+            .online_enabled
+            .unwrap_or_else(|| online_consent::is_enabled_sync(&options.data_dir));
         let search_settings = self
             .search_settings
             .unwrap_or_else(SearchSettings::from_env);
@@ -221,11 +232,20 @@ impl AppStateBuilder {
             search_ports,
             search_settings,
             sync_failures: Arc::new(StdMutex::new(HashMap::new())),
+            online_enabled: AtomicBool::new(online_enabled),
         })
     }
 }
 
 impl AppState {
+    pub fn online_active(&self) -> bool {
+        self.online_enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_online_active(&self, enabled: bool) {
+        self.online_enabled.store(enabled, Ordering::Relaxed);
+    }
+
     /// 读取缓存；未初始化时在 blocking 池中装载。
     pub async fn ensure_data(&self) -> Result<Arc<LoadedData>> {
         if let Some(data) = self.data.read().await.as_ref() {

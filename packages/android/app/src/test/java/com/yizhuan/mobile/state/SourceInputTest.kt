@@ -7,8 +7,8 @@ import org.junit.Test
 class SourceInputTest {
     @Test
     fun detectsJsonWithWhitespaceAndBom() {
-        assertTrue(isSourceJsonInput("""{"schema":2}"""))
-        assertTrue(isSourceJsonInput("  \n\uFEFF  {\"schema\":2}"))
+        assertTrue(isSourceJsonInput("""{"schema":1}"""))
+        assertTrue(isSourceJsonInput("  \n\uFEFF  {\"schema\":1}"))
     }
 
     @Test

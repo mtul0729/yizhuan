@@ -12,7 +12,7 @@ use train_host::data::{
     current_local_date, resolve_read_data_dir, resolve_snapshot_cache_dir,
     resolve_writable_data_dir,
 };
-use train_host::data_source::load_cached_origins;
+use train_host::data_source::default_origins;
 use train_host::service_status::NetworkStoppedVerifier;
 use train_host::snapshots::{
     DiscoveryAuditRecord, DiscoveryPlanEffectRecord, DiscoveryStatsFilter,
@@ -64,10 +64,7 @@ pub(super) fn run_snapshot_train(args: SnapshotTrainArgs) -> Result<ExitCode> {
     let db_path = resolve_snapshot_db(&args.data_dir, args.db.as_deref());
     let mut ledger = SqliteSnapshotLedger::open(&db_path)?;
     let now_ms = jiff::Timestamp::now().as_millisecond();
-    let origins = load_cached_origins(&args.data_dir).unwrap_or_else(|error| {
-        eprintln!("读取在线入口失败，停站查询将不访问 12306：{error}");
-        Default::default()
-    });
+    let origins = default_origins();
     let result = sync_train_stops(
         &TrainStopSyncOptions {
             service_date: &args.date,
@@ -134,10 +131,7 @@ pub(super) fn run_snapshot_identity(args: SnapshotIdentityArgs) -> Result<ExitCo
     let cache_dir = resolve_snapshot_cache_dir(args.cache_dir.as_deref());
     let store = SqliteIdentityStore::open(&db_path)?;
     let now_ms = jiff::Timestamp::now().as_millisecond();
-    let origins = load_cached_origins(&data_dir).unwrap_or_else(|error| {
-        eprintln!("读取在线入口失败，车次身份补全将跳过 12306 搜索：{error}");
-        Default::default()
-    });
+    let origins = default_origins();
 
     let station_codes = import_station_codes_from_runtime(&store, &cache_dir, now_ms)?;
     let linked_statuses = store.link_statuses(&args.date)?;
@@ -278,10 +272,7 @@ pub(super) fn run_snapshot_status(args: SnapshotStatusArgs) -> Result<ExitCode> 
     let departures = codes.len();
     let now_ms = jiff::Timestamp::now().as_millisecond();
     let identity = SqliteIdentityStore::open(&db_path)?;
-    let origins = load_cached_origins(&data_dir).unwrap_or_else(|error| {
-        eprintln!("读取在线入口失败，停运核验将跳过 12306：{error}");
-        Default::default()
-    });
+    let origins = default_origins();
     let mut verifier = NetworkStoppedVerifier::new(&origins, Some(Box::new(identity)), now_ms);
     let pending = verifier.pending_codes(&codes, &args.date, args.force);
     let selected: Vec<String> = pending.iter().take(args.budget).cloned().collect();
@@ -357,10 +348,7 @@ pub(super) fn run_snapshot_discover(args: SnapshotDiscoverArgs) -> Result<ExitCo
     let cache_dir = resolve_snapshot_cache_dir(args.cache_dir.as_deref());
     let runtime_dir = cache_dir.join("runtime");
     let now_ms = jiff::Timestamp::now().as_millisecond();
-    let origins = load_cached_origins(&data_dir).unwrap_or_else(|error| {
-        eprintln!("读取在线入口失败，按查询补全将不访问 12306：{error}");
-        Default::default()
-    });
+    let origins = default_origins();
     let mut ledger = SqliteSnapshotLedger::open(&db_path)?;
     let mut stats = SqliteDiscoveryStatsStore::open_writable(&db_path)?;
     let mut cache = SqliteJsonCache::open(&db_path, now_ms)?;

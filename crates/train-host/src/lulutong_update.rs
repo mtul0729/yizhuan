@@ -34,7 +34,6 @@ use crate::temp_supplement_runner::{
 
 /// 上游来源由维护者通过环境变量提供；公开仓库不分发具体地址。
 pub const VERSION_URL_ENV: &str = crate::data_source::LULUTONG_VERSION_URL_ENV;
-pub const DATA_URLS_ENV: &str = crate::data_source::LULUTONG_DATA_URLS_ENV;
 pub use crate::data_source::SOURCE_HINT;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 单个离线数据包允许的最大字节数；超过即中止并删除暂存文件，避免异常响应写满磁盘。
@@ -45,16 +44,6 @@ pub fn configured_version_url() -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-}
-
-pub fn configured_data_urls() -> Vec<String> {
-    std::env::var(DATA_URLS_ENV)
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 type LogSink = Arc<Mutex<dyn FnMut(&str) + Send>>;
@@ -77,6 +66,7 @@ pub struct RemoteInfo {
     pub temp: String,
     pub data_urls: Vec<String>,
     pub temp_urls: Vec<String>,
+    pub sha256: Option<String>,
 }
 
 /// 网络取数接口；测试可注入本地响应，避免访问外网。
@@ -320,15 +310,7 @@ pub async fn prepare_update_async<B: AsyncUpdateBridge>(
     let source = data_source::resolve_async(bridge, data_dir).await?;
     match source.config.preferred_update() {
         Some(PreferredUpdate::Lulutong(lulutong)) => {
-            prepare_update_with_source_async(
-                bridge,
-                cache_root,
-                &lulutong.version_url,
-                &lulutong.data_urls,
-                lulutong.sha256.as_deref(),
-                log,
-            )
-            .await
+            prepare_update_with_source_async(bridge, cache_root, &lulutong.version_url, log).await
         }
         Some(PreferredUpdate::Package(_)) => {
             Err("当前数据源是完整数据包，请使用一键更新或导入数据包。".to_string())
@@ -341,8 +323,6 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
     bridge: &B,
     cache_root: &Path,
     version_url: &str,
-    fallback_urls: &[String],
-    expected_sha256: Option<&str>,
     log: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<PreparedUpdate, String> {
     tokio::fs::create_dir_all(cache_root)
@@ -387,11 +367,10 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
             zip: None,
         });
     }
-    let data_urls = if info.data_urls.is_empty() {
-        fallback_urls.to_vec()
-    } else {
-        info.data_urls
-    };
+    let data_urls = info.data_urls;
+    if data_urls.is_empty() {
+        return Err("版本文件没有提供 dataUrl".to_string());
+    }
     log(&format!(
         "开始下载离线数据包（{} 个来源）...",
         data_urls.len()
@@ -414,7 +393,7 @@ pub async fn prepare_update_with_source_async<B: AsyncUpdateBridge + ?Sized>(
                         continue;
                     }
                 };
-                match hash_verdict(expected_sha256, &actual) {
+                match hash_verdict(info.sha256.as_deref(), &actual) {
                     Ok(note) => {
                         log(&format!(
                             "{position} 下载完成：HTTP {}，{} 字节，耗时 {} ms，{note}",
@@ -737,8 +716,6 @@ pub struct LuLuTongMaterializer<B: UpdateBridge = NetworkBridge> {
     temp_port: Option<Box<dyn TempSupplementPort>>,
     async_temp_port: Option<Box<dyn AsyncTempSupplementPort>>,
     version_url: Option<String>,
-    fallback_urls: Vec<String>,
-    expected_sha256: Option<String>,
     log: LogSink,
 }
 
@@ -759,22 +736,13 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
             temp_port: None,
             async_temp_port: None,
             version_url: configured_version_url(),
-            fallback_urls: configured_data_urls(),
-            expected_sha256: None,
             log: Arc::new(Mutex::new(log)),
         }
     }
 
     /// 显式指定路路通来源，覆盖构造时从环境变量读取的值。
-    pub fn with_source(
-        mut self,
-        version_url: impl Into<String>,
-        fallback_urls: Vec<String>,
-        sha256: Option<String>,
-    ) -> Self {
+    pub fn with_source(mut self, version_url: impl Into<String>) -> Self {
         self.version_url = Some(version_url.into());
-        self.fallback_urls = fallback_urls;
-        self.expected_sha256 = sha256;
         self
     }
 
@@ -1012,13 +980,15 @@ impl<B: UpdateBridge> LuLuTongMaterializer<B> {
         let zip = if !runtime_ok || is_newer_version(&remote_version, &local_version) {
             self.log("开始下载离线数据包 ...");
             let zip = self.cache_root.join("an.db.zip");
-            let data_urls = if info.data_urls.is_empty() {
-                self.fallback_urls.clone()
-            } else {
-                info.data_urls.clone()
-            };
-            let expected_sha256 = self.expected_sha256.clone();
-            if !self.download_first(&data_urls, &zip, expected_sha256.as_deref()) {
+            let data_urls = info.data_urls.clone();
+            if data_urls.is_empty() {
+                return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
+                    service_date,
+                    UpdateFailure::Network,
+                    "版本文件没有提供 dataUrl",
+                )));
+            }
+            if !self.download_first(&data_urls, &zip, info.sha256.as_deref()) {
                 return Ok(SyncPrepare::Failed(UpdateOutcome::failed(
                     service_date,
                     UpdateFailure::Network,
@@ -1184,11 +1154,7 @@ impl LuLuTongMaterializer<NetworkBridge> {
         let mut materializer = Self::with_bridge(cache_root, now_ms, NetworkBridge, Box::new(log));
         materializer.data_dir = data_dir.clone();
         if include_temp {
-            let origins =
-                crate::data_source::load_cached_origins(&data_dir).unwrap_or_else(|error| {
-                    eprintln!("读取在线入口失败，临客补录将不访问 12306：{error}");
-                    Default::default()
-                });
+            let origins = crate::data_source::default_origins();
             materializer = materializer
                 .with_temp_port(
                     data_dir,
@@ -1209,6 +1175,7 @@ pub fn parse_remote_info(text: &str) -> RemoteInfo {
         temp: extract_date_field(scope, "temp").unwrap_or_default(),
         data_urls: extract_urls(text, "dataUrl"),
         temp_urls: extract_urls(text, "tempUrl"),
+        sha256: extract_sha_field(scope, "sha256").or_else(|| extract_sha_field(text, "sha256")),
     };
     if info.data.is_empty() {
         info.data = extract_date_field(text, "data").unwrap_or_default();
@@ -1262,6 +1229,36 @@ fn skip_whitespace(bytes: &[u8], mut index: usize) -> usize {
         index += 1;
     }
     index
+}
+
+fn extract_sha_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let bytes = text.as_bytes();
+    let mut search = 0;
+    while let Some(relative) = text[search..].find(&needle) {
+        let start = search + relative;
+        let mut index = start + needle.len();
+        index = skip_whitespace(bytes, index);
+        if bytes.get(index) != Some(&b':') {
+            search = start + 1;
+            continue;
+        }
+        index = skip_whitespace(bytes, index + 1);
+        if bytes.get(index) != Some(&b'"') {
+            search = start + 1;
+            continue;
+        }
+        index += 1;
+        let end = index + 64;
+        if end < bytes.len()
+            && bytes[index..end].iter().all(u8::is_ascii_hexdigit)
+            && bytes[end] == b'"'
+        {
+            return Some(text[index..end].to_ascii_lowercase());
+        }
+        search = start + 1;
+    }
+    None
 }
 
 fn extract_urls(text: &str, key: &str) -> Vec<String> {
@@ -1558,7 +1555,7 @@ mod tests {
             },
             Box::new(|_line| {}),
         )
-        .with_source("http://example.test/android.ver", vec![], None)
+        .with_source("http://example.test/android.ver")
     }
 
     #[test]
@@ -1628,8 +1625,6 @@ mod tests {
             &bridge,
             &root,
             "http://example.test/android.ver",
-            &[],
-            None,
             &log,
         )
         .await
@@ -1652,7 +1647,10 @@ mod tests {
     async fn rejects_sha256_mismatch_and_uses_next_mirror() {
         let root = temp_root("prepare-sha-fallback");
         let bridge = AsyncScriptedBridge {
-            version: "\"version\":{\"data\":\"20261205\"}".to_string(),
+            version: "\"version\":{\"data\":\"20261205\",\"dataUrl\":[\
+                      \"http://first.test/an.db\",\"http://second.test/an.db\"],\
+                      \"sha256\":\"4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7\"}"
+                .to_string(),
             downloads: BTreeMap::from([
                 (
                     "http://first.test/an.db".to_string(),
@@ -1667,16 +1665,10 @@ mod tests {
         let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = logs.clone();
         let log = move |line: &str| sink.lock().unwrap().push(line.to_string());
-        let urls = vec![
-            "http://first.test/an.db".to_string(),
-            "http://second.test/an.db".to_string(),
-        ];
         let prepared = prepare_update_with_source_async(
             &bridge,
             &root,
             "http://example.test/android.ver",
-            &urls,
-            Some("4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7"),
             &log,
         )
         .await
@@ -1699,19 +1691,19 @@ mod tests {
     async fn rejects_all_sha256_mismatches_without_committing() {
         let root = temp_root("prepare-sha-mismatch");
         let bridge = AsyncScriptedBridge {
-            version: "\"version\":{\"data\":\"20261205\"}".to_string(),
+            version: "\"version\":{\"data\":\"20261205\",\"dataUrl\":[\
+                      \"http://first.test/an.db\"],\
+                      \"sha256\":\"4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7\"}"
+                .to_string(),
             downloads: BTreeMap::from([(
                 "http://first.test/an.db".to_string(),
                 Ok(b"tampered".to_vec()),
             )]),
         };
-        let urls = vec!["http://first.test/an.db".to_string()];
         let error = prepare_update_with_source_async(
             &bridge,
             &root,
             "http://example.test/android.ver",
-            &urls,
-            Some("4b9a4ac59f3c3aa32273260df6cf4bf358d1c46f8415126aa35b6380d0abb8f7"),
             &|_| {},
         )
         .await
@@ -1733,8 +1725,6 @@ mod tests {
             &bridge,
             &root,
             "http://example.test/android.ver",
-            &[],
-            None,
             &|_| {},
         )
         .await

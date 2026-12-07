@@ -13,6 +13,7 @@ mod lulutong_main_data;
 pub mod lulutong_update;
 pub mod manifest;
 pub mod online;
+pub mod online_consent;
 pub mod pacing;
 pub mod package_update;
 pub mod provenance;

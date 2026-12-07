@@ -43,6 +43,13 @@ export interface AppBootstrap {
   dataError?: string;
 }
 
+export interface OnlineConsentStatus {
+  enabled: boolean;
+  consentVersion: number;
+  currentVersion: number;
+  message: string;
+}
+
 export interface SearchPayload {
   from: string;
   to: string;

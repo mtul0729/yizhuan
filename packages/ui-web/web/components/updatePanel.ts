@@ -23,6 +23,8 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   let importMessage = '';
   let sourceStatus: DataSourceStatus | null = null;
   let sourceMessage = '正在读取数据源…';
+  let onlineConsent: boolean | null = null;
+  let consentMessage = '正在读取在线查询设置…';
 
   const statusPanel = el('section', 'panel');
   statusPanel.append(el('h2', 'panel-title', '本地数据状态'));
@@ -97,7 +99,26 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   const sourceNotice = el('div', 'notice-bar');
   sourcePanel.append(sourceRow, sourceNotice);
 
-  root.append(statusPanel, updatePanel, sourcePanel);
+  const consentPanel = el('section', 'panel');
+  consentPanel.append(el('h2', 'panel-title', '在线查询'));
+  const consentBox = checkbox(false);
+  const consentLabel = el('label', 'field-label check');
+  consentLabel.append(
+    consentBox,
+    document.createTextNode('允许访问 12306 查询余票、票价与正晚点'),
+  );
+  const consentNotice = el('div', 'notice-bar');
+  consentPanel.append(
+    consentLabel,
+    el(
+      'div',
+      'field-label',
+      '默认关闭。开启后会向 12306 发起只读请求；不启用时离线搜索与数据更新不受影响。',
+    ),
+    consentNotice,
+  );
+
+  root.append(statusPanel, updatePanel, sourcePanel, consentPanel);
 
   function setBusy(next: boolean): void {
     busy = next;
@@ -189,6 +210,42 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
     }
   }
 
+  async function loadConsent(): Promise<void> {
+    try {
+      const status = await api.loadOnlineConsent();
+      onlineConsent = status.enabled;
+      consentMessage = '';
+      patch({
+        capabilities: { ...state.capabilities, canOnline: status.enabled },
+      });
+    } catch (error) {
+      consentMessage = '读取在线查询设置失败：' +
+        (error instanceof Error ? error.message : String(error));
+    }
+    render();
+  }
+
+  async function setConsent(enabled: boolean): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const status = await api.setOnlineConsent(enabled);
+      onlineConsent = status.enabled;
+      consentMessage = status.enabled
+        ? '在线查询已开启。'
+        : '在线查询已关闭。';
+      patch({
+        capabilities: { ...state.capabilities, canOnline: status.enabled },
+      });
+      addLog(consentMessage);
+    } catch (error) {
+      consentMessage = '修改在线查询设置失败：' +
+        (error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importFile(file: File | undefined): Promise<void> {
     const info = state.dataInfo;
     if (!file || !info) return;
@@ -228,6 +285,8 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
     folderBtn.hidden = !canOpenFolder;
     setDisabled(saveSourceBtn, busy || !canNetwork || !sourceInput.value.trim());
     setDisabled(clearSourceBtn, busy || !sourceStatus || sourceStatus.origin === 'env');
+    setChecked(consentBox, onlineConsent === true);
+    setDisabled(consentBox, busy || onlineConsent === null);
 
     capabilityNotice.hidden = canUpdate;
     if (!canUpdate) {
@@ -241,6 +300,8 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
       || (sourceStatus
         ? sourceStatus.summary + '（设置文件：' + sourceStatus.path + '）'
         : '正在读取数据源…');
+    consentNotice.textContent = consentMessage
+      || (onlineConsent ? '在线查询已开启。' : '在线查询默认关闭。');
     logArea.textContent =
       state.logs.join('\n') || '日志区：更新步骤与失败原因会显示在这里。';
   }
@@ -263,11 +324,13 @@ export function createUpdatePanel(actions: UpdatePanelActions): UpdatePanelHandl
   sourceInput.addEventListener('input', () => render());
   saveSourceBtn.addEventListener('click', () => void saveSource());
   clearSourceBtn.addEventListener('click', () => void clearSource());
+  consentBox.addEventListener('change', () => void setConsent(consentBox.checked));
   fileInput.addEventListener('change', () => {
     void importFile(fileInput.files?.[0]);
     fileInput.value = '';
   });
 
   void loadSourceStatus();
+  void loadConsent();
   return { root, render };
 }

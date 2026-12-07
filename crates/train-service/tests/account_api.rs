@@ -205,6 +205,7 @@ fn test_state(
         AppState::builder(options)
             .online(online)
             .account(account)
+            .online_enabled(true)
             .build()
             .unwrap(),
     );

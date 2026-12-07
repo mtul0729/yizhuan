@@ -32,6 +32,20 @@ internal fun readSourceStatus(ffi: TrainFfi): SourceStatusUi = try {
     SourceStatusUi(error = "无法读取数据源设置：${errorText(error)}")
 }
 
+internal fun readOnlineConsent(ffi: TrainFfi): OnlineConsentUi = try {
+    parseOnlineConsent(ffi.onlineConsentStatus())
+} catch (error: Exception) {
+    OnlineConsentUi(error = "无法读取在线查询设置：${errorText(error)}")
+}
+
+internal fun parseOnlineConsent(raw: String): OnlineConsentUi {
+    val status = JSONObject(raw)
+    return OnlineConsentUi(
+        enabled = status.optBoolean("enabled"),
+        message = status.optString("message"),
+    )
+}
+
 internal fun summaryText(prefix: String, summary: JSONObject): String = buildString {
     append(prefix)
     summary.optString("serviceDate").takeIf { it.isNotEmpty() }?.let {

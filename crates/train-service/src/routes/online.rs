@@ -3,7 +3,7 @@
 use axum::body::Body;
 use axum::http::header::CONTENT_LENGTH;
 use axum::response::Response;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use train_core::{
     OnlineAvailability, OnlineEnhancementResult, OnlinePunctuality, OnlineQuery, SeatChangeResult,
     dual_number_aliases, online_stops_from_train, parse_online_batch_payload, parse_online_query,
@@ -11,12 +11,28 @@ use train_core::{
 };
 use train_host::data::load_dual_number_aliases;
 use train_host::online::SeatStops;
+use train_host::online_consent;
 
 use super::{Ctx, api_error};
 use crate::http::{self, HttpError};
 
 const ONLINE_BATCH_MAX_BYTES: usize = 64 * 1024;
 const ONLINE_BATCH_CONCURRENCY: usize = 4;
+const CONSENT_MAX_BYTES: usize = 4 * 1024;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsentStatus {
+    enabled: bool,
+    consent_version: u32,
+    current_version: u32,
+    message: &'static str,
+}
+
+#[derive(Deserialize)]
+struct ConsentPayload {
+    enabled: bool,
+}
 
 #[derive(Serialize)]
 struct OnlineBatchSegment {
@@ -27,6 +43,41 @@ struct OnlineBatchSegment {
 #[derive(Serialize)]
 struct OnlineBatchResponse {
     segments: Vec<OnlineBatchSegment>,
+}
+
+pub(crate) async fn consent_status(ctx: &Ctx<'_>) -> Response {
+    let consent = match online_consent::load(&ctx.state.options.data_dir).await {
+        Ok(consent) => consent,
+        Err(message) => return api_error(HttpError::bad_request(message)),
+    };
+    http::ok(&consent_response(consent.active(), consent.consent_version))
+}
+
+pub(crate) async fn set_consent(ctx: &Ctx<'_>, body: Body) -> Response {
+    let bytes = match axum::body::to_bytes(body, CONSENT_MAX_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => return api_error(HttpError::too_large("请求体过大")),
+    };
+    let payload: ConsentPayload = match serde_json::from_slice(&bytes) {
+        Ok(payload) => payload,
+        Err(_) => return api_error(HttpError::bad_request("请求体需要 JSON")),
+    };
+    let consent =
+        match online_consent::set_enabled(&ctx.state.options.data_dir, payload.enabled).await {
+            Ok(consent) => consent,
+            Err(message) => return api_error(HttpError::bad_request(message)),
+        };
+    ctx.state.set_online_active(consent.active());
+    http::ok(&consent_response(consent.active(), consent.consent_version))
+}
+
+fn consent_response(enabled: bool, consent_version: u32) -> ConsentStatus {
+    ConsentStatus {
+        enabled,
+        consent_version,
+        current_version: online_consent::CURRENT_CONSENT_VERSION,
+        message: online_consent::CONSENT_REQUIRED_MESSAGE,
+    }
 }
 
 pub(crate) async fn train(ctx: &Ctx<'_>) -> Response {
@@ -40,6 +91,12 @@ pub(crate) async fn train(ctx: &Ctx<'_>) -> Response {
         Err(message) => return api_error(HttpError::bad_request(message)),
     };
     let fallback = query.clone();
+    if !ctx.state.online_active() {
+        return http::ok(&degraded_online(
+            &fallback,
+            online_consent::CONSENT_REQUIRED_MESSAGE,
+        ));
+    }
     let runner = ctx.state.online.clone();
     match runner.query(&query).await {
         Ok(result) => http::ok(&result),
@@ -77,6 +134,16 @@ pub(crate) async fn journey(ctx: &Ctx<'_>, body: Body) -> Response {
         Ok(queries) => queries,
         Err(message) => return api_error(HttpError::bad_request(message)),
     };
+    if !ctx.state.online_active() {
+        let segments = queries
+            .into_iter()
+            .map(|query| OnlineBatchSegment {
+                result: degraded_online(&query, online_consent::CONSENT_REQUIRED_MESSAGE),
+                query,
+            })
+            .collect();
+        return http::ok(&OnlineBatchResponse { segments });
+    }
     let count = queries.len();
     let mut slots: Vec<Option<OnlineBatchSegment>> = (0..count).map(|_| None).collect();
     let mut indexed = queries.into_iter().enumerate();
@@ -128,6 +195,12 @@ pub(crate) async fn seat_change(ctx: &Ctx<'_>) -> Response {
         Err(message) => return api_error(HttpError::bad_request(message)),
     };
     let fallback = query.clone();
+    if !ctx.state.online_active() {
+        return http::ok(&degraded_seat_change(
+            &fallback,
+            online_consent::CONSENT_REQUIRED_MESSAGE,
+        ));
+    }
     let stops = match ctx.state.ensure_data().await {
         Ok(data) => {
             let aliases = load_dual_number_aliases(&ctx.state.options.data_dir);

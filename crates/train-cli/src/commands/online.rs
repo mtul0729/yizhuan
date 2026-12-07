@@ -4,7 +4,8 @@ use train_core::{
     pick_online_train_with_aliases,
 };
 use train_host::data::{current_local_date, load_dual_number_aliases, load_search_data};
-use train_host::data_source::load_cached_origins;
+use train_host::data_source::default_origins;
+use train_host::online_consent;
 use train_host::{online, snapshots};
 
 use crate::args::OnlineArgs;
@@ -58,7 +59,8 @@ pub(crate) fn run_online(args: OnlineArgs) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let origins = load_cached_origins(&args.data_dir).map_err(anyhow::Error::msg)?;
+    online_consent::ensure_enabled_sync(&args.data_dir).map_err(anyhow::Error::msg)?;
+    let origins = default_origins();
     runtime.block_on(online::run(online::OnlineRunOptions {
         train: &train,
         date: &date,

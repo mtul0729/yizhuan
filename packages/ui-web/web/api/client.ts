@@ -10,6 +10,7 @@ import type {
   DataSourceStatus,
   ManualStopsLoadResult,
   ManualStopsSaveResult,
+  OnlineConsentStatus,
   SearchPayload,
   SearchResultPayload,
   SeatRulesLoadResult,
@@ -91,6 +92,14 @@ export const api = {
 
   clearDataSource(): Promise<{ saved: boolean }> {
     return json<{ saved: boolean }>('/data-source', { method: 'DELETE' });
+  },
+
+  loadOnlineConsent(): Promise<OnlineConsentStatus> {
+    return json<OnlineConsentStatus>('/online-consent');
+  },
+
+  setOnlineConsent(enabled: boolean): Promise<OnlineConsentStatus> {
+    return put<OnlineConsentStatus>('/online-consent', { enabled });
   },
 
   async loadSettings(): Promise<string> {

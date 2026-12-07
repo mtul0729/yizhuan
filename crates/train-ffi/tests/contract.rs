@@ -253,19 +253,12 @@ fn search_rejects_invalid_arguments() {
 }
 
 #[test]
-fn search_enables_online_verification_when_source_origins_exist() {
+fn search_stays_offline_by_default() {
     let (root, _temp) = seed_dir("search-online");
     let root = PathBuf::from(root);
     seed_stations(&root, &["北京南", "上海虹桥"]);
     let data_dir = root.join("data");
     let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
-    // 不可达的本地上游：核验会立刻失败并保留离线结果，但联网链路必须已启用。
-    ffi.connect_data_source_text(
-        r#"{"schema":2,"origins":{"kyfw":"http://127.0.0.1:1","mobile":"http://127.0.0.1:1","search":"http://127.0.0.1:1","web":"http://127.0.0.1:1"}}"#
-            .to_string(),
-        false,
-    )
-    .unwrap();
 
     let json = ffi
         .search(SearchInput {
@@ -280,9 +273,12 @@ fn search_enables_online_verification_when_source_origins_exist() {
         })
         .unwrap();
     let body = parse(&json);
-    assert_eq!(body["networkNotice"], "");
+    assert_eq!(
+        body["networkNotice"],
+        "当前环境未联网核验，结果基于内置数据"
+    );
     assert!(!body["journeys"].as_array().unwrap().is_empty());
-    assert!(data_dir.join("snapshots.db").is_file());
+    assert!(!data_dir.join("snapshots.db").is_file());
 }
 
 #[test]
@@ -460,7 +456,7 @@ fn data_source_status_reads_saved_source_and_clears() {
     fs::create_dir_all(&data_dir).unwrap();
     fs::write(
         Path::new(&root).join(train_host::data_source::DATA_SOURCE_FILE),
-        r#"{"schema":2,"url":"https://example.com/source.json"}"#,
+        r#"{"schema":1,"url":"https://example.com/source.json"}"#,
     )
     .unwrap();
     let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
@@ -477,8 +473,9 @@ fn data_source_status_reads_saved_source_and_clears() {
 
 #[test]
 fn data_source_rejects_invalid_url_and_missing_update_source() {
-    let (data_dir, _temp) = seed_dir("data-source-invalid");
-    let ffi = TrainFfi::new(data_dir);
+    let (root, _temp) = seed_dir("data-source-invalid");
+    let data_dir = Path::new(&root).join("data");
+    let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
 
     let error = ffi.set_data_source("not a url".to_string()).unwrap_err();
     assert!(error.to_string().contains("合法 URL"));
@@ -488,17 +485,17 @@ fn data_source_rejects_invalid_url_and_missing_update_source() {
 }
 
 #[test]
-fn connect_data_source_saves_before_reporting_missing_update_source() {
-    let (data_dir, _temp) = seed_dir("connect-data-source");
+fn connect_data_source_saves_before_reporting_import_failure() {
+    let (root, _temp) = seed_dir("connect-data-source");
+    let data_dir = Path::new(&root).join("data");
+    let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
     let url = serve_json(
-        r#"{"schema":2,"origins":{"kyfw":"https://kyfw.example.com"}}"#,
+        r#"{"schema":1,"package":{"url":"http://127.0.0.1:1/data.zip"}}"#,
         2,
     );
-    let ffi = TrainFfi::new(data_dir);
 
     let error = ffi.connect_data_source(url.clone(), true).unwrap_err();
     assert!(error.to_string().contains("导入失败"), "{error}");
-    assert!(error.to_string().contains("没有可用的更新来源"), "{error}");
 
     let status = parse(&ffi.data_source_status().unwrap());
     assert_eq!(status["configured"], true);
@@ -515,7 +512,7 @@ fn connect_data_source_rejects_invalid_url_and_keeps_saved_source() {
     let data_dir = Path::new(&root).join("data");
     fs::create_dir_all(&data_dir).unwrap();
     let file = Path::new(&root).join(train_host::data_source::DATA_SOURCE_FILE);
-    let saved = r#"{"schema":2,"url":"https://example.com/source.json"}"#;
+    let saved = r#"{"schema":1,"url":"https://example.com/source.json"}"#;
     fs::write(&file, saved).unwrap();
     let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
 
@@ -528,9 +525,10 @@ fn connect_data_source_rejects_invalid_url_and_keeps_saved_source() {
 
 #[test]
 fn connect_data_source_text_saves_inline_json_without_network() {
-    let (data_dir, _temp) = seed_dir("connect-inline-source");
-    let text = "\u{feff}\n  {\n        \"schema\": 2,\n        \"origins\": { \"kyfw\": \"https://kyfw.example.com\" }\n    }";
-    let ffi = TrainFfi::new(data_dir);
+    let (root, _temp) = seed_dir("connect-inline-source");
+    let data_dir = Path::new(&root).join("data");
+    let text = "\u{feff}\n  {\n        \"schema\": 1,\n        \"lulutong\": { \"versionUrl\": \"https://example.test/android.ver\" }\n    }";
+    let ffi = TrainFfi::new(data_dir.to_string_lossy().into_owned());
 
     let connected = parse(
         &ffi.connect_data_source_text(text.to_string(), false)
@@ -540,10 +538,10 @@ fn connect_data_source_text_saves_inline_json_without_network() {
     assert_eq!(connected["imported"], false);
     assert_eq!(connected["configured"], true);
     assert_eq!(connected["url"], Value::Null);
-    assert_eq!(connected["capabilities"]["onlineOrigins"][0], "kyfw");
+    assert_eq!(connected["capabilities"]["incrementalUpdate"], true);
 
     let error = ffi
-        .connect_data_source_text(r#"{"schema":2}"#.to_string(), false)
+        .connect_data_source_text(r#"{"schema":1}"#.to_string(), false)
         .unwrap_err();
     assert!(error.to_string().contains("至少需要"), "{error}");
     assert_eq!(

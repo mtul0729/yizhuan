@@ -41,6 +41,12 @@ data class SourceStatusUi(
     val error: String? = null,
 )
 
+data class OnlineConsentUi(
+    val enabled: Boolean = false,
+    val message: String = "在线查询默认关闭。",
+    val error: String? = null,
+)
+
 data class PendingZip(
     val path: String,
     val fileName: String,
@@ -121,6 +127,7 @@ data class AppUiState(
     val pendingZip: PendingZip? = null,
     val stationPicker: StationPickerUi = StationPickerUi(),
     val onlineByLeg: Map<String, LegOnlineUi> = emptyMap(),
+    val onlineConsent: OnlineConsentUi = OnlineConsentUi(),
 ) {
     val from: String get() = originCandidates.firstOrNull()?.name.orEmpty()
     val to: String get() = destinationCandidates.firstOrNull()?.name.orEmpty()

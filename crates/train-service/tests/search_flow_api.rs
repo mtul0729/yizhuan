@@ -428,6 +428,7 @@ fn build_with_async(
         .snapshot(Arc::new(runner))
         .search_ports(Arc::new(ports))
         .search_settings(settings())
+        .online_enabled(true)
         .build()
         .unwrap();
     (Arc::new(state), temp, calls, async_calls)

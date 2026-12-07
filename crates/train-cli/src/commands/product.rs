@@ -14,7 +14,7 @@ use train_core::{
     journey_view::TightTransfer, search_product,
 };
 use train_host::data::{current_local_date, resolve_read_data_dir_with_source};
-use train_host::data_source::{UpstreamOrigins, load_cached_origins};
+use train_host::data_source::{UpstreamOrigins, default_origins};
 use train_host::lulutong_update::LuLuTongMaterializer;
 use train_host::search::{open_query_discovery, validate_discovery_budget};
 use train_host::search_discovery::QueryDiscoveryPort;
@@ -392,10 +392,7 @@ pub(crate) fn run_search(args: SearchArgs) -> Result<()> {
     open_snapshots_db(&db_path)?;
     let cache_dir = train_host::data::resolve_snapshot_cache_dir(None);
     let started = Instant::now();
-    let origins = load_cached_origins(&data_dir).unwrap_or_else(|error| {
-        eprintln!("读取在线入口失败，联网增强将不可用：{error}");
-        Default::default()
-    });
+    let origins = default_origins();
     if args.verbose {
         eprintln!("[cli] 数据目录：{}（{source}）", data_dir.display());
     }

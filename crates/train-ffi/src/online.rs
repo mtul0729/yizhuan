@@ -9,6 +9,7 @@ use train_core::{dual_number_aliases, parse_online_query};
 use train_host::data::load_dual_number_aliases;
 use train_host::data_source;
 use train_host::online::{ClientOptions, HttpTransport, OnlineClient, SqliteOnlineCache};
+use train_host::online_consent;
 use train_host::snapshots::resolve_snapshot_db;
 
 use crate::{FfiError, failure, runtime};
@@ -21,8 +22,9 @@ pub(crate) fn query(
     to: &str,
 ) -> Result<String, FfiError> {
     let query = parse_online_query(train, date, from, to).map_err(FfiError::new)?;
+    online_consent::ensure_enabled_sync(data_dir).map_err(FfiError::new)?;
     let aliases = load_dual_number_aliases(data_dir);
-    let origins = data_source::load_cached_origins(data_dir).unwrap_or_default();
+    let origins = data_source::default_origins();
     let mut client = OnlineClient::new(
         HttpTransport,
         ClientOptions {
@@ -62,18 +64,15 @@ mod tests {
     }
 
     #[test]
-    fn missing_origins_degrade_to_unavailable_json() {
-        let raw = query(
+    fn disabled_by_default_and_does_not_touch_network() {
+        let error = query(
             Path::new("/nonexistent/yizhuan-ffi-test"),
             "G1",
             "2026-12-07",
             "北京南",
             "上海虹桥",
         )
-        .expect("降级结果仍应返回 JSON");
-        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(value["train"], "G1");
-        assert_eq!(value["availability"]["status"], "unavailable");
-        assert_eq!(value["punctuality"]["status"], "unavailable");
+        .unwrap_err();
+        assert!(error.message().contains("默认关闭"));
     }
 }

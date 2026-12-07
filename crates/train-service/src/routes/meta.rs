@@ -35,7 +35,7 @@ async fn build(ctx: &Ctx<'_>) -> anyhow::Result<Bootstrap> {
             can_open_folder: false,
             can_import_file: true,
             platform: "server",
-            can_online: true,
+            can_online: ctx.state.online_active(),
             can_account: http::local_request(ctx.peer),
         },
         settings,

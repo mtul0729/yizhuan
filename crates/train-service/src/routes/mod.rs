@@ -137,6 +137,11 @@ async fn dispatch(
             }
             online::journey(&ctx, body).await
         }
+        "/api/online-consent" => match method {
+            Method::GET => online::consent_status(&ctx).await,
+            Method::PUT => online::set_consent(&ctx, body).await,
+            _ => http::method_not_allowed(),
+        },
         "/api/account/status" => account::status(&ctx, &method).await,
         "/api/account/trips" => account::trips(&ctx, &method).await,
         "/api/account/qr" => account::qr(&ctx, &method).await,
